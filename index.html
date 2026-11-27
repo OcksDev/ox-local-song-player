@@ -26,7 +26,7 @@
   html { height: 100%; margin: 0; background: var(--panel); overflow: hidden; overscroll-behavior: none; }
   body {
     margin: 0;
-    background: var(--ink);
+    background: linear-gradient(to bottom, var(--ink) calc(100% - 120px), var(--panel) calc(100% - 120px));
     color: var(--text);
     display: flex;
     flex-direction: column;
@@ -101,7 +101,7 @@
   .empty { margin: 30px 14px; color: var(--muted); line-height: 1.5; font-size: 15px; }
   .empty strong { color: var(--text); }
   footer {
-    position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 5;
     background: var(--panel);
     border-radius: 22px 22px 0 0;
     padding: 16px 20px calc(env(safe-area-inset-bottom, 0px) + 16px);
@@ -205,7 +205,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   const audio = $('#audio');
-  const APP_VERSION = 'v6';
+  const APP_VERSION = 'v7';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -729,7 +729,10 @@
   $('#storage').addEventListener('click', async () => {
     if (!swReg) { toast('Updates are not available here'); return; }
     toast('Checking for updates...');
-    try { await swReg.update(); setTimeout(() => toast('Up to date, or installing now'), 1500); } catch { toast('Could not check. Are you offline?'); }
+    try { await swReg.update(); setTimeout(() => {
+      const r = (n) => Math.round(n);
+      toast('Checked. view ' + r(window.innerHeight) + ' / screen ' + r(screen.height) + ' / bar bottom ' + r(footerEl.getBoundingClientRect().bottom) + ' / body bottom ' + r(document.body.getBoundingClientRect().bottom));
+    }, 1500); } catch { toast('Could not check. Are you offline?'); }
   });
   loadAll().catch(() => toast('Could not open storage'));
 })();
