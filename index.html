@@ -103,11 +103,11 @@
   footer {
     position: absolute; left: 0; right: 0; bottom: 0; z-index: 5;
     background: var(--panel);
-    border-radius: 22px 22px 0 0;
-    padding: 16px 20px calc(env(safe-area-inset-bottom, 0px) + 16px);
+    border-radius: 18px 18px 0 0;
+    padding: 12px 18px calc(env(safe-area-inset-bottom, 0px) * 0.5 + 4px);
   }
-  .now { font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 22px; }
-  .seek-row { display: flex; align-items: center; gap: 10px; margin: 10px 0 6px; }
+  .now { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 20px; }
+  .seek-row { display: flex; align-items: center; gap: 10px; margin: 6px 0 2px; }
   .time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 38px; }
   .time.right { text-align: right; }
   input[type=range] {
@@ -116,14 +116,14 @@
     outline: none;
   }
   input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--text); }
-  .controls { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
-  .controls button { background: none; border: 0; color: var(--text); width: 52px; height: 52px; display: grid; place-items: center; border-radius: 50%; }
-  .controls button svg { width: 26px; height: 26px; fill: currentColor; }
+  .controls { display: flex; align-items: center; justify-content: space-between; margin-top: 0; }
+  .controls button { background: none; border: 0; color: var(--text); width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; }
+  .controls button svg { width: 24px; height: 24px; fill: currentColor; }
   .controls .toggle { color: var(--muted); }
   .controls .toggle.on { color: var(--accent); }
-  .controls .play { background: var(--accent); color: var(--accent-ink); width: 64px; height: 64px; }
-  .controls .play svg { width: 30px; height: 30px; }
-  .storage { text-align: center; font-size: 11px; color: var(--muted); margin-top: 8px; min-height: 14px; }
+  .controls .play { background: var(--accent); color: var(--accent-ink); width: 54px; height: 54px; }
+  .controls .play svg { width: 26px; height: 26px; }
+  .storage { text-align: center; font-size: 11px; color: var(--muted); padding: 18px 0 4px; min-height: 14px; }
   .hidden, #sheet.hidden { display: none !important; }
   #toast {
     position: fixed; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 70px); z-index: 30;
@@ -168,6 +168,7 @@
   <div class="count" id="count"></div>
   <ul id="list"></ul>
   <div class="empty hidden" id="empty"></div>
+  <div class="storage" id="storage"></div>
 </main>
 
 <footer>
@@ -194,7 +195,6 @@
       <svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>
     </button>
   </div>
-  <div class="storage" id="storage"></div>
 </footer>
 
 <div id="sheet" class="hidden"><div class="panel" id="sheetPanel"></div></div>
@@ -205,13 +205,14 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   const audio = $('#audio');
-  const APP_VERSION = 'v7';
+  const APP_VERSION = 'v8';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
   let songs = [];
   let playlists = [];
-  let queue = [];          // song ids in the order they will play
+  let queue = [];          // song ids in the chosen list
+  let order = [];          // the exact sequence they will play in (shuffled or not)
   let queueName = 'Library';
   let queuePlId = null;    // playlist id the queue came from (null = whole library)
   let curId = null;
@@ -433,7 +434,7 @@
   }
 
   function refreshQueue(pl) {
-    if (queuePlId === pl.id) queue = validIds(pl);
+    if (queuePlId === pl.id) { queue = validIds(pl); rebuildOrder(); }
   }
 
   async function toggleMember(pl, songId) {
@@ -505,17 +506,68 @@
   $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
 
   // ---------- playback ----------
+  function shuffled(arr) {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+
+  // 'order' is the one true play sequence, so next and previous always agree with shuffle.
+  function rebuildOrder() {
+    if (!shuffle) { order = queue.slice(); return; }
+    const rest = shuffled(queue.filter((id) => id !== curId));
+    order = curId !== null && queue.includes(curId) ? [curId, ...rest] : rest;
+  }
+
+  function freshOrder() {
+    order = shuffle ? shuffled(queue) : queue.slice();
+    if (shuffle && order.length > 1 && order[0] === curId) [order[0], order[1]] = [order[1], order[0]];
+  }
+
+  // Silent looping sound that keeps iOS from suspending the app while the screen is off.
+  function silentWav() {
+    const rate = 8000, n = rate;
+    const buf = new ArrayBuffer(44 + n);
+    const v = new DataView(buf);
+    const w = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+    w(36, 'data'); v.setUint32(40, n, true);
+    new Uint8Array(buf, 44).fill(128);
+    return new Blob([buf], { type: 'audio/wav' });
+  }
+  const keep = new Audio();
+  keep.loop = true;
+  keep.setAttribute('playsinline', '');
+  keep.src = URL.createObjectURL(silentWav());
+  let keepTimer;
+  function startKeep() {
+    clearTimeout(keepTimer);
+    if (keep.paused) keep.play().catch(() => {});
+  }
+  function scheduleKeepStop() {
+    clearTimeout(keepTimer);
+    keepTimer = setTimeout(() => keep.pause(), 30 * 60 * 1000); // let go after 30 minutes paused
+  }
+
   function startQueue(ids, name, plId, startId) {
     queue = ids.slice();
     queueName = name;
     queuePlId = plId;
+    curId = startId;
+    rebuildOrder();
     playById(startId);
   }
 
   function playById(id) {
     const s = songById(id);
     if (!s) return;
-    if (!queue.includes(id)) { queue = songs.map((x) => x.id); queueName = 'Library'; queuePlId = null; }
+    startKeep();
+    if (!queue.includes(id)) { queue = songs.map((x) => x.id); queueName = 'Library'; queuePlId = null; curId = id; rebuildOrder(); }
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     objectUrl = URL.createObjectURL(s.blob);
     curId = id;
@@ -530,14 +582,16 @@
   }
 
   function togglePlay() {
+    startKeep();
     if (curId === null) {
       if (tab === 'playlists' && openPl !== null) {
         const pl = playlists.find((p) => p.id === openPl);
         if (pl) { playPlaylist(pl); return; }
       }
       if (songs.length) {
-        const start = songs[shuffle ? Math.floor(Math.random() * songs.length) : 0].id;
-        startQueue(songs.map((x) => x.id), 'Library', null, start);
+        const ids = songs.map((x) => x.id);
+        const start = shuffle ? ids[Math.floor(Math.random() * ids.length)] : ids[0];
+        startQueue(ids, 'Library', null, start);
       }
       return;
     }
@@ -545,27 +599,21 @@
   }
 
   function next(fromEnded = false) {
-    if (!queue.length) return;
-    const i = queue.indexOf(curId);
-    let n;
-    if (shuffle && queue.length > 1) {
-      do { n = Math.floor(Math.random() * queue.length); } while (n === i);
-    } else {
-      n = i + 1;
-      if (n >= queue.length) {
-        if (fromEnded && repeat === 'off') { audio.pause(); audio.currentTime = 0; return; }
-        n = 0;
-      }
+    if (!order.length) return;
+    let pos = order.indexOf(curId) + 1;
+    if (pos >= order.length) {
+      if (fromEnded && repeat === 'off') { audio.pause(); audio.currentTime = 0; return; }
+      freshOrder();
+      pos = 0;
     }
-    playById(queue[n]);
+    playById(order[pos]);
   }
 
   function prev() {
-    if (!queue.length) return;
+    if (!order.length) return;
     if (audio.currentTime > 3) { audio.currentTime = 0; return; }
-    const i = queue.indexOf(curId);
-    const n = i <= 0 ? queue.length - 1 : i - 1;
-    playById(queue[n]);
+    const i = order.indexOf(curId);
+    playById(order[i <= 0 ? order.length - 1 : i - 1]);
   }
 
   async function removeSong(s) {
@@ -580,6 +628,7 @@
       resetSeek();
     }
     queue = queue.filter((id) => id !== s.id);
+    rebuildOrder();
     await dbRun('songs', 'readwrite', (st) => st.delete(s.id));
     for (const pl of playlists) {
       if (pl.songIds.includes(s.id)) {
@@ -640,8 +689,8 @@
     $('#playIcon').innerHTML = '<path d="' + (audio.paused ? PLAY_PATH : PAUSE_PATH) + '"/>';
     $('#playBtn').setAttribute('aria-label', audio.paused ? 'Play' : 'Pause');
   }
-  audio.addEventListener('play', () => { paintPlayIcon(); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; });
-  audio.addEventListener('pause', () => { paintPlayIcon(); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; });
+  audio.addEventListener('play', () => { startKeep(); paintPlayIcon(); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; });
+  audio.addEventListener('pause', () => { scheduleKeepStop(); paintPlayIcon(); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; });
   audio.addEventListener('timeupdate', paintSeek);
   audio.addEventListener('loadedmetadata', () => { paintSeek(); updatePosition(); });
   audio.addEventListener('seeked', updatePosition);
@@ -669,13 +718,13 @@
   }
   if ('mediaSession' in navigator) {
     const set = (a, h) => { try { navigator.mediaSession.setActionHandler(a, h); } catch { /* unsupported */ } };
-    set('play', () => audio.play());
+    set('play', () => { startKeep(); audio.play(); });
     set('pause', () => audio.pause());
     set('previoustrack', prev);
     set('nexttrack', () => next(false));
     set('seekto', (d) => { if (d.seekTime != null) audio.currentTime = d.seekTime; });
-    set('seekbackward', (d) => { audio.currentTime = Math.max(0, audio.currentTime - (d.seekOffset || 10)); });
-    set('seekforward', (d) => { audio.currentTime = Math.min(audio.duration || 0, audio.currentTime + (d.seekOffset || 10)); });
+    set('seekbackward', null);
+    set('seekforward', null);
   }
 
   // ---------- buttons ----------
@@ -692,6 +741,7 @@
   $('#prevBtn').addEventListener('click', prev);
   $('#shuffleBtn').addEventListener('click', (e) => {
     shuffle = !shuffle;
+    rebuildOrder();
     e.currentTarget.classList.toggle('on', shuffle);
     e.currentTarget.setAttribute('aria-label', 'Shuffle: ' + (shuffle ? 'on' : 'off'));
     toast('Shuffle: ' + (shuffle ? 'on' : 'off'));
@@ -729,10 +779,7 @@
   $('#storage').addEventListener('click', async () => {
     if (!swReg) { toast('Updates are not available here'); return; }
     toast('Checking for updates...');
-    try { await swReg.update(); setTimeout(() => {
-      const r = (n) => Math.round(n);
-      toast('Checked. view ' + r(window.innerHeight) + ' / screen ' + r(screen.height) + ' / bar bottom ' + r(footerEl.getBoundingClientRect().bottom) + ' / body bottom ' + r(document.body.getBoundingClientRect().bottom));
-    }, 1500); } catch { toast('Could not check. Are you offline?'); }
+    try { await swReg.update(); setTimeout(() => toast('Up to date, or installing now'), 1500); } catch { toast('Could not check. Are you offline?'); }
   });
   loadAll().catch(() => toast('Could not open storage'));
 })();
