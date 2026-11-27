@@ -257,7 +257,7 @@
   const audio = $('#audio');
   const mainEl = $('main');
   const footerEl = $('footer');
-  const APP_VERSION = 'v15';
+  const APP_VERSION = 'v16';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
   const HANDLE_SVG = '<svg viewBox="0 0 24 24"><path d="M4 7h16v2H4V7zm0 4h16v2H4v-2zm0 4h16v2H4v-2z"/></svg>';
 
@@ -858,7 +858,9 @@
   let keepTimer;
   function startKeep() {
     clearTimeout(keepTimer);
-    if (keep.paused) keep.play().catch(() => {});
+    // With the screen locked, iOS only lets the song itself start again; starting the silent track
+    // then would block it. So the silent track only (re)starts while the app is on screen.
+    if (keep.paused && !document.hidden) keep.play().catch(() => {});
   }
   function scheduleKeepStop() {
     clearTimeout(keepTimer);
@@ -1067,7 +1069,7 @@
   }
   if ('mediaSession' in navigator) {
     const set = (a, h) => { try { navigator.mediaSession.setActionHandler(a, h); } catch { /* unsupported */ } };
-    set('play', () => { startKeep(); audio.play(); });
+    set('play', () => { startKeep(); audio.play().catch(() => {}); });
     set('pause', pauseByUser);
     set('previoustrack', prev);
     set('nexttrack', () => next(false));
