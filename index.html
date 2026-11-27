@@ -257,7 +257,7 @@
   const audio = $('#audio');
   const mainEl = $('main');
   const footerEl = $('footer');
-  const APP_VERSION = 'v12';
+  const APP_VERSION = 'v13';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
   const HANDLE_SVG = '<svg viewBox="0 0 24 24"><path d="M4 7h16v2H4V7zm0 4h16v2H4v-2zm0 4h16v2H4v-2z"/></svg>';
 
@@ -838,44 +838,31 @@
     if (shuffle && order.length > 1 && order[0] === curId) [order[0], order[1]] = [order[1], order[0]];
   }
 
-  // Keep-awake: an almost silent Web Audio signal that stops iOS suspending the app between songs while
-  // the screen is off. Unlike a second <audio> element it mixes with the music instead of stealing it,
-  // and it never shows on the lock screen. It is suspended whenever the music is paused.
-  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* unsupported */ }
-  let ctx = null;
-  let wantPlay = false;     // what the listener asked for: playing or paused
-  let switching = false;    // true while a new song is loading
+  // Silent looping sound that keeps iOS from suspending the app while the screen is off. (v8 playback code)
+  function silentWav() {
+    const rate = 8000, n = rate;
+    const buf = new ArrayBuffer(44 + n);
+    const v = new DataView(buf);
+    const w = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+    w(36, 'data'); v.setUint32(40, n, true);
+    new Uint8Array(buf, 44).fill(128);
+    return new Blob([buf], { type: 'audio/wav' });
+  }
+  const keep = new Audio();
+  keep.loop = true;
+  keep.setAttribute('playsinline', '');
+  keep.src = URL.createObjectURL(silentWav());
+  let keepTimer;
   function startKeep() {
-    try {
-      if (!ctx) {
-        const AC = window.AudioContext || window.webkitAudioContext;
-        if (!AC) return;
-        ctx = new AC();
-        const buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
-        const d = buf.getChannelData(0);
-        for (let i = 0; i < d.length; i++) d[i] = (i & 1 ? 1 : -1) * 0.00002; // far below hearing
-        const src = ctx.createBufferSource();
-        src.buffer = buf;
-        src.loop = true;
-        src.connect(ctx.destination);
-        src.start();
-      }
-      if (ctx.state !== 'running') ctx.resume().catch(() => {});
-    } catch { /* ignore */ }
+    clearTimeout(keepTimer);
+    if (keep.paused) keep.play().catch(() => {});
   }
-  function stopKeep() {
-    try { if (ctx && ctx.state === 'running') ctx.suspend().catch(() => {}); } catch { /* ignore */ }
-  }
-
-  function resume() {
-    wantPlay = true;
-    startKeep();
-    audio.play().catch(() => { wantPlay = false; toast('Tap play to start'); });
-  }
-  function pauseByUser() {
-    wantPlay = false;
-    audio.pause();
-    stopKeep();
+  function scheduleKeepStop() {
+    clearTimeout(keepTimer);
+    keepTimer = setTimeout(() => keep.pause(), 30 * 60 * 1000); // let go after 30 minutes paused
   }
 
   function startQueue(ids, name, plId, startId) {
@@ -900,14 +887,14 @@
   function playById(id) {
     const s = songById(id);
     if (!s) return;
+    startKeep();
     if (!queue.includes(id)) { queue = songs.map((x) => x.id); queueName = 'Library'; queuePlId = null; curId = id; rebuildOrder(); }
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     objectUrl = URL.createObjectURL(s.blob);
     curId = id;
-    switching = true;
     audio.src = objectUrl;
     audio.loop = repeat === 'one';
-    resume();
+    audio.play().catch(() => toast('Tap play to start'));
     paintNow();
     render();
     const cur = $('#list .current');
@@ -915,6 +902,7 @@
   }
 
   function togglePlay() {
+    startKeep();
     if (curId === null) {
       if (tab === 'playlists' && openPl !== null) {
         const pl = playlists.find((p) => p.id === openPl);
@@ -927,14 +915,14 @@
       }
       return;
     }
-    if (audio.paused) resume(); else pauseByUser();
+    audio.paused ? audio.play() : audio.pause();
   }
 
   function next(fromEnded = false) {
     if (!order.length) return;
     let pos = order.indexOf(curId) + 1;
     if (pos >= order.length) {
-      if (fromEnded && repeat === 'off') { pauseByUser(); audio.currentTime = 0; return; }
+      if (fromEnded && repeat === 'off') { audio.pause(); audio.currentTime = 0; return; }
       freshOrder();
       pos = 0;
     }
@@ -951,11 +939,9 @@
   async function removeSong(s) {
     if (!confirm('Delete "' + displayName(s) + '"? It will be removed from OXLSP and from any playlists.')) return;
     if (s.id === curId) {
-      wantPlay = false;
       audio.pause();
       audio.removeAttribute('src');
       audio.load();
-      stopKeep();
       if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = null; }
       curId = null;
       paintNow();
@@ -1044,25 +1030,14 @@
     $('#playIcon').innerHTML = '<path d="' + (audio.paused ? PLAY_PATH : PAUSE_PATH) + '"/>';
     $('#playBtn').setAttribute('aria-label', audio.paused ? 'Play' : 'Pause');
   }
-  audio.addEventListener('play', () => { paintPlayIcon(); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; });
-  audio.addEventListener('playing', () => { switching = false; if (wantPlay) startKeep(); });
-  audio.addEventListener('pause', () => {
-    // Pauses from song changes or a song finishing are expected; keep the app awake so the next song can start.
-    if (!switching && !audio.ended && wantPlay && audio.paused) {
-      // Something outside the app paused us (a call, headphones unplugged): treat it as a real pause.
-      wantPlay = false;
-      stopKeep();
-    }
-    paintPlayIcon();
-    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
-    updatePosition();
-  });
+  audio.addEventListener('play', () => { startKeep(); paintPlayIcon(); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; });
+  audio.addEventListener('pause', () => { scheduleKeepStop(); paintPlayIcon(); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; });
   audio.addEventListener('timeupdate', paintSeek);
   audio.addEventListener('loadedmetadata', () => { paintSeek(); updatePosition(); });
   audio.addEventListener('seeked', updatePosition);
   audio.addEventListener('ended', () => next(true));
   audio.addEventListener('error', () => {
-    if (curId !== null) { wantPlay = false; switching = false; stopKeep(); toast('Could not play that file. Try mp3, m4a, wav or flac.'); }
+    if (curId !== null) { toast('Could not play that file. Try mp3, m4a, wav or flac.'); }
   });
 
   // ---------- lock screen / control centre ----------
@@ -1084,8 +1059,8 @@
   }
   if ('mediaSession' in navigator) {
     const set = (a, h) => { try { navigator.mediaSession.setActionHandler(a, h); } catch { /* unsupported */ } };
-    set('play', resume);
-    set('pause', pauseByUser);
+    set('play', () => { startKeep(); audio.play(); });
+    set('pause', () => audio.pause());
     set('previoustrack', prev);
     set('nexttrack', () => next(false));
     set('seekto', (d) => { if (d.seekTime != null) audio.currentTime = d.seekTime; });
