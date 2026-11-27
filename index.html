@@ -257,7 +257,7 @@
   const audio = $('#audio');
   const mainEl = $('main');
   const footerEl = $('footer');
-  const APP_VERSION = 'v18';
+  const APP_VERSION = 'v19';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
   const HANDLE_SVG = '<svg viewBox="0 0 24 24"><path d="M4 7h16v2H4V7zm0 4h16v2H4v-2zm0 4h16v2H4v-2z"/></svg>';
 
@@ -838,34 +838,38 @@
     if (shuffle && order.length > 1 && order[0] === curId) [order[0], order[1]] = [order[1], order[0]];
   }
 
-  // Silent looping sound that keeps the app alive while paused with the screen off (v8 behaviour).
-  // iOS freezes paused home-screen web apps after ~30 seconds, after which lock-screen play does nothing;
-  // this keeps the app awake so resume and next-song keep working. Side effect: while paused, the lock
-  // screen shows this silent loop as "playing". That is the price of a working resume on iOS.
-  function silentWav() {
-    const rate = 8000, n = rate;
-    const buf = new ArrayBuffer(44 + n);
-    const v = new DataView(buf);
-    const w = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
-    w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt ');
-    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-    v.setUint32(24, rate, true); v.setUint32(28, rate, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
-    w(36, 'data'); v.setUint32(40, n, true);
-    new Uint8Array(buf, 44).fill(128);
-    return new Blob([buf], { type: 'audio/wav' });
-  }
-  const keep = new Audio();
-  keep.loop = true;
-  keep.setAttribute('playsinline', '');
-  keep.src = URL.createObjectURL(silentWav());
+  // Keep-awake with Web Audio: a near-silent looping signal that keeps the app's audio session alive while
+  // paused with the screen off, so lock-screen play still works. Unlike a second <audio> element it mixes
+  // with the music instead of competing with it, and it does not appear on the lock screen, so a pause
+  // shows as paused. It is only ever started from a tap or a lock-screen button, and lets go after
+  // 30 minutes paused.
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* unsupported */ }
+  let ctx = null;
   let keepTimer;
   function startKeep() {
     clearTimeout(keepTimer);
-    if (keep.paused) keep.play().catch(() => {});
+    try {
+      if (!ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        ctx = new AC();
+        const buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+        const d = buf.getChannelData(0);
+        for (let i = 0; i < d.length; i++) d[i] = (i & 1 ? 1 : -1) * 0.00002; // far below hearing
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        src.connect(ctx.destination);
+        src.start();
+      }
+      if (ctx.state !== 'running') ctx.resume().catch(() => {});
+    } catch { /* ignore */ }
   }
   function scheduleKeepStop() {
     clearTimeout(keepTimer);
-    keepTimer = setTimeout(() => keep.pause(), 30 * 60 * 1000); // let go after 30 minutes paused
+    keepTimer = setTimeout(() => {
+      try { if (ctx && ctx.state === 'running') ctx.suspend().catch(() => {}); } catch { /* ignore */ }
+    }, 30 * 60 * 1000);
   }
   function pauseByUser() { audio.pause(); }
 
