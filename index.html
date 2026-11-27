@@ -257,7 +257,7 @@
   const audio = $('#audio');
   const mainEl = $('main');
   const footerEl = $('footer');
-  const APP_VERSION = 'v16';
+  const APP_VERSION = 'v17';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
   const HANDLE_SVG = '<svg viewBox="0 0 24 24"><path d="M4 7h16v2H4V7zm0 4h16v2H4v-2zm0 4h16v2H4v-2z"/></svg>';
 
@@ -838,42 +838,10 @@
     if (shuffle && order.length > 1 && order[0] === curId) [order[0], order[1]] = [order[1], order[0]];
   }
 
-  // Silent looping sound that keeps iOS from suspending the app while the screen is off. (v8 playback code)
-  function silentWav() {
-    const rate = 8000, n = rate;
-    const buf = new ArrayBuffer(44 + n);
-    const v = new DataView(buf);
-    const w = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
-    w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt ');
-    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-    v.setUint32(24, rate, true); v.setUint32(28, rate, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
-    w(36, 'data'); v.setUint32(40, n, true);
-    new Uint8Array(buf, 44).fill(128);
-    return new Blob([buf], { type: 'audio/wav' });
-  }
-  const keep = new Audio();
-  keep.loop = true;
-  keep.setAttribute('playsinline', '');
-  keep.src = URL.createObjectURL(silentWav());
-  let keepTimer;
-  function startKeep() {
-    clearTimeout(keepTimer);
-    // With the screen locked, iOS only lets the song itself start again; starting the silent track
-    // then would block it. So the silent track only (re)starts while the app is on screen.
-    if (keep.paused && !document.hidden) keep.play().catch(() => {});
-  }
-  function scheduleKeepStop() {
-    clearTimeout(keepTimer);
-    keepTimer = setTimeout(() => keep.pause(), 30 * 60 * 1000); // let go after 30 minutes paused
-  }
-  // A pause the listener asked for (button, lock screen, headphones) also stops the silent track right away,
-  // otherwise iOS shows the looping silent track as "playing" on the lock screen.
-  // Other pauses (song changes, calls) leave it running exactly like before.
-  function pauseByUser() {
-    audio.pause();
-    clearTimeout(keepTimer);
-    if (!keep.paused) keep.pause();
-  }
+  // One audio element only. A second "keep-awake" player fought with this one on iOS: it took over the
+  // lock screen, made resume silent, and could leave iOS audio stuck until a phone restart.
+  // Moving to the next song happens straight from the 'ended' event, which iOS allows with the screen off.
+  function pauseByUser() { audio.pause(); }
 
   function startQueue(ids, name, plId, startId) {
     queue = ids.slice();
@@ -898,7 +866,6 @@
     const s = songById(id);
     if (!s) return;
     if (!s.blob || !s.blob.size) { toast('The file for "' + displayName(s) + '" is empty. Remove it and add it again.'); return; }
-    startKeep();
     if (!queue.includes(id)) { queue = songs.map((x) => x.id); queueName = 'Library'; queuePlId = null; curId = id; rebuildOrder(); }
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     objectUrl = URL.createObjectURL(s.blob);
@@ -925,7 +892,7 @@
       }
       return;
     }
-    if (audio.paused) { startKeep(); audio.play(); } else pauseByUser();
+    if (audio.paused) audio.play().catch(() => {}); else pauseByUser();
   }
 
   function next(fromEnded = false) {
@@ -1040,8 +1007,8 @@
     $('#playIcon').innerHTML = '<path d="' + (audio.paused ? PLAY_PATH : PAUSE_PATH) + '"/>';
     $('#playBtn').setAttribute('aria-label', audio.paused ? 'Play' : 'Pause');
   }
-  audio.addEventListener('play', () => { startKeep(); paintPlayIcon(); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; });
-  audio.addEventListener('pause', () => { scheduleKeepStop(); paintPlayIcon(); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; });
+  audio.addEventListener('play', () => { paintPlayIcon(); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; });
+  audio.addEventListener('pause', () => { paintPlayIcon(); updatePosition(); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; });
   audio.addEventListener('timeupdate', paintSeek);
   audio.addEventListener('loadedmetadata', () => { paintSeek(); updatePosition(); });
   audio.addEventListener('seeked', updatePosition);
@@ -1069,7 +1036,7 @@
   }
   if ('mediaSession' in navigator) {
     const set = (a, h) => { try { navigator.mediaSession.setActionHandler(a, h); } catch { /* unsupported */ } };
-    set('play', () => { startKeep(); audio.play().catch(() => {}); });
+    set('play', () => { audio.play().catch(() => {}); });
     set('pause', pauseByUser);
     set('previoustrack', prev);
     set('nexttrack', () => next(false));
