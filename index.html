@@ -10,26 +10,28 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Player">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#121428">
+<meta name="theme-color" content="#000000">
 <style>
   :root {
-    --ink: #121428;
-    --panel: #1b1f3b;
-    --panel-2: #252a52;
-    --text: #ebe8f7;
-    --muted: #8f93b8;
-    --accent: #ff8fb8;
-    --accent-ink: #2a0f1e;
+    --ink: #000000;
+    --panel: #130b20;
+    --panel-2: #26143f;
+    --text: #f1eafc;
+    --muted: #9a8bb8;
+    --accent: #a86bff;
+    --accent-ink: #0a0612;
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { height: 100%; margin: 0; }
+  html { height: 100%; margin: 0; background: var(--panel); }
   body {
+    margin: 0;
     background: var(--ink);
     color: var(--text);
     display: flex;
     flex-direction: column;
-    height: 100dvh;
+    position: fixed;
+    inset: 0;
     overflow: hidden;
   }
   header {

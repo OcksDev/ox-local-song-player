@@ -1,5 +1,5 @@
 // Bump this version string whenever you change any app file so phones pick up the update.
-const CACHE = 'pocket-player-v1';
+const CACHE = 'pocket-player-v2';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {
