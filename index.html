@@ -32,9 +32,7 @@
     display: flex;
     flex-direction: column;
     position: fixed;
-    top: 0; left: 0; right: 0;
-    /* --vp-gap stretches the app down to the real screen bottom when iOS reports a too-short viewport */
-    bottom: calc(-1 * var(--vp-gap, 0px));
+    inset: 0;
     overflow: hidden;
     overscroll-behavior: none;
   }
@@ -102,6 +100,7 @@
   li.prow .fg { position: relative; display: flex; align-items: center; background: var(--ink); border-radius: 12px; touch-action: pan-y; }
   li.prow.current .fg { background: var(--panel); }
   li.prow .pick { padding: 12px 10px 12px 2px; }
+  li.prow .act.more { padding: 8px 10px; }
   li.prow .handle {
     background: none; border: 0; color: var(--muted); padding: 12px 10px 12px 8px;
     display: grid; place-items: center; touch-action: none;
@@ -127,11 +126,13 @@
     position: absolute; left: 0; right: 0; bottom: 0; z-index: 5;
     background: var(--panel);
     border-radius: 18px 18px 0 0;
-    padding: 12px 18px calc(env(safe-area-inset-bottom, 0px) * 0.5 + 4px);
+    /* --foot-pad is set from JS: tiny when iOS already leaves room below the app, safe-area otherwise */
+    padding: 10px 18px var(--foot-pad, calc(env(safe-area-inset-bottom, 0px) * 0.5 + 4px));
   }
-  .from { font-size: 12px; font-weight: 600; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 2px; }
-  .now { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 20px; }
-  .seek-row { display: flex; align-items: center; gap: 10px; margin: 6px 0 2px; }
+  .now-row { display: flex; align-items: baseline; gap: 10px; min-height: 20px; }
+  .now { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .from { flex: none; max-width: 42%; font-size: 12px; font-weight: 600; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .seek-row { display: flex; align-items: center; gap: 10px; margin: 4px 0 0; }
   .time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 38px; }
   .time.right { text-align: right; }
   input[type=range] {
@@ -145,7 +146,7 @@
   .controls button svg { width: 24px; height: 24px; fill: currentColor; }
   .controls .toggle { color: var(--muted); }
   .controls .toggle.on { color: var(--accent); }
-  .controls .play { background: var(--accent); color: var(--accent-ink); width: 54px; height: 54px; }
+  .controls .play { background: var(--accent); color: var(--accent-ink); width: 50px; height: 50px; }
   .controls .play svg { width: 26px; height: 26px; }
   .storage { text-align: center; font-size: 11px; color: var(--muted); padding: 18px 0 4px; min-height: 14px; }
   .hidden, #sheet.hidden { display: none !important; }
@@ -169,6 +170,25 @@
   #sheet .opt.member { background: var(--panel-2); }
   #sheet .opt.danger { color: var(--danger); }
   #sheet .done { margin-top: 12px; width: 100%; }
+  #menuBack { position: fixed; inset: 0; z-index: 25; }
+  #menu {
+    position: fixed; z-index: 26; min-width: 210px; max-width: calc(100% - 24px);
+    background: var(--panel-2); border-radius: 14px; overflow: hidden;
+    box-shadow: 0 12px 36px rgba(0,0,0,.6);
+    transform-origin: top right;
+  }
+  #menu.up { transform-origin: bottom right; }
+  #menu button {
+    display: block; width: 100%; background: none; border: 0; color: var(--text);
+    font: inherit; font-size: 16px; text-align: left; padding: 13px 16px;
+  }
+  #menu button + button { border-top: 1px solid rgba(255,255,255,.08); }
+  #menu button:active { background: rgba(255,255,255,.06); }
+  #menu button.danger { color: var(--danger); }
+  @media (prefers-reduced-motion: no-preference) {
+    #menu { animation: pop .14s ease-out; }
+    @keyframes pop { from { opacity: 0; transform: scale(.9); } to { opacity: 1; transform: scale(1); } }
+  }
   @media (prefers-reduced-motion: no-preference) {
     li:not(.prow), .add-btn, .controls button, .tabs button { transition: background-color .15s; }
   }
@@ -197,8 +217,10 @@
 </main>
 
 <footer>
-  <div class="from hidden" id="from"></div>
-  <div class="now" id="now">Nothing playing</div>
+  <div class="now-row">
+    <div class="now" id="now">Nothing playing</div>
+    <div class="from hidden" id="from"></div>
+  </div>
   <div class="seek-row">
     <span class="time" id="cur">0:00</span>
     <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek">
@@ -223,6 +245,8 @@
   </div>
 </footer>
 
+<div id="menuBack" class="hidden"></div>
+<div id="menu" class="hidden" role="menu"></div>
 <div id="sheet" class="hidden"><div class="panel" id="sheetPanel"></div></div>
 <audio id="audio" preload="auto" playsinline></audio>
 <div id="toast" class="hidden" role="status"></div>
@@ -233,7 +257,7 @@
   const audio = $('#audio');
   const mainEl = $('main');
   const footerEl = $('footer');
-  const APP_VERSION = 'v9';
+  const APP_VERSION = 'v10';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
   const HANDLE_SVG = '<svg viewBox="0 0 24 24"><path d="M4 7h16v2H4V7zm0 4h16v2H4v-2zm0 4h16v2H4v-2z"/></svg>';
 
@@ -253,7 +277,9 @@
   let busyUI = false;      // true while a row is being dragged or swiped
   let pendingRender = false;
 
-  // ---------- fit the real screen (iOS home-screen apps can report a too-short viewport) ----------
+  // ---------- fit the screen ----------
+  // iOS home-screen apps sometimes get a viewport shorter than the screen; nothing can be drawn in that
+  // strip, but it already clears the home indicator, so the player bar then needs almost no bottom padding.
   function fixViewportGap() {
     const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
     let gap = 0;
@@ -263,7 +289,8 @@
       gap = Math.round(full - innerHeight);
       if (gap < 0 || gap > 150) gap = 0;
     }
-    document.documentElement.style.setProperty('--vp-gap', gap + 'px');
+    if (gap > 20) document.documentElement.style.setProperty('--foot-pad', '2px');
+    else document.documentElement.style.removeProperty('--foot-pad');
   }
   fixViewportGap();
   addEventListener('resize', fixViewportGap);
@@ -396,7 +423,7 @@
           onPick: () => startQueue(songs.map((x) => x.id), 'Library', null, s.id),
           actions: [
             mkBtn('act plus', '+', 'Add ' + displayName(s) + ' to a playlist', () => openSheet(s.id)),
-            mkBtn('act more', '\u22ef', 'More options for ' + displayName(s), () => openSongMenu(s))
+            mkMoreBtn(s, null)
           ]
         }));
       }
@@ -477,7 +504,8 @@
       startQueue(ids, pl.name, pl.id, id);
     });
 
-    fg.append(handle, pick);
+    const more = mkMoreBtn(s, pl, li);
+    fg.append(handle, pick, more);
     li.append(bg, fg);
     attachDrag(handle, li, pl);
     attachSwipe(fg, li, bg, pl, s);
@@ -562,6 +590,7 @@
 
     fg.addEventListener('pointerdown', (e) => {
       if (e.target.closest('.handle') || busyUI) return;
+      closeMenu();
       sx = e.clientX; sy = e.clientY; dx = 0;
       pid = e.pointerId; active = true; swiping = false;
       li.dataset.swiped = '';
@@ -720,25 +749,60 @@
     sheetDone(panel, 'Done');
   }
 
-  function openSongMenu(s) {
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = displayName(s);
-    panel.appendChild(h);
-    const opt = (text, cls, fn) => {
+  // ---------- song menu (pops up next to the ⋯ button) ----------
+  function mkMoreBtn(s, pl, li) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'act more';
+    b.textContent = '\u22ef';
+    b.setAttribute('aria-label', 'More options for ' + displayName(s));
+    b.setAttribute('aria-haspopup', 'menu');
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (li && li.dataset.swiped) { li.dataset.swiped = ''; return; }
+      openSongMenu(b, s, pl);
+    });
+    return b;
+  }
+
+  function openSongMenu(anchor, s, pl) {
+    const menu = $('#menu');
+    menu.innerHTML = '';
+    const item = (text, cls, fn) => {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'opt' + (cls ? ' ' + cls : '');
+      b.setAttribute('role', 'menuitem');
+      if (cls) b.className = cls;
       b.textContent = text;
-      b.addEventListener('click', () => { closeSheet(); fn(); });
-      panel.appendChild(b);
+      b.addEventListener('click', () => { closeMenu(); fn(); });
+      menu.appendChild(b);
     };
-    opt('Rename', '', () => renameSong(s));
-    opt('Remove from OXLSP', 'danger', () => removeSong(s));
-    sheetDone(panel, 'Cancel');
-    $('#sheet').classList.remove('hidden');
+    item('Rename', '', () => renameSong(s));
+    if (pl) item('Remove from playlist', '', async () => {
+      await removeFromPlaylist(pl, s.id);
+      toast('Removed "' + displayName(s) + '" from ' + pl.name);
+      render();
+    });
+    item('Delete', 'danger', () => removeSong(s));
+
+    menu.classList.remove('hidden', 'up');
+    $('#menuBack').classList.remove('hidden');
+    const r = anchor.getBoundingClientRect();
+    const h = menu.offsetHeight;
+    const limit = footerEl.getBoundingClientRect().top - 8;
+    let top = r.bottom + 4;
+    if (top + h > limit && r.top - h - 4 > 8) { top = r.top - h - 4; menu.classList.add('up'); }
+    menu.style.top = Math.max(8, top) + 'px';
+    menu.style.right = Math.max(12, innerWidth - r.right) + 'px';
+    menu.style.left = 'auto';
   }
+
+  function closeMenu() {
+    $('#menu').classList.add('hidden');
+    $('#menuBack').classList.add('hidden');
+  }
+  $('#menuBack').addEventListener('pointerdown', (e) => { e.preventDefault(); closeMenu(); });
+  mainEl.addEventListener('scroll', closeMenu, { passive: true });
 
   $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
 
@@ -866,7 +930,7 @@
   }
 
   async function removeSong(s) {
-    if (!confirm('Remove "' + displayName(s) + '" from OXLSP? It will also leave any playlists.')) return;
+    if (!confirm('Delete "' + displayName(s) + '"? It will be removed from OXLSP and from any playlists.')) return;
     if (s.id === curId) {
       audio.pause();
       audio.removeAttribute('src');
