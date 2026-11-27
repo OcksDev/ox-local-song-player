@@ -1,6 +1,6 @@
 {
-  "name": "Pocket Player",
-  "short_name": "Player",
+  "name": "OXLSP",
+  "short_name": "OXLSP",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

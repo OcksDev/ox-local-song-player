@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Pocket Player</title>
+<title>OXLSP</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Player">
+<meta name="apple-mobile-web-app-title" content="OXLSP">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#000000">
 <style>
@@ -23,7 +23,7 @@
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html { height: 100%; margin: 0; background: var(--panel); }
+  html { height: 100%; margin: 0; background: var(--panel); overflow: hidden; overscroll-behavior: none; }
   body {
     margin: 0;
     background: var(--ink);
@@ -33,6 +33,7 @@
     position: fixed;
     inset: 0;
     overflow: hidden;
+    overscroll-behavior: none;
   }
   header {
     display: flex;
@@ -40,7 +41,7 @@
     justify-content: space-between;
     padding: calc(env(safe-area-inset-top, 0px) + 14px) 18px 12px;
   }
-  header h1 { font-size: 22px; font-weight: 700; margin: 0; letter-spacing: -0.01em; }
+  header h1 { font-size: 22px; font-weight: 700; margin: 0; letter-spacing: 0.04em; }
   .add-btn {
     background: var(--accent);
     color: var(--accent-ink);
@@ -51,48 +52,56 @@
     font-weight: 600;
     font-family: inherit;
   }
-  main { flex: 1; overflow-y: auto; padding: 0 12px 12px; -webkit-overflow-scrolling: touch; }
-  .count { color: var(--muted); font-size: 13px; padding: 0 6px 8px; }
-  ul { list-style: none; margin: 0; padding: 0; }
-  li {
-    display: flex;
-    align-items: center;
-    border-radius: 12px;
-    margin-bottom: 2px;
+  .tabs { display: flex; gap: 6px; padding: 0 18px 10px; }
+  .tabs button {
+    flex: 1;
+    background: var(--panel);
+    color: var(--muted);
+    border: 0;
+    border-radius: 10px;
+    padding: 9px;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
   }
+  .tabs button.on { background: var(--panel-2); color: var(--accent); }
+  main {
+    flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+    padding: 0 12px calc(var(--footer-h, 230px) + 12px);
+    -webkit-overflow-scrolling: touch;
+  }
+  .count { color: var(--muted); font-size: 13px; padding: 0 6px 8px; min-height: 8px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; align-items: center; border-radius: 12px; margin-bottom: 2px; }
   li.current { background: var(--panel); }
   li .pick {
-    flex: 1;
-    min-width: 0;
-    background: none;
-    border: 0;
-    color: inherit;
-    font: inherit;
-    text-align: left;
-    padding: 13px 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
+    flex: 1; min-width: 0; background: none; border: 0; color: inherit; font: inherit;
+    text-align: left; padding: 13px 10px; display: flex; flex-direction: column; gap: 2px;
   }
   li .title { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   li.current .title { color: var(--accent); font-weight: 600; }
   li .meta { font-size: 12px; color: var(--muted); }
-  li .del {
-    background: none;
-    border: 0;
-    color: var(--muted);
-    padding: 12px 14px;
-    font-size: 13px;
-    font-family: inherit;
+  .act {
+    background: none; border: 0; color: var(--muted);
+    padding: 12px 10px; font-size: 13px; font-family: inherit;
   }
-  .empty {
-    margin: 40px 14px;
-    color: var(--muted);
-    line-height: 1.5;
-    font-size: 15px;
+  .act:disabled { opacity: 0.25; }
+  .act.plus { color: var(--accent); font-size: 24px; line-height: 1; padding: 8px 12px; }
+  .act.arrow { font-size: 16px; padding: 12px 8px; }
+  .newpl {
+    width: 100%; background: var(--panel); color: var(--accent); border: 0;
+    border-radius: 12px; padding: 14px; font: inherit; font-size: 15px; font-weight: 600; margin-bottom: 8px;
   }
+  .plhead { padding: 0 6px 10px; }
+  .plhead .back { background: none; border: 0; color: var(--accent); font: inherit; font-size: 15px; padding: 4px 0 8px; }
+  .plhead h2 { margin: 0 0 12px; font-size: 24px; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+  .plbar { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill { background: var(--panel-2); color: var(--text); border: 0; border-radius: 999px; padding: 9px 16px; font: inherit; font-size: 14px; font-weight: 600; }
+  .pill.primary { background: var(--accent); color: var(--accent-ink); }
+  .empty { margin: 30px 14px; color: var(--muted); line-height: 1.5; font-size: 15px; }
   .empty strong { color: var(--text); }
   footer {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
     background: var(--panel);
     border-radius: 22px 22px 0 0;
     padding: 16px 20px calc(env(safe-area-inset-bottom, 0px) + 16px);
@@ -102,49 +111,41 @@
   .time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 38px; }
   .time.right { text-align: right; }
   input[type=range] {
-    -webkit-appearance: none;
-    appearance: none;
-    flex: 1;
-    height: 4px;
-    border-radius: 2px;
+    -webkit-appearance: none; appearance: none; flex: 1; height: 4px; border-radius: 2px;
     background: linear-gradient(to right, var(--accent) var(--pct, 0%), var(--panel-2) var(--pct, 0%));
     outline: none;
   }
-  input[type=range]::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    width: 16px; height: 16px;
-    border-radius: 50%;
-    background: var(--text);
-  }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--text); }
   .controls { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
-  .controls button {
-    background: none;
-    border: 0;
-    color: var(--text);
-    width: 52px; height: 52px;
-    display: grid; place-items: center;
-    border-radius: 50%;
-  }
+  .controls button { background: none; border: 0; color: var(--text); width: 52px; height: 52px; display: grid; place-items: center; border-radius: 50%; }
   .controls button svg { width: 26px; height: 26px; fill: currentColor; }
   .controls .toggle { color: var(--muted); }
   .controls .toggle.on { color: var(--accent); }
-  .controls .play {
-    background: var(--accent);
-    color: var(--accent-ink);
-    width: 64px; height: 64px;
-  }
+  .controls .play { background: var(--accent); color: var(--accent-ink); width: 64px; height: 64px; }
   .controls .play svg { width: 30px; height: 30px; }
   .storage { text-align: center; font-size: 11px; color: var(--muted); margin-top: 8px; min-height: 14px; }
   .hidden { display: none; }
   #toast {
-    position: fixed; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 70px);
-    transform: translateX(-50%);
-    background: var(--panel-2); color: var(--text);
-    padding: 10px 16px; border-radius: 12px; font-size: 14px;
-    max-width: 88%; text-align: center;
+    position: fixed; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 70px); z-index: 30;
+    transform: translateX(-50%); background: var(--panel-2); color: var(--text);
+    padding: 10px 16px; border-radius: 12px; font-size: 14px; max-width: 88%; text-align: center;
   }
+  #sheet { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,0.6); display: flex; align-items: flex-end; }
+  #sheet .panel {
+    background: var(--panel); width: 100%; border-radius: 22px 22px 0 0; max-height: 75%; overflow-y: auto;
+    padding: 18px 18px calc(env(safe-area-inset-bottom, 0px) + 18px);
+  }
+  #sheet h3 { margin: 0 0 12px; font-size: 18px; }
+  #sheet .opt {
+    display: flex; justify-content: space-between; align-items: center; width: 100%;
+    background: none; border: 0; border-radius: 10px; color: var(--text); font: inherit; font-size: 16px;
+    padding: 13px 10px; text-align: left;
+  }
+  #sheet .opt .tick { color: var(--accent); font-weight: 700; }
+  #sheet .opt.member { background: var(--panel-2); }
+  #sheet .done { margin-top: 12px; width: 100%; }
   @media (prefers-reduced-motion: no-preference) {
-    li, .add-btn, .controls button { transition: background-color .15s; }
+    li, .add-btn, .controls button, .tabs button { transition: background-color .15s; }
   }
   button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>
@@ -152,18 +153,21 @@
 <body>
 
 <header>
-  <h1>Pocket Player</h1>
+  <h1>OXLSP</h1>
   <button class="add-btn" id="addBtn" type="button">Add songs</button>
   <input id="fileInput" class="hidden" type="file" multiple accept="audio/*,.mp3,.m4a,.aac,.wav,.flac">
 </header>
 
+<nav class="tabs">
+  <button type="button" id="tabSongs" class="on">Songs</button>
+  <button type="button" id="tabPlaylists">Playlists</button>
+</nav>
+
 <main>
+  <div class="plhead hidden" id="plHead"></div>
   <div class="count" id="count"></div>
   <ul id="list"></ul>
-  <div class="empty hidden" id="empty">
-    <strong>No songs yet.</strong><br>
-    Tap <strong>Add songs</strong> and pick audio files from the Files app. Select as many as you like at once. They are copied into the player, so they keep working with no internet.
-  </div>
+  <div class="empty hidden" id="empty"></div>
 </main>
 
 <footer>
@@ -174,7 +178,7 @@
     <span class="time right" id="dur">0:00</span>
   </div>
   <div class="controls">
-    <button class="toggle" id="shuffleBtn" type="button" aria-label="Shuffle">
+    <button class="toggle" id="shuffleBtn" type="button" aria-label="Shuffle: off">
       <svg viewBox="0 0 24 24"><path d="M16 3h5v5l-2-2-4.6 4.6-1.4-1.4L17.6 4.6 16 3zM3 6h4.5c1 0 1.9.4 2.6 1.1l8 8L20 13.6V18h-4.4l1.8-1.8-8-8C9 7.9 8.8 7.8 8.5 7.8H3V6zm0 10.2h4.5c.3 0 .5-.1.7-.3l1.7-1.7 1.4 1.4-1.7 1.7c-.7.7-1.6 1.1-2.6 1.1H3v-1.8zM16 21l1.6-1.6-3.6-3.6 1.4-1.4 3.6 3.6L21 16v5h-5z"/></svg>
     </button>
     <button id="prevBtn" type="button" aria-label="Previous song">
@@ -193,6 +197,7 @@
   <div class="storage" id="storage"></div>
 </footer>
 
+<div id="sheet" class="hidden"><div class="panel" id="sheetPanel"></div></div>
 <audio id="audio" preload="auto" playsinline></audio>
 <div id="toast" class="hidden" role="status"></div>
 
@@ -200,40 +205,55 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   const audio = $('#audio');
+  const APP_VERSION = 'v5';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
-  const APP_VERSION = 'v3';
   let swReg = null;
   let songs = [];
+  let playlists = [];
+  let queue = [];          // song ids in the order they will play
+  let queueName = 'Library';
+  let queuePlId = null;    // playlist id the queue came from (null = whole library)
   let curId = null;
   let objectUrl = null;
   let shuffle = false;
   let repeat = 'off'; // off | all | one
+  let tab = 'songs';
+  let openPl = null;
 
   // ---------- storage (IndexedDB) ----------
+  // NOTE: database name stays 'pocket-player' so songs imported before the rename are kept.
   const dbReady = new Promise((resolve, reject) => {
-    const req = indexedDB.open('pocket-player', 1);
-    req.onupgradeneeded = () => req.result.createObjectStore('songs', { keyPath: 'id', autoIncrement: true });
+    const req = indexedDB.open('pocket-player', 2);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains('songs')) db.createObjectStore('songs', { keyPath: 'id', autoIncrement: true });
+      if (!db.objectStoreNames.contains('playlists')) db.createObjectStore('playlists', { keyPath: 'id', autoIncrement: true });
+    };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
 
-  async function dbRun(mode, fn) {
+  async function dbRun(store, mode, fn) {
     const db = await dbReady;
     return new Promise((resolve, reject) => {
-      const t = db.transaction('songs', mode);
-      const req = fn(t.objectStore('songs'));
+      const t = db.transaction(store, mode);
+      const req = fn(t.objectStore(store));
       t.oncomplete = () => resolve(req ? req.result : undefined);
       t.onerror = () => reject(t.error);
       t.onabort = () => reject(t.error);
     });
   }
 
-  async function loadSongs() {
-    songs = await dbRun('readonly', (s) => s.getAll());
+  async function loadAll() {
+    songs = await dbRun('songs', 'readonly', (s) => s.getAll());
     songs.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+    playlists = await dbRun('playlists', 'readonly', (s) => s.getAll());
+    playlists.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
     render();
   }
+
+  const savePlaylist = (pl) => dbRun('playlists', 'readwrite', (s) => s.put(pl));
 
   // ---------- helpers ----------
   const cleanName = (n) => n.replace(/\.[^.]+$/, '');
@@ -243,7 +263,9 @@
     return m + ':' + String(s).padStart(2, '0');
   };
   const fmtSize = (b) => (b / 1048576).toFixed(1) + ' MB';
-  const idx = () => songs.findIndex((s) => s.id === curId);
+  const songById = (id) => songs.find((s) => s.id === id);
+  const validIds = (pl) => pl.songIds.filter((id) => songById(id));
+  const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 
   let toastTimer;
   function toast(msg) {
@@ -255,34 +277,126 @@
   }
 
   // ---------- rendering ----------
+  function mkBtn(cls, text, label, fn) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = cls;
+    b.textContent = text;
+    if (label) b.setAttribute('aria-label', label);
+    b.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+    return b;
+  }
+
+  function mkRow({ title, meta, current, onPick, actions = [] }) {
+    const li = document.createElement('li');
+    if (current) li.className = 'current';
+    const pick = document.createElement('button');
+    pick.className = 'pick';
+    pick.type = 'button';
+    const t = document.createElement('span'); t.className = 'title'; t.textContent = title;
+    const m = document.createElement('span'); m.className = 'meta'; m.textContent = meta;
+    pick.append(t, m);
+    pick.addEventListener('click', onPick);
+    li.appendChild(pick);
+    actions.forEach((a) => li.appendChild(a));
+    return li;
+  }
+
   function render() {
-    const list = $('#list');
-    list.innerHTML = '';
-    $('#empty').classList.toggle('hidden', songs.length > 0);
-    $('#count').textContent = songs.length ? songs.length + (songs.length === 1 ? ' song' : ' songs') : '';
-    for (const s of songs) {
-      const li = document.createElement('li');
-      if (s.id === curId) li.className = 'current';
-
-      const pick = document.createElement('button');
-      pick.className = 'pick';
-      pick.type = 'button';
-      pick.innerHTML = '<span class="title"></span><span class="meta"></span>';
-      pick.querySelector('.title').textContent = cleanName(s.name);
-      pick.querySelector('.meta').textContent = fmtSize(s.size);
-      pick.addEventListener('click', () => playById(s.id));
-
-      const del = document.createElement('button');
-      del.className = 'del';
-      del.type = 'button';
-      del.textContent = 'Remove';
-      del.setAttribute('aria-label', 'Remove ' + cleanName(s.name));
-      del.addEventListener('click', () => removeSong(s));
-
-      li.append(pick, del);
-      list.appendChild(li);
-    }
+    $('#tabSongs').classList.toggle('on', tab === 'songs');
+    $('#tabPlaylists').classList.toggle('on', tab === 'playlists');
+    renderList();
     updateStorage();
+  }
+
+  function renderList() {
+    const list = $('#list');
+    const head = $('#plHead');
+    const empty = $('#empty');
+    const count = $('#count');
+    list.innerHTML = '';
+    head.innerHTML = '';
+    head.classList.add('hidden');
+    empty.classList.add('hidden');
+    count.textContent = '';
+
+    if (tab === 'songs') {
+      count.textContent = songs.length ? plural(songs.length, 'song') : '';
+      if (!songs.length) {
+        empty.innerHTML = '<strong>No songs yet.</strong><br>Tap <strong>Add songs</strong> and pick audio files from the Files app. Select as many as you like at once. They are copied into the player, so they keep working with no internet.';
+        empty.classList.remove('hidden');
+      }
+      for (const s of songs) {
+        list.appendChild(mkRow({
+          title: cleanName(s.name),
+          meta: fmtSize(s.size),
+          current: s.id === curId,
+          onPick: () => startQueue(songs.map((x) => x.id), 'Library', null, s.id),
+          actions: [
+            mkBtn('act plus', '+', 'Add ' + cleanName(s.name) + ' to a playlist', () => openSheet(s.id)),
+            mkBtn('act', 'Remove', 'Remove ' + cleanName(s.name), () => removeSong(s))
+          ]
+        }));
+      }
+      return;
+    }
+
+    if (openPl !== null && !playlists.some((p) => p.id === openPl)) openPl = null;
+
+    if (openPl === null) {
+      count.textContent = playlists.length ? plural(playlists.length, 'playlist') : '';
+      const li = document.createElement('li');
+      li.style.display = 'block';
+      li.appendChild(mkBtn('newpl', '+ New playlist', null, () => { newPlaylist(); }));
+      list.appendChild(li);
+      if (!playlists.length) {
+        empty.innerHTML = '<strong>No playlists yet.</strong><br>Make one here, then go to <strong>Songs</strong> and tap the <strong>+</strong> next to a song to add it.';
+        empty.classList.remove('hidden');
+      }
+      for (const pl of playlists) {
+        list.appendChild(mkRow({
+          title: pl.name,
+          meta: plural(validIds(pl).length, 'song'),
+          current: pl.id === queuePlId && curId !== null,
+          onPick: () => { openPl = pl.id; render(); }
+        }));
+      }
+      return;
+    }
+
+    const pl = playlists.find((p) => p.id === openPl);
+    const ids = validIds(pl);
+    count.textContent = plural(ids.length, 'song');
+    head.classList.remove('hidden');
+    const back = mkBtn('back', '\u2039 Playlists', null, () => { openPl = null; render(); });
+    const h = document.createElement('h2');
+    h.textContent = pl.name;
+    const bar = document.createElement('div');
+    bar.className = 'plbar';
+    bar.append(
+      mkBtn('pill primary', 'Play', 'Play playlist', () => playPlaylist(pl)),
+      mkBtn('pill', 'Rename', null, () => renamePlaylist(pl)),
+      mkBtn('pill', 'Delete', null, () => deletePlaylist(pl))
+    );
+    head.append(back, h, bar);
+    if (!ids.length) {
+      empty.innerHTML = '<strong>This playlist is empty.</strong><br>Go to <strong>Songs</strong> and tap the <strong>+</strong> next to a song to add it here.';
+      empty.classList.remove('hidden');
+    }
+    ids.forEach((id, i) => {
+      const s = songById(id);
+      const up = mkBtn('act arrow', '\u2191', 'Move up', () => moveInPlaylist(pl, i, -1));
+      const down = mkBtn('act arrow', '\u2193', 'Move down', () => moveInPlaylist(pl, i, 1));
+      up.disabled = i === 0;
+      down.disabled = i === ids.length - 1;
+      list.appendChild(mkRow({
+        title: cleanName(s.name),
+        meta: fmtSize(s.size),
+        current: s.id === curId,
+        onPick: () => startQueue(ids, pl.name, pl.id, id),
+        actions: [up, down, mkBtn('act', 'Remove', 'Remove from playlist', () => toggleMember(pl, id).then(render))]
+      }));
+    });
   }
 
   async function updateStorage() {
@@ -292,10 +406,116 @@
     } catch { $('#storage').textContent = APP_VERSION; }
   }
 
+  // ---------- playlists ----------
+  async function newPlaylist() {
+    const name = (prompt('Playlist name') || '').trim();
+    if (!name) return null;
+    const id = await dbRun('playlists', 'readwrite', (s) => s.add({ name, songIds: [] }));
+    await loadAll();
+    return playlists.find((p) => p.id === id) || null;
+  }
+
+  async function renamePlaylist(pl) {
+    const name = (prompt('Rename playlist', pl.name) || '').trim();
+    if (!name || name === pl.name) return;
+    pl.name = name;
+    await savePlaylist(pl);
+    if (queuePlId === pl.id) queueName = name;
+    await loadAll();
+  }
+
+  async function deletePlaylist(pl) {
+    if (!confirm('Delete the playlist "' + pl.name + '"? Your songs stay in the library.')) return;
+    await dbRun('playlists', 'readwrite', (s) => s.delete(pl.id));
+    if (queuePlId === pl.id) queuePlId = null;
+    openPl = null;
+    await loadAll();
+  }
+
+  function refreshQueue(pl) {
+    if (queuePlId === pl.id) queue = validIds(pl);
+  }
+
+  async function toggleMember(pl, songId) {
+    const has = pl.songIds.includes(songId);
+    pl.songIds = has ? pl.songIds.filter((x) => x !== songId) : [...pl.songIds, songId];
+    await savePlaylist(pl);
+    refreshQueue(pl);
+  }
+
+  async function moveInPlaylist(pl, i, dir) {
+    const ids = validIds(pl);
+    const j = i + dir;
+    if (j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    pl.songIds = ids;
+    await savePlaylist(pl);
+    refreshQueue(pl);
+    render();
+  }
+
+  function playPlaylist(pl) {
+    const ids = validIds(pl);
+    if (!ids.length) { toast('Add some songs to this playlist first'); return; }
+    const start = shuffle ? ids[Math.floor(Math.random() * ids.length)] : ids[0];
+    startQueue(ids, pl.name, pl.id, start);
+  }
+
+  // ---------- add-to-playlist sheet ----------
+  function openSheet(songId) {
+    renderSheet(songId);
+    $('#sheet').classList.remove('hidden');
+  }
+  function closeSheet() { $('#sheet').classList.add('hidden'); }
+
+  function renderSheet(songId) {
+    const s = songById(songId);
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'Add "' + (s ? cleanName(s.name) : 'song') + '" to a playlist';
+    panel.appendChild(h);
+    for (const pl of playlists) {
+      const member = pl.songIds.includes(songId);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'opt' + (member ? ' member' : '');
+      const label = document.createElement('span'); label.textContent = pl.name;
+      const tick = document.createElement('span'); tick.className = 'tick'; tick.textContent = member ? '\u2713' : '';
+      b.append(label, tick);
+      b.addEventListener('click', async () => { await toggleMember(pl, songId); renderSheet(songId); render(); });
+      panel.appendChild(b);
+    }
+    const nb = document.createElement('button');
+    nb.type = 'button';
+    nb.className = 'opt';
+    nb.innerHTML = '<span style="color:var(--accent);font-weight:600">+ New playlist</span>';
+    nb.addEventListener('click', async () => {
+      const pl = await newPlaylist();
+      if (pl) { await toggleMember(pl, songId); renderSheet(songId); render(); }
+    });
+    panel.appendChild(nb);
+    const done = document.createElement('button');
+    done.type = 'button';
+    done.className = 'pill primary done';
+    done.textContent = 'Done';
+    done.addEventListener('click', closeSheet);
+    panel.appendChild(done);
+  }
+  $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
+
   // ---------- playback ----------
+  function startQueue(ids, name, plId, startId) {
+    queue = ids.slice();
+    queueName = name;
+    queuePlId = plId;
+    playById(startId);
+  }
+
   function playById(id) {
-    const s = songs.find((x) => x.id === id);
+    const s = songById(id);
     if (!s) return;
+    if (!queue.includes(id)) { queue = songs.map((x) => x.id); queueName = 'Library'; queuePlId = null; }
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     objectUrl = URL.createObjectURL(s.blob);
     curId = id;
@@ -311,38 +531,45 @@
 
   function togglePlay() {
     if (curId === null) {
-      if (songs.length) playById(songs[shuffle ? Math.floor(Math.random() * songs.length) : 0].id);
+      if (tab === 'playlists' && openPl !== null) {
+        const pl = playlists.find((p) => p.id === openPl);
+        if (pl) { playPlaylist(pl); return; }
+      }
+      if (songs.length) {
+        const start = songs[shuffle ? Math.floor(Math.random() * songs.length) : 0].id;
+        startQueue(songs.map((x) => x.id), 'Library', null, start);
+      }
       return;
     }
     audio.paused ? audio.play() : audio.pause();
   }
 
   function next(fromEnded = false) {
-    if (!songs.length) return;
-    const i = idx();
+    if (!queue.length) return;
+    const i = queue.indexOf(curId);
     let n;
-    if (shuffle && songs.length > 1) {
-      do { n = Math.floor(Math.random() * songs.length); } while (n === i);
+    if (shuffle && queue.length > 1) {
+      do { n = Math.floor(Math.random() * queue.length); } while (n === i);
     } else {
       n = i + 1;
-      if (n >= songs.length) {
+      if (n >= queue.length) {
         if (fromEnded && repeat === 'off') { audio.pause(); audio.currentTime = 0; return; }
         n = 0;
       }
     }
-    playById(songs[n].id);
+    playById(queue[n]);
   }
 
   function prev() {
-    if (!songs.length) return;
+    if (!queue.length) return;
     if (audio.currentTime > 3) { audio.currentTime = 0; return; }
-    const i = idx();
-    const n = i <= 0 ? songs.length - 1 : i - 1;
-    playById(songs[n].id);
+    const i = queue.indexOf(curId);
+    const n = i <= 0 ? queue.length - 1 : i - 1;
+    playById(queue[n]);
   }
 
   async function removeSong(s) {
-    if (!confirm('Remove "' + cleanName(s.name) + '" from the player?')) return;
+    if (!confirm('Remove "' + cleanName(s.name) + '" from OXLSP? It will also leave any playlists.')) return;
     if (s.id === curId) {
       audio.pause();
       audio.removeAttribute('src');
@@ -352,8 +579,15 @@
       $('#now').textContent = 'Nothing playing';
       resetSeek();
     }
-    await dbRun('readwrite', (st) => st.delete(s.id));
-    await loadSongs();
+    queue = queue.filter((id) => id !== s.id);
+    await dbRun('songs', 'readwrite', (st) => st.delete(s.id));
+    for (const pl of playlists) {
+      if (pl.songIds.includes(s.id)) {
+        pl.songIds = pl.songIds.filter((id) => id !== s.id);
+        await savePlaylist(pl);
+      }
+    }
+    await loadAll();
   }
 
   async function addFiles(files) {
@@ -363,14 +597,14 @@
       const ext = (f.name.split('.').pop() || '').toLowerCase();
       const type = MIME[ext] || f.type || 'audio/mpeg';
       try {
-        await dbRun('readwrite', (st) => st.add({ name: f.name, size: f.size, type, blob: new Blob([f], { type }), added: Date.now() }));
+        await dbRun('songs', 'readwrite', (st) => st.add({ name: f.name, size: f.size, type, blob: new Blob([f], { type }), added: Date.now() }));
         added++;
       } catch (err) {
         failed++;
       }
     }
-    await loadSongs();
-    let msg = 'Added ' + added + (added === 1 ? ' song' : ' songs');
+    await loadAll();
+    let msg = 'Added ' + plural(added, 'song');
     if (skipped) msg += ', ' + skipped + ' already there';
     if (failed) msg += ', ' + failed + ' failed (storage full?)';
     toast(msg);
@@ -421,8 +655,8 @@
     if (!('mediaSession' in navigator)) return;
     navigator.mediaSession.metadata = new MediaMetadata({
       title: cleanName(s.name),
-      artist: 'Pocket Player',
-      album: 'My library',
+      artist: 'OXLSP',
+      album: queueName,
       artwork: [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }]
     });
   }
@@ -451,6 +685,8 @@
     e.target.value = '';
     if (files.length) addFiles(files);
   });
+  $('#tabSongs').addEventListener('click', () => { tab = 'songs'; render(); });
+  $('#tabPlaylists').addEventListener('click', () => { tab = 'playlists'; openPl = null; render(); });
   $('#playBtn').addEventListener('click', togglePlay);
   $('#nextBtn').addEventListener('click', () => next(false));
   $('#prevBtn').addEventListener('click', prev);
@@ -458,6 +694,7 @@
     shuffle = !shuffle;
     e.currentTarget.classList.toggle('on', shuffle);
     e.currentTarget.setAttribute('aria-label', 'Shuffle: ' + (shuffle ? 'on' : 'off'));
+    toast('Shuffle: ' + (shuffle ? 'on' : 'off'));
   });
   $('#repeatBtn').addEventListener('click', (e) => {
     repeat = repeat === 'off' ? 'all' : repeat === 'all' ? 'one' : 'off';
@@ -466,6 +703,13 @@
     e.currentTarget.setAttribute('aria-label', 'Repeat: ' + repeat);
     toast('Repeat: ' + repeat);
   });
+
+  // ---------- pin the player bar ----------
+  const footerEl = document.querySelector('footer');
+  const syncFooter = () => document.documentElement.style.setProperty('--footer-h', footerEl.offsetHeight + 'px');
+  syncFooter();
+  if (window.ResizeObserver) new ResizeObserver(syncFooter).observe(footerEl);
+  footerEl.addEventListener('touchmove', (e) => { if (e.target !== seek) e.preventDefault(); }, { passive: false });
 
   // ---------- startup ----------
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -477,18 +721,17 @@
     }).catch(() => {});
     let hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!hadController) { hadController = true; return; } // first install, nothing to refresh
+      if (!hadController) { hadController = true; return; }
       if (curId === null || audio.paused) location.reload();
       else toast('Update installed. It will apply next time you open the app.');
     });
   }
-  // Tap the version line to check for updates
   $('#storage').addEventListener('click', async () => {
     if (!swReg) { toast('Updates are not available here'); return; }
     toast('Checking for updates...');
     try { await swReg.update(); setTimeout(() => toast('Up to date, or installing now'), 1500); } catch { toast('Could not check. Are you offline?'); }
   });
-  loadSongs().catch(() => toast('Could not open storage'));
+  loadAll().catch(() => toast('Could not open storage'));
 })();
 </script>
 </body>
