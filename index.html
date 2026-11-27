@@ -214,7 +214,6 @@
   <ul id="list"></ul>
   <div class="empty hidden" id="empty"></div>
   <div class="storage" id="storage"></div>
-  <div class="storage" id="diag" style="padding-top:2px;font-variant-numeric:tabular-nums"></div>
 </main>
 
 <footer>
@@ -258,7 +257,7 @@
   const audio = $('#audio');
   const mainEl = $('main');
   const footerEl = $('footer');
-  const APP_VERSION = 'v14';
+  const APP_VERSION = 'v15';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
   const HANDLE_SVG = '<svg viewBox="0 0 24 24"><path d="M4 7h16v2H4V7zm0 4h16v2H4v-2zm0 4h16v2H4v-2z"/></svg>';
 
@@ -865,6 +864,14 @@
     clearTimeout(keepTimer);
     keepTimer = setTimeout(() => keep.pause(), 30 * 60 * 1000); // let go after 30 minutes paused
   }
+  // A pause the listener asked for (button, lock screen, headphones) also stops the silent track right away,
+  // otherwise iOS shows the looping silent track as "playing" on the lock screen.
+  // Other pauses (song changes, calls) leave it running exactly like before.
+  function pauseByUser() {
+    audio.pause();
+    clearTimeout(keepTimer);
+    if (!keep.paused) keep.pause();
+  }
 
   function startQueue(ids, name, plId, startId) {
     queue = ids.slice();
@@ -904,7 +911,6 @@
   }
 
   function togglePlay() {
-    startKeep();
     if (curId === null) {
       if (tab === 'playlists' && openPl !== null) {
         const pl = playlists.find((p) => p.id === openPl);
@@ -917,14 +923,14 @@
       }
       return;
     }
-    audio.paused ? audio.play() : audio.pause();
+    if (audio.paused) { startKeep(); audio.play(); } else pauseByUser();
   }
 
   function next(fromEnded = false) {
     if (!order.length) return;
     let pos = order.indexOf(curId) + 1;
     if (pos >= order.length) {
-      if (fromEnded && repeat === 'off') { audio.pause(); audio.currentTime = 0; return; }
+      if (fromEnded && repeat === 'off') { pauseByUser(); audio.currentTime = 0; return; }
       freshOrder();
       pos = 0;
     }
@@ -1042,31 +1048,6 @@
     if (curId !== null) { toast('Could not play that file. Try mp3, m4a, wav or flac.'); }
   });
 
-  // ---------- diagnostics (temporary: shows what the audio is doing under the version number) ----------
-  const NET = ['empty', 'idle', 'loading', 'no-source'];
-  let lastEvt = '-';
-  function diag() {
-    const s = curId !== null ? songById(curId) : null;
-    const err = audio.error ? 'err ' + audio.error.code : 'no err';
-    $('#diag').textContent = [
-      'evt ' + lastEvt,
-      'ready ' + audio.readyState,
-      NET[audio.networkState] || audio.networkState,
-      err,
-      audio.paused ? 'paused' : 'playing',
-      audio.currentTime.toFixed(1) + '/' + (isFinite(audio.duration) ? audio.duration.toFixed(0) : '?') + 's',
-      'file ' + (s ? (s.blob ? (s.blob.size / 1048576).toFixed(1) + 'MB ' + (s.blob.type || s.type || '?') : 'MISSING') : '-'),
-      'keep ' + (keep.paused ? 'off' : 'on')
-    ].join(' \u00b7 ');
-  }
-  ['loadstart', 'loadedmetadata', 'canplay', 'play', 'playing', 'pause', 'waiting', 'stalled', 'suspend', 'abort', 'emptied', 'error', 'ended']
-    .forEach((ev) => audio.addEventListener(ev, () => { lastEvt = ev; diag(); }));
-  let diagTick = 0;
-  audio.addEventListener('timeupdate', () => { if (++diagTick % 4 === 0) diag(); });
-  keep.addEventListener('play', diag);
-  keep.addEventListener('pause', diag);
-  $('#playBtn').addEventListener('click', () => { lastEvt = 'tap'; diag(); setTimeout(diag, 1500); });
-
   // ---------- lock screen / control centre ----------
   function setSessionMeta(s) {
     if (!('mediaSession' in navigator)) return;
@@ -1087,7 +1068,7 @@
   if ('mediaSession' in navigator) {
     const set = (a, h) => { try { navigator.mediaSession.setActionHandler(a, h); } catch { /* unsupported */ } };
     set('play', () => { startKeep(); audio.play(); });
-    set('pause', () => audio.pause());
+    set('pause', pauseByUser);
     set('previoustrack', prev);
     set('nexttrack', () => next(false));
     set('seekto', (d) => { if (d.seekTime != null) audio.currentTime = d.seekTime; });
