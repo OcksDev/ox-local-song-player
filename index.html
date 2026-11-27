@@ -214,6 +214,7 @@
   <ul id="list"></ul>
   <div class="empty hidden" id="empty"></div>
   <div class="storage" id="storage"></div>
+  <div class="storage" id="diag" style="padding-top:2px;font-variant-numeric:tabular-nums"></div>
 </main>
 
 <footer>
@@ -257,7 +258,7 @@
   const audio = $('#audio');
   const mainEl = $('main');
   const footerEl = $('footer');
-  const APP_VERSION = 'v13';
+  const APP_VERSION = 'v14';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
   const HANDLE_SVG = '<svg viewBox="0 0 24 24"><path d="M4 7h16v2H4V7zm0 4h16v2H4v-2zm0 4h16v2H4v-2z"/></svg>';
 
@@ -887,6 +888,7 @@
   function playById(id) {
     const s = songById(id);
     if (!s) return;
+    if (!s.blob || !s.blob.size) { toast('The file for "' + displayName(s) + '" is empty. Remove it and add it again.'); return; }
     startKeep();
     if (!queue.includes(id)) { queue = songs.map((x) => x.id); queueName = 'Library'; queuePlId = null; curId = id; rebuildOrder(); }
     if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -1039,6 +1041,31 @@
   audio.addEventListener('error', () => {
     if (curId !== null) { toast('Could not play that file. Try mp3, m4a, wav or flac.'); }
   });
+
+  // ---------- diagnostics (temporary: shows what the audio is doing under the version number) ----------
+  const NET = ['empty', 'idle', 'loading', 'no-source'];
+  let lastEvt = '-';
+  function diag() {
+    const s = curId !== null ? songById(curId) : null;
+    const err = audio.error ? 'err ' + audio.error.code : 'no err';
+    $('#diag').textContent = [
+      'evt ' + lastEvt,
+      'ready ' + audio.readyState,
+      NET[audio.networkState] || audio.networkState,
+      err,
+      audio.paused ? 'paused' : 'playing',
+      audio.currentTime.toFixed(1) + '/' + (isFinite(audio.duration) ? audio.duration.toFixed(0) : '?') + 's',
+      'file ' + (s ? (s.blob ? (s.blob.size / 1048576).toFixed(1) + 'MB ' + (s.blob.type || s.type || '?') : 'MISSING') : '-'),
+      'keep ' + (keep.paused ? 'off' : 'on')
+    ].join(' \u00b7 ');
+  }
+  ['loadstart', 'loadedmetadata', 'canplay', 'play', 'playing', 'pause', 'waiting', 'stalled', 'suspend', 'abort', 'emptied', 'error', 'ended']
+    .forEach((ev) => audio.addEventListener(ev, () => { lastEvt = ev; diag(); }));
+  let diagTick = 0;
+  audio.addEventListener('timeupdate', () => { if (++diagTick % 4 === 0) diag(); });
+  keep.addEventListener('play', diag);
+  keep.addEventListener('pause', diag);
+  $('#playBtn').addEventListener('click', () => { lastEvt = 'tap'; diag(); setTimeout(diag, 1500); });
 
   // ---------- lock screen / control centre ----------
   function setSessionMeta(s) {
