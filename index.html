@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="OXLSP">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="theme-color" content="#000000">
 <style>
   :root {
@@ -20,14 +20,13 @@
     --muted: #9a8bb8;
     --accent: #a86bff;
     --accent-ink: #0a0612;
-    --danger: #e0406a;
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html { height: 100%; margin: 0; background: var(--panel); overflow: hidden; overscroll-behavior: none; }
   body {
     margin: 0;
-    background: linear-gradient(to bottom, var(--ink) calc(100% - 120px), var(--panel) calc(100% - 120px));
+    background: var(--ink);
     color: var(--text);
     display: flex;
     flex-direction: column;
@@ -86,30 +85,9 @@
     background: none; border: 0; color: var(--muted);
     padding: 12px 10px; font-size: 13px; font-family: inherit;
   }
+  .act:disabled { opacity: 0.25; }
   .act.plus { color: var(--accent); font-size: 24px; line-height: 1; padding: 8px 12px; }
-  .act.more { font-size: 20px; line-height: 1; padding: 8px 12px; letter-spacing: 1px; }
-
-  /* playlist rows: drag handle + swipe to remove */
-  li.prow, li.prow.current { display: block; position: relative; overflow: hidden; background: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-  li.prow .swipe-bg {
-    position: absolute; inset: 0; border-radius: 12px; background: var(--danger); color: #fff;
-    display: flex; align-items: center; justify-content: flex-end; padding: 0 20px;
-    font-size: 14px; font-weight: 600; opacity: 0;
-  }
-  li.prow .swipe-bg.left { justify-content: flex-start; }
-  li.prow .fg { position: relative; display: flex; align-items: center; background: var(--ink); border-radius: 12px; touch-action: pan-y; }
-  li.prow.current .fg { background: var(--panel); }
-  li.prow .pick { padding: 12px 10px 12px 2px; }
-  li.prow .act.more { padding: 8px 10px; }
-  li.prow .handle {
-    background: none; border: 0; color: var(--muted); padding: 12px 10px 12px 8px;
-    display: grid; place-items: center; touch-action: none;
-  }
-  li.prow .handle svg { width: 20px; height: 20px; fill: currentColor; }
-  li.prow.anim { transition: transform .18s ease; }
-  li.prow.dragging { z-index: 3; overflow: visible; }
-  li.prow.dragging .fg { background: var(--panel-2); box-shadow: 0 8px 24px rgba(0,0,0,.55); }
-
+  .act.arrow { font-size: 16px; padding: 12px 8px; }
   .newpl {
     width: 100%; background: var(--panel); color: var(--accent); border: 0;
     border-radius: 12px; padding: 14px; font: inherit; font-size: 15px; font-weight: 600; margin-bottom: 8px;
@@ -126,13 +104,10 @@
     position: absolute; left: 0; right: 0; bottom: 0; z-index: 5;
     background: var(--panel);
     border-radius: 18px 18px 0 0;
-    /* --foot-pad is set from JS: tiny when iOS already leaves room below the app, safe-area otherwise */
-    padding: 10px 18px var(--foot-pad, calc(env(safe-area-inset-bottom, 0px) * 0.5 + 4px));
+    padding: 12px 18px calc(env(safe-area-inset-bottom, 0px) * 0.4 + 4px);
   }
-  .now-row { display: flex; align-items: baseline; gap: 10px; min-height: 20px; }
-  .now { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .from { flex: none; max-width: 42%; font-size: 12px; font-weight: 600; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .seek-row { display: flex; align-items: center; gap: 10px; margin: 4px 0 0; }
+  .now { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 20px; }
+  .seek-row { display: flex; align-items: center; gap: 10px; margin: 6px 0 2px; }
   .time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 38px; }
   .time.right { text-align: right; }
   input[type=range] {
@@ -146,7 +121,7 @@
   .controls button svg { width: 24px; height: 24px; fill: currentColor; }
   .controls .toggle { color: var(--muted); }
   .controls .toggle.on { color: var(--accent); }
-  .controls .play { background: var(--accent); color: var(--accent-ink); width: 50px; height: 50px; }
+  .controls .play { background: var(--accent); color: var(--accent-ink); width: 54px; height: 54px; }
   .controls .play svg { width: 26px; height: 26px; }
   .storage { text-align: center; font-size: 11px; color: var(--muted); padding: 18px 0 4px; min-height: 14px; }
   .hidden, #sheet.hidden { display: none !important; }
@@ -160,7 +135,7 @@
     background: var(--panel); width: 100%; border-radius: 22px 22px 0 0; max-height: 75%; overflow-y: auto;
     padding: 18px 18px calc(env(safe-area-inset-bottom, 0px) + 18px);
   }
-  #sheet h3 { margin: 0 0 12px; font-size: 18px; overflow-wrap: anywhere; }
+  #sheet h3 { margin: 0 0 12px; font-size: 18px; }
   #sheet .opt {
     display: flex; justify-content: space-between; align-items: center; width: 100%;
     background: none; border: 0; border-radius: 10px; color: var(--text); font: inherit; font-size: 16px;
@@ -168,29 +143,21 @@
   }
   #sheet .opt .tick { color: var(--accent); font-weight: 700; }
   #sheet .opt.member { background: var(--panel-2); }
-  #sheet .opt.danger { color: var(--danger); }
   #sheet .done { margin-top: 12px; width: 100%; }
-  #menuBack { position: fixed; inset: 0; z-index: 25; }
-  #menu {
-    position: fixed; z-index: 26; min-width: 210px; max-width: calc(100% - 24px);
-    background: var(--panel-2); border-radius: 14px; overflow: hidden;
-    box-shadow: 0 12px 36px rgba(0,0,0,.6);
-    transform-origin: top right;
-  }
-  #menu.up { transform-origin: bottom right; }
-  #menu button {
-    display: block; width: 100%; background: none; border: 0; color: var(--text);
-    font: inherit; font-size: 16px; text-align: left; padding: 13px 16px;
-  }
-  #menu button + button { border-top: 1px solid rgba(255,255,255,.08); }
-  #menu button:active { background: rgba(255,255,255,.06); }
-  #menu button.danger { color: var(--danger); }
+  .from { font-size: 12px; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+  .act.more { font-size: 22px; line-height: 1; padding: 8px 14px; color: var(--muted); }
+  li.plrow { display: block; position: relative; overflow: hidden; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  li.plrow.current { background: none; }
+  .swipe-bg { position: absolute; inset: 0; background: #b3304f; color: #fff; font-weight: 600; font-size: 14px; display: flex; align-items: center; justify-content: flex-end; padding-right: 22px; }
+  .slide { position: relative; display: flex; align-items: center; background: var(--ink); touch-action: pan-y; }
+  li.plrow.current .slide { background: var(--panel); }
+  li.plrow .pick { padding: 11px 8px; }
+  .handle { background: none; border: 0; color: var(--muted); padding: 12px 4px 12px 12px; touch-action: none; display: grid; place-items: center; }
+  .handle svg { width: 22px; height: 22px; fill: currentColor; }
+  li.plrow.dragging { z-index: 10; box-shadow: 0 8px 24px rgba(0,0,0,0.7); }
+  li.plrow.dragging .slide { background: var(--panel-2); }
   @media (prefers-reduced-motion: no-preference) {
-    #menu { animation: pop .14s ease-out; }
-    @keyframes pop { from { opacity: 0; transform: scale(.9); } to { opacity: 1; transform: scale(1); } }
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    li:not(.prow), .add-btn, .controls button, .tabs button { transition: background-color .15s; }
+    li, .add-btn, .controls button, .tabs button { transition: background-color .15s; }
   }
   button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>
@@ -217,10 +184,8 @@
 </main>
 
 <footer>
-  <div class="now-row">
-    <div class="now" id="now">Nothing playing</div>
-    <div class="from hidden" id="from"></div>
-  </div>
+  <div class="now" id="now">Nothing playing</div>
+  <div class="from hidden" id="from"></div>
   <div class="seek-row">
     <span class="time" id="cur">0:00</span>
     <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek">
@@ -245,8 +210,6 @@
   </div>
 </footer>
 
-<div id="menuBack" class="hidden"></div>
-<div id="menu" class="hidden" role="menu"></div>
 <div id="sheet" class="hidden"><div class="panel" id="sheetPanel"></div></div>
 <audio id="audio" preload="auto" playsinline></audio>
 <div id="toast" class="hidden" role="status"></div>
@@ -255,11 +218,8 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   const audio = $('#audio');
-  const mainEl = $('main');
-  const footerEl = $('footer');
-  const APP_VERSION = 'v19';
+  const APP_VERSION = 'v9';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
-  const HANDLE_SVG = '<svg viewBox="0 0 24 24"><path d="M4 7h16v2H4V7zm0 4h16v2H4v-2zm0 4h16v2H4v-2z"/></svg>';
 
   let swReg = null;
   let songs = [];
@@ -274,29 +234,6 @@
   let repeat = 'off'; // off | all | one
   let tab = 'songs';
   let openPl = null;
-  let busyUI = false;      // true while a row is being dragged or swiped
-  let pendingRender = false;
-
-  // ---------- fit the screen ----------
-  // iOS home-screen apps sometimes get a viewport shorter than the screen; nothing can be drawn in that
-  // strip, but it already clears the home indicator, so the player bar then needs almost no bottom padding.
-  function fixViewportGap() {
-    const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
-    let gap = 0;
-    if (standalone && screen.height) {
-      const portrait = innerHeight >= innerWidth;
-      const full = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
-      gap = Math.round(full - innerHeight);
-      if (gap < 0 || gap > 150) gap = 0;
-    }
-    if (gap > 20) document.documentElement.style.setProperty('--foot-pad', '2px');
-    else document.documentElement.style.removeProperty('--foot-pad');
-  }
-  fixViewportGap();
-  addEventListener('resize', fixViewportGap);
-  addEventListener('orientationchange', () => setTimeout(fixViewportGap, 300));
-  addEventListener('pageshow', fixViewportGap);
-  setTimeout(fixViewportGap, 500);
 
   // ---------- storage (IndexedDB) ----------
   // NOTE: database name stays 'pocket-player' so songs imported before the rename are kept.
@@ -322,13 +259,11 @@
     });
   }
 
-  const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
-
   async function loadAll() {
     songs = await dbRun('songs', 'readonly', (s) => s.getAll());
-    songs.sort((a, b) => byName(displayName(a), displayName(b)));
+    songs.sort((a, b) => songTitle(a).localeCompare(songTitle(b), undefined, { numeric: true, sensitivity: 'base' }));
     playlists = await dbRun('playlists', 'readonly', (s) => s.getAll());
-    playlists.sort((a, b) => byName(a.name, b.name));
+    playlists.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
     render();
   }
 
@@ -336,7 +271,7 @@
 
   // ---------- helpers ----------
   const cleanName = (n) => n.replace(/\.[^.]+$/, '');
-  const displayName = (s) => s.title || cleanName(s.name);
+  const songTitle = (x) => x.title || cleanName(x.name);
   const fmtTime = (t) => {
     if (!isFinite(t)) return '0:00';
     const m = Math.floor(t / 60), s = Math.floor(t % 60);
@@ -346,7 +281,6 @@
   const songById = (id) => songs.find((s) => s.id === id);
   const validIds = (pl) => pl.songIds.filter((id) => songById(id));
   const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
-  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
   let toastTimer;
   function toast(msg) {
@@ -375,8 +309,8 @@
     pick.className = 'pick';
     pick.type = 'button';
     const t = document.createElement('span'); t.className = 'title'; t.textContent = title;
-    pick.appendChild(t);
-    if (meta) { const m = document.createElement('span'); m.className = 'meta'; m.textContent = meta; pick.appendChild(m); }
+    pick.append(t);
+    if (meta) { const m = document.createElement('span'); m.className = 'meta'; m.textContent = meta; pick.append(m); }
     pick.addEventListener('click', onPick);
     li.appendChild(pick);
     actions.forEach((a) => li.appendChild(a));
@@ -384,18 +318,12 @@
   }
 
   function render() {
-    if (busyUI) { pendingRender = true; return; }
-    pendingRender = false;
     $('#tabSongs').classList.toggle('on', tab === 'songs');
     $('#tabPlaylists').classList.toggle('on', tab === 'playlists');
-    $('#addBtn').textContent = tab === 'playlists' && openPl !== null ? 'Add to playlist' : 'Add songs';
+    $('#addBtn').textContent = (tab === 'playlists' && openPl !== null) ? 'Add to playlist' : 'Add songs';
+    updateNowLabel();
     renderList();
     updateStorage();
-  }
-
-  function releaseUI() {
-    busyUI = false;
-    render();
   }
 
   function renderList() {
@@ -417,13 +345,13 @@
       }
       for (const s of songs) {
         list.appendChild(mkRow({
-          title: displayName(s),
+          title: songTitle(s),
           meta: fmtSize(s.size),
           current: s.id === curId,
           onPick: () => startQueue(songs.map((x) => x.id), 'Library', null, s.id),
           actions: [
-            mkBtn('act plus', '+', 'Add ' + displayName(s) + ' to a playlist', () => openSheet(s.id)),
-            mkMoreBtn(s, null)
+            mkBtn('act plus', '+', 'Add ' + songTitle(s) + ' to a playlist', () => openSheet(s.id)),
+            mkBtn('act more', '\u22ef', 'More options for ' + songTitle(s), () => openSongMenu(s.id))
           ]
         }));
       }
@@ -469,181 +397,218 @@
     );
     head.append(back, h, bar);
     if (!ids.length) {
-      empty.innerHTML = '<strong>This playlist is empty.</strong><br>Tap <strong>Add to playlist</strong> to pick files, or go to <strong>Songs</strong> and tap the <strong>+</strong> next to a song.';
+      empty.innerHTML = '<strong>This playlist is empty.</strong><br>Go to <strong>Songs</strong> and tap the <strong>+</strong> next to a song to add it here.';
       empty.classList.remove('hidden');
     }
-    ids.forEach((id) => list.appendChild(mkPlaylistRow(pl, ids, id)));
+    ids.forEach((id) => list.appendChild(mkPlaylistRow(pl, id)));
   }
 
-  // ---------- playlist rows (drag to reorder, swipe to remove) ----------
-  function mkPlaylistRow(pl, ids, id) {
+  function mkPlaylistRow(pl, id) {
     const s = songById(id);
     const li = document.createElement('li');
-    li.className = 'prow' + (id === curId ? ' current' : '');
-
+    li.className = 'plrow' + (id === curId ? ' current' : '');
     const bg = document.createElement('div');
     bg.className = 'swipe-bg';
     bg.textContent = 'Remove';
-
-    const fg = document.createElement('div');
-    fg.className = 'fg';
-
+    const slide = document.createElement('div');
+    slide.className = 'slide';
     const handle = document.createElement('button');
     handle.type = 'button';
     handle.className = 'handle';
-    handle.setAttribute('aria-label', 'Drag to reorder ' + displayName(s));
-    handle.innerHTML = HANDLE_SVG;
-
+    handle.setAttribute('aria-label', 'Drag to reorder');
+    handle.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 7h16v2H4V7zm0 4h16v2H4v-2zm0 4h16v2H4v-2z"/></svg>';
     const pick = document.createElement('button');
     pick.type = 'button';
     pick.className = 'pick';
-    const t = document.createElement('span'); t.className = 'title'; t.textContent = displayName(s);
+    const t = document.createElement('span');
+    t.className = 'title';
+    t.textContent = songTitle(s);
     pick.appendChild(t);
-    pick.addEventListener('click', () => {
-      if (li.dataset.swiped) { li.dataset.swiped = ''; return; }
-      startQueue(ids, pl.name, pl.id, id);
-    });
-
-    const more = mkMoreBtn(s, pl, li);
-    fg.append(handle, pick, more);
-    li.append(bg, fg);
-    attachDrag(handle, li, pl);
-    attachSwipe(fg, li, bg, pl, s);
+    pick.addEventListener('click', () => startQueue(validIds(pl), pl.name, pl.id, id));
+    slide.append(handle, pick);
+    li.append(bg, slide);
+    li.addEventListener('click', (e) => { if (li._wasDrag) { e.stopPropagation(); e.preventDefault(); li._wasDrag = false; } }, true);
+    attachSwipe(li, slide, () => removeFromPlaylist(pl, id));
+    attachDrag(li, handle, pl);
     return li;
   }
 
-  function attachDrag(handle, li, pl) {
+  async function removeFromPlaylist(pl, id) {
+    await toggleMember(pl, id);
+    render();
+    toast('Removed from "' + pl.name + '"');
+  }
+
+  // swipe a row left to remove it
+  function attachSwipe(li, slide, onRemove) {
+    let sx = 0, sy = 0, dx = 0, t0 = 0, pid = null, active = false, locked = false;
+    li.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.handle') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      active = true; locked = false; dx = 0;
+      sx = e.clientX; sy = e.clientY; t0 = e.timeStamp; pid = e.pointerId;
+      slide.style.transition = 'none';
+    });
+    li.addEventListener('pointermove', (e) => {
+      if (!active || e.pointerId !== pid) return;
+      const mx = e.clientX - sx, my = e.clientY - sy;
+      if (!locked) {
+        if (Math.abs(mx) > 10 && Math.abs(mx) > Math.abs(my) * 1.5) {
+          locked = true;
+          try { li.setPointerCapture(pid); } catch { /* ignore */ }
+        } else if (Math.abs(my) > 10) {
+          active = false;
+          slide.style.transform = '';
+          return;
+        } else return;
+      }
+      dx = Math.min(0, mx);
+      slide.style.transform = 'translateX(' + dx + 'px)';
+    });
+    const end = (e) => {
+      if (!active || e.pointerId !== pid) return;
+      active = false;
+      if (!locked) return;
+      li._wasDrag = true;
+      setTimeout(() => { li._wasDrag = false; }, 400);
+      const w = li.offsetWidth;
+      const speed = Math.abs(dx) / Math.max(1, e.timeStamp - t0);
+      slide.style.transition = 'transform .18s ease';
+      if (e.type === 'pointerup' && (-dx > w * 0.4 || (-dx > 60 && speed > 0.6))) {
+        slide.style.transform = 'translateX(-100%)';
+        setTimeout(onRemove, 180);
+      } else {
+        slide.style.transform = '';
+      }
+    };
+    li.addEventListener('pointerup', end);
+    li.addEventListener('pointercancel', end);
+  }
+
+  // drag the handle to reorder; the other rows slide out of the way as you move
+  function attachDrag(li, handle, pl) {
     handle.addEventListener('pointerdown', (e) => {
-      if (e.button > 0 || busyUI) return;
-      const rows = Array.from($('#list').children);
-      const from = rows.indexOf(li);
-      if (from < 0 || rows.length < 2) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.preventDefault();
-      busyUI = true;
-      const step = li.getBoundingClientRect().height + 2;
+      const main = $('main');
+      const rows = Array.from($('#list').children);
+      const n = rows.length;
+      const i = rows.indexOf(li);
+      if (i < 0) return;
+      const GAP = 2;
+      const startScroll = main.scrollTop;
+      const base = rows.map((r) => r.getBoundingClientRect().top + startScroll);
+      const hts = rows.map((r) => r.getBoundingClientRect().height);
+      const mainRect = main.getBoundingClientRect();
       const startY = e.clientY;
-      const startScroll = mainEl.scrollTop;
-      let lastY = e.clientY;
-      let target = from;
-      let raf = 0;
+      let lastY = startY, target = i, raf = 0, dragging = true;
       try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ }
       li.classList.add('dragging');
-      rows.forEach((r) => { if (r !== li) r.classList.add('anim'); });
+      li.style.transition = 'none';
+      rows.forEach((r) => { if (r !== li) r.style.transition = 'transform .15s ease'; });
 
-      const layout = () => {
-        const dy = lastY - startY + (mainEl.scrollTop - startScroll);
+      const update = () => {
+        const dy = (lastY - startY) + (main.scrollTop - startScroll);
         li.style.transform = 'translateY(' + dy + 'px)';
-        target = Math.max(0, Math.min(rows.length - 1, from + Math.round(dy / step)));
+        const center = base[i] + hts[i] / 2 + dy;
+        let j = 0;
+        while (j < n - 1 && center >= base[j + 1]) j++;
+        target = j;
         rows.forEach((r, k) => {
-          if (r === li) return;
+          if (k === i) return;
           let shift = 0;
-          if (k > from && k <= target) shift = -step;
-          else if (k < from && k >= target) shift = step;
+          if (i < target && k > i && k <= target) shift = -(hts[i] + GAP);
+          else if (i > target && k >= target && k < i) shift = hts[i] + GAP;
           r.style.transform = shift ? 'translateY(' + shift + 'px)' : '';
         });
       };
-      const autoScroll = () => {
-        const top = mainEl.getBoundingClientRect().top + 50;
-        const bottom = footerEl.getBoundingClientRect().top - 50;
-        let v = 0;
-        if (lastY < top) v = -Math.min(14, (top - lastY) / 3 + 2);
-        else if (lastY > bottom) v = Math.min(14, (lastY - bottom) / 3 + 2);
-        if (v) {
-          const before = mainEl.scrollTop;
-          mainEl.scrollTop += v;
-          if (mainEl.scrollTop !== before) layout();
-        }
-        raf = requestAnimationFrame(autoScroll);
+      const tick = () => {
+        if (!dragging) return;
+        const edge = 70;
+        const bottomLimit = Math.min(mainRect.bottom, footerEl.getBoundingClientRect().top);
+        if (lastY < mainRect.top + edge) main.scrollTop -= 10;
+        else if (lastY > bottomLimit - edge) main.scrollTop += 10;
+        update();
+        raf = requestAnimationFrame(tick);
       };
-      raf = requestAnimationFrame(autoScroll);
-
-      const move = (ev) => { lastY = ev.clientY; layout(); };
-      const end = async () => {
+      const move = (ev) => { lastY = ev.clientY; };
+      const finish = () => {
+        if (!dragging) return;
+        dragging = false;
         cancelAnimationFrame(raf);
         handle.removeEventListener('pointermove', move);
-        handle.removeEventListener('pointerup', end);
-        handle.removeEventListener('pointercancel', end);
-        // glide the dragged row into its new slot before redrawing
-        li.classList.add('anim');
-        li.style.transform = 'translateY(' + ((target - from) * step) + 'px)';
-        await wait(180);
-        if (target !== from) {
-          const ids = validIds(pl);
-          const [moved] = ids.splice(from, 1);
-          ids.splice(target, 0, moved);
-          pl.songIds = ids;
-          await savePlaylist(pl);
-          refreshQueue(pl);
-        }
-        rows.forEach((r) => { r.classList.remove('anim'); r.style.transform = ''; });
-        li.classList.remove('dragging');
-        releaseUI();
+        handle.removeEventListener('pointerup', finish);
+        handle.removeEventListener('pointercancel', finish);
+        const finalTop = target > i ? base[target] + hts[target] - hts[i] : base[target];
+        li.style.transition = 'transform .15s ease';
+        li.style.transform = 'translateY(' + (finalTop - base[i]) + 'px)';
+        setTimeout(async () => {
+          if (target !== i) {
+            const ids = validIds(pl);
+            const [moved] = ids.splice(i, 1);
+            ids.splice(target, 0, moved);
+            pl.songIds = ids;
+            await savePlaylist(pl);
+            refreshQueue(pl);
+          }
+          render();
+        }, 160);
       };
       handle.addEventListener('pointermove', move);
-      handle.addEventListener('pointerup', end);
-      handle.addEventListener('pointercancel', end);
+      handle.addEventListener('pointerup', finish);
+      handle.addEventListener('pointercancel', finish);
+      update();
+      raf = requestAnimationFrame(tick);
     });
   }
 
-  function attachSwipe(fg, li, bg, pl, song) {
-    let sx = 0, sy = 0, dx = 0, pid = null, active = false, swiping = false;
-
-    fg.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.handle') || busyUI) return;
-      closeMenu();
-      sx = e.clientX; sy = e.clientY; dx = 0;
-      pid = e.pointerId; active = true; swiping = false;
-      li.dataset.swiped = '';
-    });
-
-    fg.addEventListener('pointermove', (e) => {
-      if (!active || e.pointerId !== pid) return;
-      const mx = e.clientX - sx, my = e.clientY - sy;
-      if (!swiping) {
-        if (Math.abs(mx) > 10 && Math.abs(mx) > Math.abs(my) * 1.2) {
-          swiping = true;
-          busyUI = true;
-          try { fg.setPointerCapture(pid); } catch { /* ignore */ }
-          fg.style.transition = 'none';
-          bg.style.opacity = '1';
-        } else {
-          if (Math.abs(my) > 10) active = false;
-          return;
-        }
-      }
-      dx = mx;
-      bg.classList.toggle('left', dx > 0);
-      fg.style.transform = 'translateX(' + dx + 'px)';
-    });
-
-    const finish = async (cancelled) => {
-      if (!active) return;
-      active = false;
-      if (!swiping) return;
-      li.dataset.swiped = '1';
-      const w = li.offsetWidth;
-      fg.style.transition = 'transform .2s ease';
-      if (!cancelled && Math.abs(dx) > w * 0.35) {
-        fg.style.transform = 'translateX(' + (dx > 0 ? w : -w) + 'px)';
-        await wait(200);
-        li.style.height = li.offsetHeight + 'px';
-        void li.offsetHeight;
-        li.style.transition = 'height .18s ease, margin-bottom .18s ease';
-        li.style.height = '0px';
-        li.style.marginBottom = '0px';
-        await wait(180);
-        await removeFromPlaylist(pl, song.id);
-        toast('Removed "' + displayName(song) + '" from ' + pl.name);
-        releaseUI();
-      } else {
-        fg.style.transform = '';
-        await wait(200);
-        bg.style.opacity = '0';
-        releaseUI();
-      }
+  // ---------- song menu + rename ----------
+  function openSongMenu(songId) {
+    const s = songById(songId);
+    if (!s) return;
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = songTitle(s);
+    panel.appendChild(h);
+    const opt = (text, fn, danger) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'opt';
+      const label = document.createElement('span');
+      label.textContent = text;
+      if (danger) label.style.color = '#ff7a9c';
+      b.appendChild(label);
+      b.addEventListener('click', () => { closeSheet(); fn(); });
+      panel.appendChild(b);
     };
-    fg.addEventListener('pointerup', () => finish(false));
-    fg.addEventListener('pointercancel', () => finish(true));
+    opt('Rename', () => renameSong(s));
+    opt('Remove from OXLSP', () => removeSong(s), true);
+    const done = document.createElement('button');
+    done.type = 'button';
+    done.className = 'pill primary done';
+    done.textContent = 'Cancel';
+    done.addEventListener('click', closeSheet);
+    panel.appendChild(done);
+    $('#sheet').classList.remove('hidden');
+  }
+
+  async function renameSong(s) {
+    const name = (prompt('Rename song', songTitle(s)) || '').trim();
+    if (!name || name === songTitle(s)) return;
+    s.title = name;
+    await dbRun('songs', 'readwrite', (st) => st.put(s));
+    if (s.id === curId) { $('#now').textContent = name; setSessionMeta(s); }
+    await loadAll();
+  }
+
+  function updateNowLabel() {
+    const el = $('#from');
+    if (queuePlId !== null && curId !== null) {
+      el.textContent = 'Playlist: ' + queueName;
+      el.classList.remove('hidden');
+    } else {
+      el.classList.add('hidden');
+    }
   }
 
   async function updateStorage() {
@@ -667,14 +632,22 @@
     if (!name || name === pl.name) return;
     pl.name = name;
     await savePlaylist(pl);
-    if (queuePlId === pl.id) { queueName = name; paintNow(); }
+    if (queuePlId === pl.id) {
+      queueName = name;
+      const cs = curId !== null ? songById(curId) : null;
+      if (cs) setSessionMeta(cs);
+    }
     await loadAll();
   }
 
   async function deletePlaylist(pl) {
     if (!confirm('Delete the playlist "' + pl.name + '"? Your songs stay in the library.')) return;
     await dbRun('playlists', 'readwrite', (s) => s.delete(pl.id));
-    if (queuePlId === pl.id) { queuePlId = null; queueName = 'Library'; paintNow(); }
+    if (queuePlId === pl.id) {
+      queuePlId = null;
+      const cs = curId !== null ? songById(curId) : null;
+      if (cs) setSessionMeta(cs);
+    }
     openPl = null;
     await loadAll();
   }
@@ -690,10 +663,15 @@
     refreshQueue(pl);
   }
 
-  async function removeFromPlaylist(pl, songId) {
-    pl.songIds = pl.songIds.filter((x) => x !== songId);
+  async function moveInPlaylist(pl, i, dir) {
+    const ids = validIds(pl);
+    const j = i + dir;
+    if (j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    pl.songIds = ids;
     await savePlaylist(pl);
     refreshQueue(pl);
+    render();
   }
 
   function playPlaylist(pl) {
@@ -703,28 +681,19 @@
     startQueue(ids, pl.name, pl.id, start);
   }
 
-  // ---------- sheets ----------
+  // ---------- add-to-playlist sheet ----------
   function openSheet(songId) {
     renderSheet(songId);
     $('#sheet').classList.remove('hidden');
   }
   function closeSheet() { $('#sheet').classList.add('hidden'); }
 
-  function sheetDone(panel, label) {
-    const done = document.createElement('button');
-    done.type = 'button';
-    done.className = 'pill primary done';
-    done.textContent = label;
-    done.addEventListener('click', closeSheet);
-    panel.appendChild(done);
-  }
-
   function renderSheet(songId) {
     const s = songById(songId);
     const panel = $('#sheetPanel');
     panel.innerHTML = '';
     const h = document.createElement('h3');
-    h.textContent = 'Add "' + (s ? displayName(s) : 'song') + '" to a playlist';
+    h.textContent = 'Add "' + (s ? songTitle(s) : 'song') + '" to a playlist';
     panel.appendChild(h);
     for (const pl of playlists) {
       const member = pl.songIds.includes(songId);
@@ -746,75 +715,14 @@
       if (pl) { await toggleMember(pl, songId); renderSheet(songId); render(); }
     });
     panel.appendChild(nb);
-    sheetDone(panel, 'Done');
+    const done = document.createElement('button');
+    done.type = 'button';
+    done.className = 'pill primary done';
+    done.textContent = 'Done';
+    done.addEventListener('click', closeSheet);
+    panel.appendChild(done);
   }
-
-  // ---------- song menu (pops up next to the ⋯ button) ----------
-  function mkMoreBtn(s, pl, li) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'act more';
-    b.textContent = '\u22ef';
-    b.setAttribute('aria-label', 'More options for ' + displayName(s));
-    b.setAttribute('aria-haspopup', 'menu');
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (li && li.dataset.swiped) { li.dataset.swiped = ''; return; }
-      openSongMenu(b, s, pl);
-    });
-    return b;
-  }
-
-  function openSongMenu(anchor, s, pl) {
-    const menu = $('#menu');
-    menu.innerHTML = '';
-    const item = (text, cls, fn) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.setAttribute('role', 'menuitem');
-      if (cls) b.className = cls;
-      b.textContent = text;
-      b.addEventListener('click', () => { closeMenu(); fn(); });
-      menu.appendChild(b);
-    };
-    item('Rename', '', () => renameSong(s));
-    if (pl) item('Remove from playlist', '', async () => {
-      await removeFromPlaylist(pl, s.id);
-      toast('Removed "' + displayName(s) + '" from ' + pl.name);
-      render();
-    });
-    item('Delete', 'danger', () => removeSong(s));
-
-    menu.classList.remove('hidden', 'up');
-    $('#menuBack').classList.remove('hidden');
-    const r = anchor.getBoundingClientRect();
-    const h = menu.offsetHeight;
-    const limit = footerEl.getBoundingClientRect().top - 8;
-    let top = r.bottom + 4;
-    if (top + h > limit && r.top - h - 4 > 8) { top = r.top - h - 4; menu.classList.add('up'); }
-    menu.style.top = Math.max(8, top) + 'px';
-    menu.style.right = Math.max(12, innerWidth - r.right) + 'px';
-    menu.style.left = 'auto';
-  }
-
-  function closeMenu() {
-    $('#menu').classList.add('hidden');
-    $('#menuBack').classList.add('hidden');
-  }
-  $('#menuBack').addEventListener('pointerdown', (e) => { e.preventDefault(); closeMenu(); });
-  mainEl.addEventListener('scroll', closeMenu, { passive: true });
-
   $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
-
-  async function renameSong(s) {
-    const current = displayName(s);
-    const name = (prompt('Rename song', current) || '').trim();
-    if (!name || name === current) return;
-    s.title = name;
-    await dbRun('songs', 'readwrite', (st) => st.put(s));
-    await loadAll();
-    if (curId === s.id) paintNow();
-  }
 
   // ---------- playback ----------
   function shuffled(arr) {
@@ -838,40 +746,32 @@
     if (shuffle && order.length > 1 && order[0] === curId) [order[0], order[1]] = [order[1], order[0]];
   }
 
-  // Keep-awake with Web Audio: a near-silent looping signal that keeps the app's audio session alive while
-  // paused with the screen off, so lock-screen play still works. Unlike a second <audio> element it mixes
-  // with the music instead of competing with it, and it does not appear on the lock screen, so a pause
-  // shows as paused. It is only ever started from a tap or a lock-screen button, and lets go after
-  // 30 minutes paused.
-  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* unsupported */ }
-  let ctx = null;
+  // Silent looping sound that keeps iOS from suspending the app while the screen is off.
+  function silentWav() {
+    const rate = 8000, n = rate;
+    const buf = new ArrayBuffer(44 + n);
+    const v = new DataView(buf);
+    const w = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+    w(36, 'data'); v.setUint32(40, n, true);
+    new Uint8Array(buf, 44).fill(128);
+    return new Blob([buf], { type: 'audio/wav' });
+  }
+  const keep = new Audio();
+  keep.loop = true;
+  keep.setAttribute('playsinline', '');
+  keep.src = URL.createObjectURL(silentWav());
   let keepTimer;
   function startKeep() {
     clearTimeout(keepTimer);
-    try {
-      if (!ctx) {
-        const AC = window.AudioContext || window.webkitAudioContext;
-        if (!AC) return;
-        ctx = new AC();
-        const buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
-        const d = buf.getChannelData(0);
-        for (let i = 0; i < d.length; i++) d[i] = (i & 1 ? 1 : -1) * 0.00002; // far below hearing
-        const src = ctx.createBufferSource();
-        src.buffer = buf;
-        src.loop = true;
-        src.connect(ctx.destination);
-        src.start();
-      }
-      if (ctx.state !== 'running') ctx.resume().catch(() => {});
-    } catch { /* ignore */ }
+    if (keep.paused) keep.play().catch(() => {});
   }
   function scheduleKeepStop() {
     clearTimeout(keepTimer);
-    keepTimer = setTimeout(() => {
-      try { if (ctx && ctx.state === 'running') ctx.suspend().catch(() => {}); } catch { /* ignore */ }
-    }, 30 * 60 * 1000);
+    keepTimer = setTimeout(() => keep.pause(), 30 * 60 * 1000); // let go after 30 minutes paused
   }
-  function pauseByUser() { audio.pause(); }
 
   function startQueue(ids, name, plId, startId) {
     queue = ids.slice();
@@ -882,20 +782,9 @@
     playById(startId);
   }
 
-  function paintNow() {
-    const s = curId !== null ? songById(curId) : null;
-    $('#now').textContent = s ? displayName(s) : 'Nothing playing';
-    const from = $('#from');
-    const inPl = !!s && queuePlId !== null;
-    from.textContent = inPl ? queueName : '';
-    from.classList.toggle('hidden', !inPl);
-    if (s) setSessionMeta(s);
-  }
-
   function playById(id) {
     const s = songById(id);
     if (!s) return;
-    if (!s.blob || !s.blob.size) { toast('The file for "' + displayName(s) + '" is empty. Remove it and add it again.'); return; }
     startKeep();
     if (!queue.includes(id)) { queue = songs.map((x) => x.id); queueName = 'Library'; queuePlId = null; curId = id; rebuildOrder(); }
     if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -904,7 +793,8 @@
     audio.src = objectUrl;
     audio.loop = repeat === 'one';
     audio.play().catch(() => toast('Tap play to start'));
-    paintNow();
+    $('#now').textContent = songTitle(s);
+    setSessionMeta(s);
     render();
     const cur = $('#list .current');
     if (cur) cur.scrollIntoView({ block: 'nearest' });
@@ -931,7 +821,7 @@
     if (!order.length) return;
     let pos = order.indexOf(curId) + 1;
     if (pos >= order.length) {
-      if (fromEnded && repeat === 'off') { pauseByUser(); audio.currentTime = 0; return; }
+      if (fromEnded && repeat === 'off') { audio.pause(); audio.currentTime = 0; return; }
       freshOrder();
       pos = 0;
     }
@@ -946,14 +836,14 @@
   }
 
   async function removeSong(s) {
-    if (!confirm('Delete "' + displayName(s) + '"? It will be removed from OXLSP and from any playlists.')) return;
+    if (!confirm('Remove "' + songTitle(s) + '" from OXLSP? It will also leave any playlists.')) return;
     if (s.id === curId) {
       audio.pause();
       audio.removeAttribute('src');
       audio.load();
       if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = null; }
       curId = null;
-      paintNow();
+      $('#now').textContent = 'Nothing playing';
       resetSeek();
     }
     queue = queue.filter((id) => id !== s.id);
@@ -969,13 +859,12 @@
   }
 
   async function addFiles(files) {
-    // If a playlist is open, new (and already-imported) songs go straight into it.
-    const target = tab === 'playlists' && openPl !== null ? playlists.find((p) => p.id === openPl) : null;
-    const ids = [];
     let added = 0, skipped = 0, failed = 0;
+    const ids = [];
+    const targetId = (tab === 'playlists' && openPl !== null) ? openPl : null;
     for (const f of files) {
-      const existing = songs.find((s) => s.name === f.name && s.size === f.size);
-      if (existing) { skipped++; ids.push(existing.id); continue; }
+      const dup = songs.find((x) => x.name === f.name && x.size === f.size);
+      if (dup) { skipped++; ids.push(dup.id); continue; }
       const ext = (f.name.split('.').pop() || '').toLowerCase();
       const type = MIME[ext] || f.type || 'audio/mpeg';
       try {
@@ -986,21 +875,18 @@
         failed++;
       }
     }
-    let intoPl = 0;
-    if (target) {
-      const fresh = ids.filter((id, i) => !target.songIds.includes(id) && ids.indexOf(id) === i);
-      if (fresh.length) {
-        target.songIds = [...target.songIds, ...fresh];
-        await savePlaylist(target);
-        intoPl = fresh.length;
-      }
-    }
     await loadAll();
     let msg;
-    if (target) {
-      const pl = playlists.find((p) => p.id === target.id);
-      if (pl) refreshQueue(pl);
-      msg = intoPl ? 'Added ' + plural(intoPl, 'song') + ' to ' + target.name : 'Already in ' + target.name;
+    const pl = targetId !== null ? playlists.find((p) => p.id === targetId) : null;
+    if (pl) {
+      const fresh = [...new Set(ids)].filter((id) => !pl.songIds.includes(id));
+      if (fresh.length) {
+        pl.songIds = [...pl.songIds, ...fresh];
+        await savePlaylist(pl);
+        refreshQueue(pl);
+        render();
+      }
+      msg = 'Added ' + plural(fresh.length, 'song') + ' to "' + pl.name + '"';
     } else {
       msg = 'Added ' + plural(added, 'song');
       if (skipped) msg += ', ' + skipped + ' already there';
@@ -1046,16 +932,16 @@
   audio.addEventListener('seeked', updatePosition);
   audio.addEventListener('ended', () => next(true));
   audio.addEventListener('error', () => {
-    if (curId !== null) { toast('Could not play that file. Try mp3, m4a, wav or flac.'); }
+    if (curId !== null) toast('Could not play that file. Try mp3, m4a, wav or flac.');
   });
 
   // ---------- lock screen / control centre ----------
   function setSessionMeta(s) {
     if (!('mediaSession' in navigator)) return;
     navigator.mediaSession.metadata = new MediaMetadata({
-      title: displayName(s),
+      title: songTitle(s),
       artist: queuePlId !== null ? queueName : 'OXLSP',
-      album: '',
+      album: queueName,
       artwork: [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }]
     });
   }
@@ -1105,6 +991,7 @@
   });
 
   // ---------- pin the player bar ----------
+  const footerEl = document.querySelector('footer');
   const syncFooter = () => document.documentElement.style.setProperty('--footer-h', footerEl.offsetHeight + 'px');
   syncFooter();
   if (window.ResizeObserver) new ResizeObserver(syncFooter).observe(footerEl);
@@ -1128,7 +1015,10 @@
   $('#storage').addEventListener('click', async () => {
     if (!swReg) { toast('Updates are not available here'); return; }
     toast('Checking for updates...');
-    try { await swReg.update(); setTimeout(() => toast('Up to date, or installing now'), 1500); } catch { toast('Could not check. Are you offline?'); }
+    try { await swReg.update(); setTimeout(() => {
+      const r = (n) => Math.round(n);
+      toast('Checked. view ' + r(window.innerHeight) + ' / screen ' + r(screen.height) + ' / bar bottom ' + r(footerEl.getBoundingClientRect().bottom));
+    }, 1500); } catch { toast('Could not check. Are you offline?'); }
   });
   loadAll().catch(() => toast('Could not open storage'));
 })();
