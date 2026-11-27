@@ -202,6 +202,8 @@
   const audio = $('#audio');
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
+  const APP_VERSION = 'v3';
+  let swReg = null;
   let songs = [];
   let curId = null;
   let objectUrl = null;
@@ -286,8 +288,8 @@
   async function updateStorage() {
     try {
       const e = await navigator.storage.estimate();
-      $('#storage').textContent = 'Using ' + fmtSize(e.usage || 0);
-    } catch { /* not supported */ }
+      $('#storage').textContent = APP_VERSION + ' \u00b7 Using ' + fmtSize(e.usage || 0);
+    } catch { $('#storage').textContent = APP_VERSION; }
   }
 
   // ---------- playback ----------
@@ -467,7 +469,25 @@
 
   // ---------- startup ----------
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+      swReg = reg;
+      reg.update().catch(() => {});
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+    }).catch(() => {});
+    let hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController) { hadController = true; return; } // first install, nothing to refresh
+      if (curId === null || audio.paused) location.reload();
+      else toast('Update installed. It will apply next time you open the app.');
+    });
+  }
+  // Tap the version line to check for updates
+  $('#storage').addEventListener('click', async () => {
+    if (!swReg) { toast('Updates are not available here'); return; }
+    toast('Checking for updates...');
+    try { await swReg.update(); setTimeout(() => toast('Up to date, or installing now'), 1500); } catch { toast('Could not check. Are you offline?'); }
+  });
   loadSongs().catch(() => toast('Could not open storage'));
 })();
 </script>
