@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="OXLSP">
-<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#000000">
 <style>
   :root {
@@ -144,6 +144,8 @@
   #sheet .opt .tick { color: var(--accent); font-weight: 700; }
   #sheet .opt.member { background: var(--panel-2); }
   #sheet .done { margin-top: 12px; width: 100%; }
+  html.gapfix { height: var(--full); overflow: hidden; }
+  html.gapfix body { position: absolute; top: 0; left: 0; right: 0; bottom: auto; height: var(--full); }
   .from { font-size: 12px; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
   .act.more { font-size: 22px; line-height: 1; padding: 8px 14px; color: var(--muted); }
   li.plrow { display: block; position: relative; overflow: hidden; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
@@ -181,6 +183,7 @@
   <ul id="list"></ul>
   <div class="empty hidden" id="empty"></div>
   <div class="storage" id="storage"></div>
+  <div class="storage" id="gapToggle" style="padding-top:0"></div>
 </main>
 
 <footer>
@@ -218,7 +221,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   const audio = $('#audio');
-  const APP_VERSION = 'v9';
+  const APP_VERSION = 'v10';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -997,6 +1000,36 @@
   if (window.ResizeObserver) new ResizeObserver(syncFooter).observe(footerEl);
   footerEl.addEventListener('touchmove', (e) => { if (e.target !== seek) e.preventDefault(); }, { passive: false });
 
+  // ---------- bottom gap workaround ----------
+  // On some iPhones the home screen app is laid out ~one status-bar-height shorter than the screen
+  // (measured: view 894 vs screen 956). We stretch the page to the real screen height.
+  const gapKey = 'oxlsp-gapfix';
+  const gapOn = () => { try { return localStorage.getItem(gapKey) !== 'off'; } catch { return true; } };
+  function applyGapFix() {
+    const html = document.documentElement;
+    const full = Math.max(screen.width, screen.height);
+    const standalone = navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+    const portrait = window.innerHeight > window.innerWidth;
+    const gap = full - window.innerHeight;
+    if (html.classList.contains('gapfix') && portrait && gapOn()) return;
+    if (gapOn() && standalone && portrait && gap > 20 && gap < 120) {
+      html.style.setProperty('--full', full + 'px');
+      html.classList.add('gapfix');
+    } else {
+      html.classList.remove('gapfix');
+    }
+    syncFooter();
+  }
+  const paintGapToggle = () => { $('#gapToggle').textContent = 'Bottom gap fix: ' + (gapOn() ? 'on' : 'off') + ' (tap to change)'; };
+  $('#gapToggle').addEventListener('click', () => {
+    try { localStorage.setItem(gapKey, gapOn() ? 'off' : 'on'); } catch { /* ignore */ }
+    location.reload();
+  });
+  paintGapToggle();
+  applyGapFix();
+  window.addEventListener('resize', () => setTimeout(applyGapFix, 300));
+  window.addEventListener('orientationchange', () => setTimeout(applyGapFix, 300));
+
   // ---------- startup ----------
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator) {
@@ -1017,7 +1050,7 @@
     toast('Checking for updates...');
     try { await swReg.update(); setTimeout(() => {
       const r = (n) => Math.round(n);
-      toast('Checked. view ' + r(window.innerHeight) + ' / screen ' + r(screen.height) + ' / bar bottom ' + r(footerEl.getBoundingClientRect().bottom));
+      toast('Checked. view ' + r(window.innerHeight) + ' / screen ' + r(screen.height) + ' / bar bottom ' + r(footerEl.getBoundingClientRect().bottom) + ' / fix ' + (document.documentElement.classList.contains('gapfix') ? 'on' : 'off'));
     }, 1500); } catch { toast('Could not check. Are you offline?'); }
   });
   loadAll().catch(() => toast('Could not open storage'));
