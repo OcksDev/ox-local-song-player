@@ -287,6 +287,30 @@
     #toast.show { animation: toastIn .4s cubic-bezier(.2, 1.3, .4, 1) both; }
     #toast.closing { animation: toastOut .45s ease both; }
   }
+  /* player bar: springs up when a song starts, tucks away when playback is cleared */
+  @media (prefers-reduced-motion: no-preference) {
+    footer.rise { animation: footerRise .75s cubic-bezier(.2, 1.2, .3, 1) backwards; }
+    footer.rise .nowarea { animation: fPop .5s cubic-bezier(.2, 1.4, .4, 1) .14s backwards; }
+    footer.rise .seek-row { transform-origin: left center; animation: fSeek .5s cubic-bezier(.2, .9, .3, 1) .22s backwards; }
+    footer.rise .controls button { animation: fBtn .55s cubic-bezier(.2, 1.7, .4, 1) backwards; }
+    footer.rise .controls button:nth-child(1) { animation-delay: .24s; }
+    footer.rise .controls button:nth-child(2) { animation-delay: .28s; }
+    footer.rise .controls button:nth-child(3) { animation-delay: .32s; }
+    footer.rise .controls button:nth-child(5) { animation-delay: .38s; }
+    footer.rise .controls button:nth-child(6) { animation-delay: .42s; }
+    footer.rise .controls button:nth-child(7) { animation-delay: .46s; }
+    footer.rise .controls button.play { animation: fPlay .75s cubic-bezier(.2, 1.8, .4, 1) .3s backwards, fRing .9s ease-out .4s backwards; }
+    footer.ghost { z-index: 6; pointer-events: none; animation: footerGhost .5s both; }
+    footer.ghost .controls button { animation: fBye .3s ease-in both; }
+    footer.ghost .controls button:nth-child(2) { animation-delay: .02s; }
+    footer.ghost .controls button:nth-child(3) { animation-delay: .04s; }
+    footer.ghost .controls button:nth-child(4) { animation-delay: .06s; }
+    footer.ghost .controls button:nth-child(5) { animation-delay: .08s; }
+    footer.ghost .controls button:nth-child(6) { animation-delay: .1s; }
+    footer.ghost .controls button:nth-child(7) { animation-delay: .12s; }
+    footer.settle { animation: footerSettle .6s cubic-bezier(.2, 1.5, .4, 1) .16s backwards; }
+    footer.settle .nowarea { animation: fPop .45s cubic-bezier(.2, 1.4, .4, 1) .32s backwards; }
+  }
   /* the sheet's own shadow fills the gap under it while it overshoots upward */
   #sheet .panel { box-shadow: 0 80px 0 0 var(--panel); }
   @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
@@ -298,6 +322,25 @@
   @keyframes fullDown { from { transform: translateY(0); } to { transform: translateY(100%); } }
   @keyframes toastIn { from { opacity: 0; transform: translate(-50%, -18px) scale(.9); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
   @keyframes toastOut { from { opacity: 1; transform: translate(-50%, 0); } to { opacity: 0; transform: translate(-50%, 0); } }
+  @keyframes footerRise {
+    from { transform: translateY(var(--dy, 0px)); box-shadow: 0 90px 0 0 var(--panel), 0 -6px 38px 0 rgba(168, 107, 255, .6); }
+    to { transform: translateY(0); box-shadow: 0 90px 0 0 var(--panel), 0 -6px 38px 0 rgba(168, 107, 255, 0); }
+  }
+  @keyframes fPop { from { opacity: 0; transform: translateY(14px) scale(.9); } to { opacity: 1; transform: none; } }
+  @keyframes fSeek { from { opacity: 0; transform: scaleX(.3); } to { opacity: 1; transform: none; } }
+  @keyframes fBtn { from { opacity: 0; transform: translateY(16px) scale(.2); } to { opacity: 1; transform: none; } }
+  @keyframes fPlay { from { opacity: 0; transform: scale(.1) rotate(-120deg); } to { opacity: 1; transform: none; } }
+  @keyframes fRing { from { box-shadow: 0 0 0 0 rgba(168, 107, 255, .7); } to { box-shadow: 0 0 0 24px rgba(168, 107, 255, 0); } }
+  @keyframes fBye { from { opacity: 1; transform: none; } to { opacity: 0; transform: scale(.3); } }
+  @keyframes footerGhost {
+    0% { transform: translateY(0); opacity: 1; animation-timing-function: cubic-bezier(.3, .6, .5, 1); }
+    18% { transform: translateY(-10px); opacity: 1; animation-timing-function: cubic-bezier(.5, 0, .9, .5); }
+    100% { transform: translateY(105%); opacity: .5; }
+  }
+  @keyframes footerSettle {
+    from { transform: translateY(40px); box-shadow: 0 90px 0 0 var(--panel); }
+    to { transform: translateY(0); box-shadow: 0 90px 0 0 var(--panel); }
+  }
   button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   /* compact song rows: pinch in on a song list to compact it, spread out to bring the subtitles back.
@@ -1947,9 +1990,36 @@
     await loadAll();
   }
 
+  // The player bar changes shape when playback starts or is cleared. Going idle leaves a copy of the old bar
+  // that slides away; starting springs the new, taller bar up from the old one's height.
+  function animateFooter(ft, toIdle) {
+    ft.classList.remove('rise', 'settle');
+    if (reduceMotion()) { ft.classList.toggle('idle', toIdle); return; }
+    if (toIdle) {
+      const ghost = ft.cloneNode(true);
+      ghost.classList.add('ghost');
+      ghost.removeAttribute('id');
+      ghost.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
+      ghost.setAttribute('aria-hidden', 'true');
+      ghost.inert = true;
+      ft.after(ghost);
+      ft.classList.add('idle');
+      void ft.offsetWidth;
+      ft.classList.add('settle');
+      setTimeout(() => { ghost.remove(); ft.classList.remove('settle'); }, 950);
+    } else {
+      const h0 = ft.offsetHeight;
+      ft.classList.remove('idle');
+      ft.style.setProperty('--dy', (ft.offsetHeight - h0) + 'px');
+      void ft.offsetWidth;
+      ft.classList.add('rise');
+      setTimeout(() => ft.classList.remove('rise'), 1200);
+    }
+  }
   function updateNowLabel() {
     $('#nowArea').classList.toggle('active', curId !== null);
-    document.querySelector('footer').classList.toggle('idle', curId === null);
+    const ft = document.querySelector('footer');
+    if (ft.classList.contains('idle') !== (curId === null)) animateFooter(ft, curId === null);
     const el = $('#from');
     const parts = [];
     if (queuePlId !== null && curId !== null) parts.push('Playlist: ' + queueName);
@@ -1961,11 +2031,24 @@
   function updateStorage() {
     $('#storage').textContent = appVersion;
   }
+  // just the version part of the cache name, e.g. "OXLSP - v59" -> "v59"
+  const versionOf = (name) => {
+    const v = name.match(/v\d[\w.\-]*\s*$/i);
+    return v ? v[0].trim() : (name.split(/\s+-\s+/).pop() || name).trim();
+  };
+  // tell the user when the app opens on a different version than last time
+  function announceVersion() {
+    try {
+      const seen = localStorage.getItem('oxlsp-seen-version');
+      localStorage.setItem('oxlsp-seen-version', appVersion);
+      if (seen && seen !== appVersion) toast('Updated to ' + versionOf(appVersion));
+    } catch { /* ignore */ }
+  }
   fetch('./sw.js', { cache: 'no-cache' })
     .then((r) => r.text())
     .then((t) => {
       const m = t.match(/const\s+CACHE\s*=\s*(['"])(.*?)\1/);
-      if (m) { appVersion = m[2]; updateStorage(); }
+      if (m) { appVersion = m[2]; updateStorage(); announceVersion(); }
     })
     .catch(() => { /* leave the footer blank if sw.js can't be read */ });
 
