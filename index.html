@@ -287,9 +287,11 @@
     #toast.show { animation: toastIn .4s cubic-bezier(.2, 1.3, .4, 1) both; }
     #toast.closing { animation: toastOut .45s ease both; }
   }
-  /* player bar: springs up when a song starts, tucks away when playback is cleared */
+  /* player bar animations. They only move or fade things (transform and opacity), so they keep running
+     smoothly even while the phone is busy pausing other apps' audio. */
   @media (prefers-reduced-motion: no-preference) {
-    footer.rise { animation: footerRise .75s cubic-bezier(.2, 1.2, .3, 1) backwards; }
+    footer.rise { box-shadow: 0 90px 0 0 var(--panel); will-change: transform; animation: footerRise .75s cubic-bezier(.2, 1.2, .3, 1) backwards; }
+    footer.rise::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: 0 -6px 38px 0 rgba(168, 107, 255, .7); animation: fGlow .9s ease-out both; }
     footer.rise .nowarea { animation: fPop .5s cubic-bezier(.2, 1.4, .4, 1) .14s backwards; }
     footer.rise .seek-row { transform-origin: left center; animation: fSeek .5s cubic-bezier(.2, .9, .3, 1) .22s backwards; }
     footer.rise .controls button { animation: fBtn .55s cubic-bezier(.2, 1.7, .4, 1) backwards; }
@@ -299,17 +301,28 @@
     footer.rise .controls button:nth-child(5) { animation-delay: .38s; }
     footer.rise .controls button:nth-child(6) { animation-delay: .42s; }
     footer.rise .controls button:nth-child(7) { animation-delay: .46s; }
-    footer.rise .controls button.play { animation: fPlay .75s cubic-bezier(.2, 1.8, .4, 1) .3s backwards, fRing .9s ease-out .4s backwards; }
-    footer.ghost { z-index: 6; pointer-events: none; animation: footerGhost .5s both; }
-    footer.ghost .controls button { animation: fBye .3s ease-in both; }
-    footer.ghost .controls button:nth-child(2) { animation-delay: .02s; }
-    footer.ghost .controls button:nth-child(3) { animation-delay: .04s; }
-    footer.ghost .controls button:nth-child(4) { animation-delay: .06s; }
-    footer.ghost .controls button:nth-child(5) { animation-delay: .08s; }
-    footer.ghost .controls button:nth-child(6) { animation-delay: .1s; }
-    footer.ghost .controls button:nth-child(7) { animation-delay: .12s; }
-    footer.settle { animation: footerSettle .6s cubic-bezier(.2, 1.5, .4, 1) .16s backwards; }
-    footer.settle .nowarea { animation: fPop .45s cubic-bezier(.2, 1.4, .4, 1) .32s backwards; }
+    footer.rise .controls button.play { position: relative; animation: fPlay .75s cubic-bezier(.2, 1.8, .4, 1) .3s backwards; }
+    footer.rise .controls button.play::after { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--accent); pointer-events: none; animation: fRing .8s ease-out .42s both; }
+    footer.ghost { z-index: 6; pointer-events: none; animation: footerGhost .28s both; }
+    footer.ghost .controls button { animation: fBye .18s ease-in both; }
+    footer.ghost .controls button:nth-child(2) { animation-delay: .01s; }
+    footer.ghost .controls button:nth-child(3) { animation-delay: .02s; }
+    footer.ghost .controls button:nth-child(4) { animation-delay: .03s; }
+    footer.ghost .controls button:nth-child(5) { animation-delay: .04s; }
+    footer.ghost .controls button:nth-child(6) { animation-delay: .05s; }
+    footer.ghost .controls button:nth-child(7) { animation-delay: .06s; }
+    footer.settle { box-shadow: 0 90px 0 0 var(--panel); animation: footerSettle .45s cubic-bezier(.2, 1.5, .4, 1) .08s backwards; }
+    footer.settle .nowarea { animation: fPop .35s cubic-bezier(.2, 1.4, .4, 1) .18s backwards; }
+    /* changing song: the old title leaves one way, the new one arrives from the other */
+    .chg-next { animation: nowInR .45s cubic-bezier(.2, 1.3, .4, 1) backwards; }
+    .chg-prev { animation: nowInL .45s cubic-bezier(.2, 1.3, .4, 1) backwards; }
+    .chg-new { animation: nowInU .45s cubic-bezier(.2, 1.3, .4, 1) backwards; }
+    .now-ghost { position: absolute; left: 0; right: 0; top: 0; pointer-events: none; }
+    .now-ghost.out-next { animation: nowOutL .3s cubic-bezier(.5, 0, .9, .5) both; }
+    .now-ghost.out-prev { animation: nowOutR .3s cubic-bezier(.5, 0, .9, .5) both; }
+    .now-ghost.out-new { animation: nowOutU .3s cubic-bezier(.5, 0, .9, .5) both; }
+    footer .seek-row.chg { animation: seekBump .45s ease-out; }
+    footer .controls .play.pulse { animation: playPulse .45s cubic-bezier(.2, 1.8, .4, 1); }
   }
   /* the sheet's own shadow fills the gap under it while it overshoots upward */
   #sheet .panel { box-shadow: 0 80px 0 0 var(--panel); }
@@ -322,25 +335,28 @@
   @keyframes fullDown { from { transform: translateY(0); } to { transform: translateY(100%); } }
   @keyframes toastIn { from { opacity: 0; transform: translate(-50%, -18px) scale(.9); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
   @keyframes toastOut { from { opacity: 1; transform: translate(-50%, 0); } to { opacity: 0; transform: translate(-50%, 0); } }
-  @keyframes footerRise {
-    from { transform: translateY(var(--dy, 0px)); box-shadow: 0 90px 0 0 var(--panel), 0 -6px 38px 0 rgba(168, 107, 255, .6); }
-    to { transform: translateY(0); box-shadow: 0 90px 0 0 var(--panel), 0 -6px 38px 0 rgba(168, 107, 255, 0); }
-  }
+  @keyframes footerRise { from { transform: translateY(var(--dy, 0px)); } to { transform: translateY(0); } }
+  @keyframes fGlow { from { opacity: 1; } to { opacity: 0; } }
   @keyframes fPop { from { opacity: 0; transform: translateY(14px) scale(.9); } to { opacity: 1; transform: none; } }
   @keyframes fSeek { from { opacity: 0; transform: scaleX(.3); } to { opacity: 1; transform: none; } }
   @keyframes fBtn { from { opacity: 0; transform: translateY(16px) scale(.2); } to { opacity: 1; transform: none; } }
   @keyframes fPlay { from { opacity: 0; transform: scale(.1) rotate(-120deg); } to { opacity: 1; transform: none; } }
-  @keyframes fRing { from { box-shadow: 0 0 0 0 rgba(168, 107, 255, .7); } to { box-shadow: 0 0 0 24px rgba(168, 107, 255, 0); } }
+  @keyframes fRing { 0% { opacity: 0; transform: scale(1); } 1% { opacity: .9; } 100% { opacity: 0; transform: scale(1.9); } }
   @keyframes fBye { from { opacity: 1; transform: none; } to { opacity: 0; transform: scale(.3); } }
   @keyframes footerGhost {
     0% { transform: translateY(0); opacity: 1; animation-timing-function: cubic-bezier(.3, .6, .5, 1); }
-    18% { transform: translateY(-10px); opacity: 1; animation-timing-function: cubic-bezier(.5, 0, .9, .5); }
+    20% { transform: translateY(-6px); opacity: 1; animation-timing-function: cubic-bezier(.5, 0, .9, .5); }
     100% { transform: translateY(105%); opacity: .5; }
   }
-  @keyframes footerSettle {
-    from { transform: translateY(40px); box-shadow: 0 90px 0 0 var(--panel); }
-    to { transform: translateY(0); box-shadow: 0 90px 0 0 var(--panel); }
-  }
+  @keyframes footerSettle { from { transform: translateY(40px); } to { transform: translateY(0); } }
+  @keyframes nowInR { from { opacity: 0; transform: translateX(40px); } to { opacity: 1; transform: none; } }
+  @keyframes nowInL { from { opacity: 0; transform: translateX(-40px); } to { opacity: 1; transform: none; } }
+  @keyframes nowInU { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+  @keyframes nowOutL { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(-40px); } }
+  @keyframes nowOutR { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(40px); } }
+  @keyframes nowOutU { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-14px); } }
+  @keyframes seekBump { from { opacity: .3; transform: scaleX(.92); } to { opacity: 1; transform: none; } }
+  @keyframes playPulse { 0% { transform: scale(.8); } 55% { transform: scale(1.14); } 100% { transform: none; } }
   button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   /* compact song rows: pinch in on a song list to compact it, spread out to bring the subtitles back.
@@ -2006,7 +2022,7 @@
       ft.classList.add('idle');
       void ft.offsetWidth;
       ft.classList.add('settle');
-      setTimeout(() => { ghost.remove(); ft.classList.remove('settle'); }, 950);
+      setTimeout(() => { ghost.remove(); ft.classList.remove('settle'); }, 650);
     } else {
       const h0 = ft.offsetHeight;
       ft.classList.remove('idle');
@@ -2016,7 +2032,36 @@
       setTimeout(() => ft.classList.remove('rise'), 1200);
     }
   }
+  // Song change: the old title slides out, the new one slides in (next = from the right, previous = from the left).
+  let shownId = null, chgTimer = null;
+  function animateSongChange(oldTitle, dir) {
+    if (reduceMotion()) return;
+    const kind = dir > 0 ? 'next' : dir < 0 ? 'prev' : 'new';
+    const now = $('#now');
+    const holder = now.parentNode;
+    const sr = document.querySelector('footer .seek-row'), pb = $('#playBtn');
+    const cls = ['chg-next', 'chg-prev', 'chg-new'];
+    const targets = fullOpen ? [now, $('#fTitle')] : [now];
+    holder.querySelectorAll('.now-ghost').forEach((g) => g.remove());
+    const ghost = document.createElement('div');
+    ghost.className = 'now now-ghost out-' + kind;
+    ghost.setAttribute('aria-hidden', 'true');
+    ghost.textContent = oldTitle;
+    holder.appendChild(ghost);
+    targets.forEach((e) => e.classList.remove(...cls));
+    sr.classList.remove('chg'); pb.classList.remove('pulse');
+    void now.offsetWidth;
+    targets.forEach((e) => e.classList.add('chg-' + kind));
+    sr.classList.add('chg'); pb.classList.add('pulse');
+    clearTimeout(chgTimer);
+    chgTimer = setTimeout(() => {
+      ghost.remove();
+      targets.forEach((e) => e.classList.remove(...cls));
+      sr.classList.remove('chg'); pb.classList.remove('pulse');
+    }, 700);
+  }
   function updateNowLabel() {
+    if (curId === null) shownId = null;
     $('#nowArea').classList.toggle('active', curId !== null);
     const ft = document.querySelector('footer');
     if (ft.classList.contains('idle') !== (curId === null)) animateFooter(ft, curId === null);
@@ -3395,9 +3440,13 @@
     playById(startId);
   }
 
-  function playById(id) {
+  let playStartToken = 0;
+  let audioUnlocked = false; // the audio element has played before, so starting it a moment later is allowed
+  function playById(id, dir = 0) {
     const s = songById(id);
     if (!s) return;
+    const wasIdle = document.querySelector('footer').classList.contains('idle');
+    const oldTitle = $('#now').textContent;
     stopAlarm(false); // skipping ends the alarm and plays
     recoveredFor = null;
     if (!queue.includes(id)) { queue = songs.map((x) => x.id); queueName = 'Library'; queuePlId = null; curId = id; rebuildOrder(); }
@@ -3412,14 +3461,30 @@
     resetListen(id);
     clearTimeout(silenceTimer);
     swapping = true;
-    audio.src = objectUrl;
-    audio.loop = loop;
-    audio.play().catch((err) => handlePlayError(err, s)).finally(() => { swapping = false; });
+    const my = ++playStartToken;
+    const startAudio = () => {
+      audio.src = objectUrl;
+      audio.loop = loop;
+      audio.play().then(() => { audioUnlocked = true; }).catch((err) => handlePlayError(err, s)).finally(() => { swapping = false; });
+      armStallWatchdog(id);
+    };
+    if (wasIdle && audioUnlocked) {
+      // Starting from nothing: let the player bar's opening animation get going first. Pausing another app's
+      // audio can stall the page for a moment, and this way the animation is already running when it does.
+      setTimeout(() => {
+        if (my !== playStartToken) return;
+        if (curId !== id || userPaused) { swapping = false; return; }
+        startAudio();
+      }, 90);
+    } else {
+      startAudio();
+    }
     setPlaybackState('playing');
-    armStallWatchdog(id);
     $('#now').textContent = songTitle(s);
     setSessionMeta(s);
     render();
+    if (!wasIdle && shownId !== null && shownId !== id) animateSongChange(oldTitle, dir);
+    shownId = id;
     const cur = $('#list .current');
     if (cur) cur.scrollIntoView({ block: 'nearest' });
   }
@@ -3451,7 +3516,7 @@
       freshOrder();
       pos = 0;
     }
-    playById(order[pos]);
+    playById(order[pos], 1);
   }
 
   function prev() {
@@ -3463,7 +3528,7 @@
       return;
     }
     const i = order.indexOf(curId);
-    playById(order[i <= 0 ? order.length - 1 : i - 1]);
+    playById(order[i <= 0 ? order.length - 1 : i - 1], -1);
   }
 
   // ---------- sleep timer ----------
