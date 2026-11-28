@@ -286,6 +286,7 @@
   .fhead .ftext { flex: 1; min-width: 0; text-align: center; }
   .fhead .flabel { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
   .fhead .fname { font-size: 13px; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fhead .fsleep { font-size: 12px; color: var(--muted); margin-top: 1px; }
   .fhead .fspacer { width: 44px; flex: none; }
   .fplayer { padding: 12px 22px 8px; flex: none; }
   .ftitle, .fhead .ftext { cursor: pointer; }
@@ -380,6 +381,7 @@
     <div class="ftext">
       <div class="flabel">Playing from</div>
       <div class="fname" id="fFrom"></div>
+      <div class="fsleep hidden" id="fSleep" role="button" aria-label="Sleep timer"></div>
     </div>
     <button class="fclose" id="fMore" type="button" aria-label="Song options"><svg viewBox="0 0 24 24"><path d="M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg></button>
   </div>
@@ -427,7 +429,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v48';
+  const APP_VERSION = 'v50';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -454,6 +456,7 @@
   let covers = new Map();  // playlist id -> cover image as a data URL
   let stats = new Map();   // song id -> { id, plays, lastPlayed, firstPlayed, dur }
   let query = '';          // search text for whichever list is showing
+  let sleep = null;        // sleep timer: { kind: 'time', endAt } | { kind: 'song' } | { kind: 'queue' }
   let selMode = false;     // multi-select on
   const selected = new Set();
   let scopeKey = '';       // which list the search text belongs to
@@ -1725,6 +1728,7 @@
     };
     opt('Add to start of queue', () => addToQueue(s.id, 'start'));
     opt('Add to end of queue', () => addToQueue(s.id, 'end'));
+    if (fullOpen) opt(sleep ? 'Sleep timer (on)\u2026' : 'Sleep timer\u2026', () => afterSheet(openSleepMenu));
     opt('Add to playlist\u2026', () => afterSheet(() => openSheet(s.id)));
     opt('Jump to position in playlist\u2026', () => afterSheet(() => openSongPlaylistPicker(s.id, 'jump')));
     // inside a playlist that holds this song, "remove" means that playlist; otherwise pick one
@@ -1810,12 +1814,11 @@
     $('#nowArea').classList.toggle('active', curId !== null);
     document.querySelector('footer').classList.toggle('idle', curId === null);
     const el = $('#from');
-    if (queuePlId !== null && curId !== null) {
-      el.textContent = 'Playlist: ' + queueName;
-      el.classList.remove('hidden');
-    } else {
-      el.classList.add('hidden');
-    }
+    const parts = [];
+    if (queuePlId !== null && curId !== null) parts.push('Playlist: ' + queueName);
+    if (sleep) parts.push('\u23f2 ' + sleepLabel());
+    el.textContent = parts.join(' \u00b7 ');
+    el.classList.toggle('hidden', !parts.length);
   }
 
   function updateStorage() {
@@ -2046,6 +2049,7 @@
     h.textContent = 'Library';
     panel.appendChild(h);
     sheetOpt(panel, 'Listening stats', () => { closeSheet(); afterSheet(openLibraryStats); });
+    sheetOpt(panel, sleep ? 'Sleep timer (on)\u2026' : 'Sleep timer\u2026', () => { closeSheet(); afterSheet(openSleepMenu); });
     sheetOpt(panel, 'Export library & playlists', () => { closeSheet(); exportLibrary(); });
     sheetOpt(panel, 'Import library & playlists', () => {
       closeSheet();
@@ -2789,6 +2793,7 @@
 
   function next(fromEnded = false) {
     if (!order.length) return;
+    if (fromEnded && sleepAtEnd()) { sleepFire(true); return; }
     let pos = order.indexOf(curId) + 1;
     if (pos >= order.length) {
       if (fromEnded) { pauseMusic(0); return; }
@@ -2808,6 +2813,168 @@
     const i = order.indexOf(curId);
     playById(order[i <= 0 ? order.length - 1 : i - 1]);
   }
+
+  // ---------- sleep timer ----------
+  // Stops playback (a normal pause, so you can resume) after a set time, at the end of the song, or at the end of the queue.
+  let sleepTimeout = null, sleepInterval = null;
+  // optional alarm that plays when the timer stops playback (remembered on this device)
+  let sleepAlarm = false;
+  try { sleepAlarm = localStorage.getItem('oxlsp-sleep-alarm') === '1'; } catch { /* ignore */ }
+  let alarmUrl = null;
+  // a short synthesised alarm: four groups of four beeps, built as a WAV so the main audio element can play it
+  function alarmWav() {
+    const rate = 22050, beepOn = 0.14, beepOff = 0.09, groups = 4, perGroup = 4, gap = 0.55;
+    const total = Math.ceil(rate * groups * (perGroup * (beepOn + beepOff) + gap));
+    const pcm = new Int16Array(total);
+    let at = 0;
+    for (let g = 0; g < groups; g++) {
+      for (let b = 0; b < perGroup; b++) {
+        const n = Math.floor(rate * beepOn);
+        for (let i = 0; i < n; i++) {
+          const env = Math.min(1, i / (rate * 0.01), (n - i) / (rate * 0.02)); // short fade in and out, no clicks
+          const t = i / rate;
+          pcm[at + i] = Math.round(((Math.sin(2 * Math.PI * 880 * t) + 0.4 * Math.sin(2 * Math.PI * 1320 * t)) / 1.4) * env * 0.7 * 32767);
+        }
+        at += n + Math.floor(rate * beepOff);
+      }
+      at += Math.floor(rate * gap);
+    }
+    const buf = new ArrayBuffer(44 + pcm.length * 2);
+    const v = new DataView(buf);
+    const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+    str(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    str(36, 'data'); v.setUint32(40, pcm.length * 2, true);
+    for (let i = 0; i < pcm.length; i++) v.setInt16(44 + i * 2, pcm[i], true);
+    return new Blob([buf], { type: 'audio/wav' });
+  }
+  function playAlarm() {
+    try {
+      if (!alarmUrl) alarmUrl = URL.createObjectURL(alarmWav());
+      const el = audio;
+      swapping = true;
+      onSilence = true; // keeps the normal playback handlers out of the way
+      el.loop = false;
+      el.src = alarmUrl;
+      el.addEventListener('ended', () => {
+        if (el !== audio || el.src !== alarmUrl) return; // something else took over meanwhile
+        if (userPaused && curId !== null) {
+          // back to the silent loop, like any other pause
+          swapping = true;
+          el.loop = true;
+          el.src = silentUrl;
+          el.play().catch(() => {}).finally(() => { swapping = false; });
+        } else {
+          onSilence = false;
+          try { el.pause(); el.removeAttribute('src'); el.load(); } catch { /* ignore */ }
+        }
+      }, { once: true });
+      el.play().catch(() => {}).finally(() => { swapping = false; });
+    } catch { /* ignore */ }
+  }
+  const SLEEP_PRESETS = [
+    { label: '5 minutes', min: 5 }, { label: '10 minutes', min: 10 }, { label: '15 minutes', min: 15 },
+    { label: '30 minutes', min: 30 }, { label: '45 minutes', min: 45 }, { label: '1 hour', min: 60 }
+  ];
+  const fmtMin = (m) => m >= 60 ? Math.floor(m / 60) + ' h' + (Math.round(m % 60) ? ' ' + Math.round(m % 60) + ' min' : '') : (Math.round(m * 10) / 10) + ' min';
+  function sleepLabel() {
+    if (!sleep) return '';
+    if (sleep.kind === 'song') return 'End of song';
+    if (sleep.kind === 'queue') return 'End of queue';
+    const sec = Math.max(0, Math.ceil((sleep.endAt - Date.now()) / 1000));
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), r = sec % 60;
+    return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(r).padStart(2, '0');
+  }
+  function paintSleep() {
+    updateNowLabel();
+    const f = $('#fSleep');
+    if (sleep) { f.textContent = '\u23f2 Sleep timer: ' + sleepLabel(); f.classList.remove('hidden'); }
+    else f.classList.add('hidden');
+  }
+  function sleepClear() {
+    clearTimeout(sleepTimeout); clearInterval(sleepInterval);
+    sleepTimeout = sleepInterval = null;
+    sleep = null;
+    paintSleep();
+  }
+  const sleepDue = () => !!sleep && sleep.kind === 'time' && Date.now() >= sleep.endAt;
+  function sleepAtEnd() {
+    if (!sleep) return false;
+    if (sleep.kind === 'song') return true;
+    return sleep.kind === 'queue' && order.indexOf(curId) === order.length - 1;
+  }
+  function sleepFire(atEnd) {
+    sleepClear();
+    if (curId !== null && !userPaused) pauseMusic(atEnd ? 0 : undefined);
+    toast('Sleep timer: playback stopped');
+    if (sleepAlarm) setTimeout(playAlarm, 350); // let the pause settle first
+  }
+  function sleepTick() {
+    if (!sleep || sleep.kind !== 'time') return;
+    if (sleepDue()) sleepFire(false); else paintSleep();
+  }
+  function setSleepTimer(kind, minutes) {
+    if (kind !== 'time' && curId === null) { toast('Nothing is playing'); return; }
+    sleepClear();
+    if (kind === 'time') {
+      sleep = { kind, endAt: Date.now() + minutes * 60000 };
+      sleepTimeout = setTimeout(sleepTick, minutes * 60000 + 30);
+      sleepInterval = setInterval(sleepTick, 1000);
+      toast('Sleep timer set: ' + fmtMin(minutes));
+    } else {
+      sleep = { kind };
+      toast('Playback will stop at the end of the ' + (kind === 'song' ? 'song' : 'queue'));
+    }
+    paintSleep();
+  }
+  function customSleep() {
+    const v = prompt('Stop playback after how many minutes?', '20');
+    if (v === null) return;
+    const m = parseFloat(String(v).replace(',', '.'));
+    if (!isFinite(m) || m <= 0 || m > 1440) { toast('Enter between 1 and 1440 minutes'); return; }
+    setSleepTimer('time', m);
+  }
+  function openSleepMenu(redraw) {
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'Sleep timer';
+    panel.appendChild(h);
+    if (sleep) {
+      const sec = document.createElement('div');
+      sec.className = 'sheet-sec';
+      sec.textContent = 'On: ' + sleepLabel();
+      panel.appendChild(sec);
+      sheetOpt(panel, 'Cancel timer', () => { closeSheet(); sleepClear(); toast('Sleep timer cancelled'); }, true);
+    }
+    const ab = document.createElement('button');
+    ab.type = 'button';
+    ab.className = 'opt' + (sleepAlarm ? ' member' : '');
+    const al = document.createElement('span');
+    al.textContent = 'Play alarm when it ends';
+    const asub = document.createElement('span');
+    asub.className = 'sub';
+    asub.textContent = sleepAlarm ? 'On: a short alarm sounds when playback stops' : 'Off: playback just stops';
+    al.appendChild(asub);
+    const atick = document.createElement('span');
+    atick.className = 'tick';
+    atick.textContent = sleepAlarm ? '\u2713' : '';
+    ab.append(al, atick);
+    ab.addEventListener('click', () => {
+      sleepAlarm = !sleepAlarm;
+      try { localStorage.setItem('oxlsp-sleep-alarm', sleepAlarm ? '1' : '0'); } catch { /* ignore */ }
+      openSleepMenu(true); // redraw in place with the new state
+    });
+    panel.appendChild(ab);
+    for (const o of SLEEP_PRESETS) sheetOpt(panel, o.label, () => { closeSheet(); setSleepTimer('time', o.min); });
+    sheetOpt(panel, 'Custom time\u2026', () => { closeSheet(); afterSheet(customSleep); });
+    sheetOpt(panel, 'End of song', () => { closeSheet(); setSleepTimer('song'); });
+    sheetOpt(panel, 'End of queue', () => { closeSheet(); setSleepTimer('queue'); });
+    sheetCancel(panel, 'Cancel');
+    if (!redraw) showSheet();
+  }
+  $('#fSleep').addEventListener('click', (e) => { e.stopPropagation(); openSleepMenu(); });
 
   // ---------- audio recovery ----------
   // ---------- audio output ----------
@@ -2879,6 +3046,7 @@
     try { audio.pause(); } catch { /* ignore */ }
     resetAudioElement();
     userPaused = false; silenceStopped = false; onSilence = false; advanceToken++; clearTimeout(silenceTimer);
+    sleepClear();
     if ('mediaSession' in navigator) {
       try { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } catch { /* ignore */ }
     }
@@ -3074,6 +3242,9 @@
       // Move on while the audio is still running. iOS handles a song change fine mid-playback,
       // but if the audio actually stops while the phone is locked it can leave the next song silent.
       const d = el.duration, t = el.currentTime;
+      if (sleepDue()) { sleepFire(false); return; }
+      // a looping song never "ends", so catch its last moments here for the end-of-song timers
+      if (el.loop && isFinite(d) && d > 3 && d - t <= 0.5 && preEnding !== curId && sleepAtEnd()) { preEnding = curId; sleepFire(true); return; }
       if (!el.loop && isFinite(d) && d > 3 && d - t <= 0.5 && preEnding !== curId) {
         preEnding = curId;
         next(true);
