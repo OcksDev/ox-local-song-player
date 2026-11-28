@@ -205,7 +205,7 @@
     #sheet.closing .panel { animation: sheetDown .24s cubic-bezier(.5, 0, 1, .6) both; }
     /* full screen player */
     #full.open { animation: fullUp .48s cubic-bezier(.2, .9, .25, 1) both; }
-    #full.closing { animation: fullDown .32s cubic-bezier(.5, 0, .9, .45) both; pointer-events: none; }
+    #full.closing { animation: fullDown .17s cubic-bezier(.4, 0, 1, 1) both; pointer-events: none; }
     /* toast */
     #toast.show { animation: toastIn .4s cubic-bezier(.2, 1.3, .4, 1) both; }
     #toast.closing { animation: toastOut .2s ease both; }
@@ -365,7 +365,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v23';
+  const APP_VERSION = 'v24';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -870,12 +870,7 @@
     opt('Add to end of queue', () => addToQueue(s.id, 'end'));
     opt('Rename', () => renameSong(s));
     opt('Delete', () => removeSong(s), true);
-    const done = document.createElement('button');
-    done.type = 'button';
-    done.className = 'pill primary done';
-    done.textContent = 'Cancel';
-    done.addEventListener('click', closeSheet);
-    panel.appendChild(done);
+    sheetCancel(panel, 'Cancel');
     showSheet();
   }
 
@@ -1352,7 +1347,7 @@
     fullEl.classList.remove('open');
     fullEl.classList.add('closing');
     clearTimeout(fullTimer);
-    fullTimer = setTimeout(() => { fullEl.classList.add('hidden'); fullEl.classList.remove('closing'); }, reduceMotion() ? 0 : 320);
+    fullTimer = setTimeout(() => { fullEl.classList.add('hidden'); fullEl.classList.remove('closing'); }, reduceMotion() ? 0 : 180);
   }
 
   function renderFull() {
