@@ -157,7 +157,7 @@
     outline: none;
   }
   input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--text); }
-  .controls { display: flex; align-items: center; justify-content: space-between; margin-top: 0; }
+  .controls { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
   .controls button { background: none; border: 0; color: var(--text); width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; }
   .controls button svg { width: 24px; height: 24px; fill: currentColor; }
   .controls .toggle { color: var(--muted); }
@@ -239,7 +239,7 @@
   button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   /* tap-to-expand now playing area */
-  .nowarea { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+  .nowarea { display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 7px 0 8px; }
   .nowtext { flex: 1; min-width: 0; }
   .nowarea .chev { width: 24px; height: 24px; fill: var(--muted); flex: none; opacity: 0; }
   .nowarea.active .chev { opacity: 1; }
@@ -254,8 +254,9 @@
   .fhead .fname { font-size: 13px; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .fhead .fspacer { width: 44px; flex: none; }
   .fplayer { padding: 12px 22px 8px; flex: none; }
+  .ftitle, .fhead .ftext { cursor: pointer; }
   .ftitle { font-size: 22px; font-weight: 700; text-align: center; overflow-wrap: anywhere; margin: 6px 0 14px; line-height: 1.25; max-height: 3.75em; overflow: hidden; }
-  .fplayer .controls { margin-top: 6px; }
+  .fplayer .controls { margin-top: 14px; }
   .fscroll {
     flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: auto; -webkit-overflow-scrolling: touch;
     padding: 0 12px; border-top: 1px solid var(--panel-2);
@@ -380,7 +381,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v31';
+  const APP_VERSION = 'v32';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -2477,11 +2478,18 @@
   // ---------- audio events ----------
   const PLAY_PATH = 'M8 5v14l11-7L8 5z';
   const PAUSE_PATH = 'M6 5h4v14H6V5zm8 0h4v14h-4V5z';
+  var lastPaused = null, lastTap = 0;
   function paintPlayIcon() {
     const paused = userPaused || audio.paused;
     const d = '<path d="' + (paused ? PLAY_PATH : PAUSE_PATH) + '"/>';
     $('#playIcon').innerHTML = d;
     $('#fPlayIcon').innerHTML = d;
+    // the icon pops in when the state flips because of a tap (not on song changes or background noise)
+    if (lastPaused !== null && paused !== lastPaused && Date.now() - lastTap < 1500) {
+      popIcon($('#playIcon'), 'play');
+      popIcon($('#fPlayIcon'), 'play');
+    }
+    lastPaused = paused;
     $('#playBtn').setAttribute('aria-label', paused ? 'Play' : 'Pause');
     $('#fPlay').setAttribute('aria-label', paused ? 'Play' : 'Pause');
   }
@@ -2624,6 +2632,52 @@
       }
     }, { passive: true });
   })();
+  // ---------- button animations ----------
+  function popIcon(svg, kind) {
+    if (!svg || !svg.animate || reduceMotion()) return;
+    if (kind === 'play') {
+      svg.animate([
+        { transform: 'rotate(-80deg) scale(.2)', opacity: 0 },
+        { transform: 'rotate(10deg) scale(1.3)', opacity: 1, offset: .55 },
+        { transform: 'rotate(-4deg) scale(.94)', opacity: 1, offset: .78 },
+        { transform: 'rotate(0) scale(1)', opacity: 1 }
+      ], { duration: 460, easing: 'cubic-bezier(.3, 1, .4, 1)' });
+    } else {
+      // skip: the arrow flies out in its direction and a fresh one slides in from the other side
+      const dir = kind === 'next' ? 1 : -1;
+      svg.animate([
+        { transform: 'translateX(0) scale(1)', opacity: 1 },
+        { transform: 'translateX(' + dir * 16 + 'px) scale(1.2)', opacity: 0, offset: .38 },
+        { transform: 'translateX(' + dir * -16 + 'px) scale(.8)', opacity: 0, offset: .39 },
+        { transform: 'translateX(' + dir * 3 + 'px) scale(1.1)', opacity: 1, offset: .75 },
+        { transform: 'translateX(0) scale(1)', opacity: 1 }
+      ], { duration: 420, easing: 'cubic-bezier(.3, 1, .4, 1)' });
+    }
+  }
+  function ring(btn, strong) {
+    if (!btn || !btn.animate || reduceMotion()) return;
+    btn.animate([
+      { boxShadow: '0 0 0 0 rgba(168, 107, 255, ' + (strong ? '.6' : '.35') + ')' },
+      { boxShadow: '0 0 0 ' + (strong ? 16 : 12) + 'px rgba(168, 107, 255, 0)' }
+    ], { duration: strong ? 520 : 420, easing: 'ease-out' });
+  }
+  function juice(btnId, kind) {
+    const btn = $(btnId);
+    // mark the tap before the click handlers run, so the icon change that follows counts as a tap
+    if (kind === 'play') { btn.addEventListener('pointerdown', () => { lastTap = Date.now(); }); btn.addEventListener('click', () => { lastTap = Date.now(); }, true); }
+    btn.addEventListener('click', () => {
+      if (kind === 'play') ring(btn, true);
+      else { popIcon(btn.querySelector('svg'), kind); ring(btn, false); }
+    });
+  }
+  juice('#playBtn', 'play'); juice('#fPlay', 'play');
+  juice('#prevBtn', 'prev'); juice('#fPrev', 'prev');
+  juice('#nextBtn', 'next'); juice('#fNext', 'next');
+  // tap the song title area in the full screen player to close it
+  ['#fTitle', '.fhead .ftext'].forEach((sel) => {
+    const el = document.querySelector(sel);
+    if (el) el.addEventListener('click', closeFull);
+  });
   $('#playBtn').addEventListener('click', togglePlay);
   $('#nextBtn').addEventListener('click', () => next(false));
   $('#prevBtn').addEventListener('click', prev);
