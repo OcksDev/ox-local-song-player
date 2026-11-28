@@ -380,7 +380,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v27';
+  const APP_VERSION = 'v29';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -1364,11 +1364,8 @@
     }
   }
 
-  async function updateStorage() {
-    try {
-      const e = await navigator.storage.estimate();
-      $('#storage').textContent = APP_VERSION + ' \u00b7 Using ' + fmtSize(e.usage || 0);
-    } catch { $('#storage').textContent = APP_VERSION; }
+  function updateStorage() {
+    $('#storage').textContent = APP_VERSION;
   }
 
   // ---------- playlist cover images ----------
@@ -1696,7 +1693,7 @@
     }
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       try {
-        await navigator.share({ files: [file], title: file.name });
+        await navigator.share({ files: [file] });
         return;
       } catch (err) {
         if (err && err.name === 'AbortError') return;
@@ -2589,6 +2586,26 @@
   });
   $('#tabSongs').addEventListener('click', () => { tab = 'songs'; render(); });
   $('#tabPlaylists').addEventListener('click', () => { tab = 'playlists'; openPl = null; render(); });
+  // swipe left on the song list to reach playlists, swipe right on the playlist list to go back
+  (() => {
+    const main = $('main');
+    let sx = 0, sy = 0, st = 0, tracking = false;
+    main.addEventListener('touchstart', (e) => {
+      tracking = e.touches.length === 1 && !(tab === 'playlists' && openPl !== null) && !e.target.closest('input, textarea, .handle');
+      if (!tracking) return;
+      sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = e.timeStamp;
+    }, { passive: true });
+    main.addEventListener('touchcancel', () => { tracking = false; }, { passive: true });
+    main.addEventListener('touchend', (e) => {
+      if (!tracking) return;
+      tracking = false;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - sx, dy = t.clientY - sy;
+      if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5 || e.timeStamp - st > 800) return;
+      if (tab === 'songs' && dx < 0) { tab = 'playlists'; openPl = null; render(); }
+      else if (tab === 'playlists' && openPl === null && dx > 0) { tab = 'songs'; render(); }
+    }, { passive: true });
+  })();
   $('#playBtn').addEventListener('click', togglePlay);
   $('#nextBtn').addEventListener('click', () => next(false));
   $('#prevBtn').addEventListener('click', prev);
