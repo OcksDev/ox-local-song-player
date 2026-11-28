@@ -383,7 +383,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v41';
+  const APP_VERSION = 'v42';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -1484,11 +1484,12 @@
       const row = find();
       if (!row) return;
       row.scrollIntoView({ block: 'center' });
-      const slide = row.querySelector('.slide');
-      if (slide && slide.animate && !reduceMotion()) {
-        const rest = getComputedStyle(slide).backgroundColor;
-        slide.animate([{ backgroundColor: 'rgba(168, 107, 255, 0.45)' }, { backgroundColor: rest }], { duration: 1400, easing: 'ease-out' });
-      }
+      if (row._flashed || !row.animate || reduceMotion()) return;
+      row._flashed = true;
+      const glow = document.createElement('div');
+      glow.style.cssText = 'position:absolute;inset:0;background:rgba(168,107,255,0.13);pointer-events:none;z-index:1';
+      row.appendChild(glow);
+      glow.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 800, easing: 'ease-in-out', fill: 'forwards' }).onfinish = () => glow.remove();
     };
     go();
     requestAnimationFrame(go); // once more after the view-switch animation has started
@@ -1612,11 +1613,56 @@
     panel.appendChild(h);
     sheetOpt(panel, 'Play', () => { closeSheet(); playPlaylist(pl); });
     sheetOpt(panel, 'Stats', () => { closeSheet(); afterSheet(() => openPlaylistStats(pl)); });
+    sheetOpt(panel, 'Add all songs to another playlist\u2026', () => { closeSheet(); afterSheet(() => openCopyAllSheet(pl)); });
     sheetOpt(panel, 'Rename', () => { closeSheet(); renamePlaylist(pl); });
     sheetOpt(panel, 'Cover image\u2026', () => { closeSheet(); openCoverMenu(pl); });
     sheetOpt(panel, 'Delete playlist', () => { closeSheet(); deletePlaylist(pl); }, true);
     sheetCancel(panel, 'Cancel');
     showSheet();
+  }
+
+  // copy every song of one playlist into another (songs it already has are skipped)
+  function openCopyAllSheet(src) {
+    if (!plIds(src).length) { toast('This playlist is empty'); return; }
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'Add all songs from "' + src.name + '" to\u2026';
+    panel.appendChild(h);
+    const go = (dest) => { closeSheet(); copyAllToPlaylist(src, dest); };
+    for (const pl of playlists) {
+      if (pl.id === src.id) continue;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'opt';
+      const label = document.createElement('span');
+      label.textContent = pl.name;
+      b.appendChild(label);
+      b.addEventListener('click', () => go(pl));
+      panel.appendChild(b);
+    }
+    const nb = document.createElement('button');
+    nb.type = 'button';
+    nb.className = 'opt';
+    nb.innerHTML = '<span style="color:var(--accent);font-weight:600">+ New playlist</span>';
+    nb.addEventListener('click', async () => {
+      const pl = await newPlaylist();
+      if (pl) go(pl);
+    });
+    panel.appendChild(nb);
+    sheetCancel(panel, 'Cancel');
+    showSheet();
+  }
+
+  async function copyAllToPlaylist(src, dest) {
+    const fresh = plIds(src).filter((id) => !dest.songIds.includes(id)); // keeps the order shown in the source
+    if (!fresh.length) { toast('Already all in "' + dest.name + '"'); return; }
+    dest.songIds = [...dest.songIds, ...fresh];
+    markAdded(dest, fresh);
+    await savePlaylist(dest);
+    refreshQueue(dest);
+    render();
+    toast('Added ' + plural(fresh.length, 'song') + ' to "' + dest.name + '"');
   }
 
   // ---------- main menu, export + import ----------
