@@ -489,7 +489,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v56';
+  let appVersion = '';   // read from the CACHE name in sw.js, so that is the only place the version is set
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -1959,8 +1959,15 @@
   }
 
   function updateStorage() {
-    $('#storage').textContent = APP_VERSION;
+    $('#storage').textContent = appVersion;
   }
+  fetch('./sw.js', { cache: 'no-cache' })
+    .then((r) => r.text())
+    .then((t) => {
+      const m = t.match(/const\s+CACHE\s*=\s*(['"])(.*?)\1/);
+      if (m) { appVersion = m[2]; updateStorage(); }
+    })
+    .catch(() => { /* leave the footer blank if sw.js can't be read */ });
 
   // ---------- playlist cover images ----------
   let coverTarget = null;
