@@ -156,6 +156,9 @@
     border-radius: 12px; padding: 14px; font: inherit; font-size: 15px; font-weight: 600; margin-bottom: 8px;
   }
   .plhead { padding: 0 6px 10px; }
+  .pinhead { flex: none; padding: 0 18px 4px; }
+  .pinhead .back { background: none; border: 0; color: var(--accent); font: inherit; font-size: 15px; padding: 2px 0 4px; }
+  .pinhead h2 { margin: 0; font-size: 24px; letter-spacing: -0.01em; overflow-wrap: anywhere; text-align: center; }
   .plhead .back { background: none; border: 0; color: var(--accent); font: inherit; font-size: 15px; padding: 4px 0 8px; }
   .plhead h2 { margin: 0; font-size: 24px; letter-spacing: -0.01em; overflow-wrap: anywhere; text-align: center; }
   .plbar { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -316,6 +319,8 @@
   <button type="button" id="tabPlaylists">Playlists</button>
 </nav>
 
+<div class="pinhead hidden" id="pinHead"></div>
+
 <main>
   <div class="scrollin">
     <div class="plhead hidden" id="plHead"></div>
@@ -421,7 +426,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v45';
+  const APP_VERSION = 'v46';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -1357,11 +1362,14 @@
   function renderList() {
     const list = $('#list');
     const head = $('#plHead');
+    const pin = $('#pinHead'); // pinned above the scrolling list
     const empty = $('#empty');
     const count = $('#count');
     list.innerHTML = '';
     head.innerHTML = '';
     head.classList.add('hidden');
+    pin.innerHTML = '';
+    pin.classList.add('hidden');
     empty.classList.add('hidden');
     count.textContent = '';
 
@@ -1382,7 +1390,7 @@
       const shown = libIds().map((id) => songById(id)).filter((s) => matchesQuery(songTitle(s)));
       count.textContent = songs.length ? countText(shown.length, songs.length, 'song') : '';
       if (songs.length) {
-        head.classList.remove('hidden');
+        pin.classList.remove('hidden');
         const sortRow = document.createElement('div');
         sortRow.className = 'sortrow';
         const sb = document.createElement('button');
@@ -1395,7 +1403,7 @@
         sortRow.appendChild(sb);
         if (libSort === 'random') sortRow.appendChild(mkReshuffleBtn(reshuffleLibrary));
         if (!selMode) sortRow.appendChild(mkSelectBtn());
-        head.appendChild(sortRow);
+        pin.appendChild(sortRow);
       }
       if (!songs.length) {
         empty.innerHTML = '<strong>No songs yet.</strong><br>Tap <strong>Add songs</strong> and pick audio files from the Files app. Select as many as you like at once. They are copied into the player, so they keep working with no internet.';
@@ -1454,7 +1462,7 @@
     const ids = plIds(pl);
     const shownIds = ids.filter((id) => matchesQuery(songTitle(songById(id))));
     count.textContent = countText(shownIds.length, ids.length, 'song');
-    head.classList.remove('hidden');
+    pin.classList.remove('hidden');
     const back = mkBtn('back', '\u2039 Playlists', null, () => { openPl = null; render(); });
     const h = document.createElement('h2');
     h.textContent = pl.name;
@@ -1465,14 +1473,16 @@
       h,
       mkBtn('act more', '\u22ef', 'Playlist options', () => openPlaylistMenu(pl))
     );
-    head.appendChild(back);
+    pin.appendChild(back);
+    pin.appendChild(nameRow);
     if (covers.has(pl.id)) {
+      // the cover scrolls away with the list; title, sort and select stay pinned above it
+      head.classList.remove('hidden');
       const big = mkArt(covers.get(pl.id), false);
       big.classList.add('huge');
       big.addEventListener('click', () => openCoverMenu(pl));
       head.appendChild(big);
     }
-    head.appendChild(nameRow);
     const sortRow = document.createElement('div');
     sortRow.className = 'sortrow';
     const sb = document.createElement('button');
@@ -1485,7 +1495,7 @@
     sortRow.appendChild(sb);
     if (plSort(pl) === 'random') sortRow.appendChild(mkReshuffleBtn(() => reshufflePlaylist(pl)));
     if (!selMode && ids.length) sortRow.appendChild(mkSelectBtn());
-    head.appendChild(sortRow);
+    pin.appendChild(sortRow);
     if (!ids.length) {
       empty.innerHTML = '<strong>This playlist is empty.</strong><br>Go to <strong>Songs</strong> and tap the <strong>+</strong> next to a song to add it here.';
       empty.classList.remove('hidden');
