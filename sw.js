@@ -1,5 +1,5 @@
 // Bump this version string whenever you change any app file.
-const CACHE = 'oxlsp-v53';
+const CACHE = 'oxlsp-v54';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {

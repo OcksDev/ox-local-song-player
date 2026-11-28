@@ -156,6 +156,11 @@
     text-align: left; padding: 13px 10px; display: flex; flex-direction: column; gap: 2px;
   }
   li .title { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* YouTube mark shown next to the name of a playlist linked to YouTube (kept apart from the cover art) */
+  .ytbadge { display: inline-grid; place-items: center; vertical-align: -0.12em; margin-right: 0.3em; flex: none; }
+  .ytbadge .yt { width: 1.1em; height: 1.1em; display: block; }
+  #sheet .opt .ytbadge { margin-right: 10px; font-size: 18px; }
+  #sheet .opt .ytbadge + span { margin-right: auto; }
   li.current .title { color: var(--accent); font-weight: 600; }
   li .meta { font-size: 12px; color: var(--muted); }
   .act {
@@ -468,7 +473,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v53';
+  const APP_VERSION = 'v54';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -1357,7 +1362,7 @@
     });
   }
 
-  function mkRow({ title, meta, current, onPick, actions = [], art, check, sid }) {
+  function mkRow({ title, meta, current, onPick, actions = [], art, check, sid, yt }) {
     const li = document.createElement('li');
     if (current) li.className = 'current';
     if (sid !== undefined) li.dataset.sid = String(sid);
@@ -1366,6 +1371,7 @@
     pick.className = 'pick';
     pick.type = 'button';
     const t = document.createElement('span'); t.className = 'title'; t.textContent = title;
+    if (yt) t.prepend(mkYtIcon());
     pick.append(t);
     if (meta) { const m = document.createElement('span'); m.className = 'meta'; m.textContent = meta; pick.append(m); }
     pick.addEventListener('click', onPick);
@@ -1483,7 +1489,7 @@
       count.textContent = playlists.length ? countText(shownPl.length, playlists.length, 'playlist') : '';
       const li = document.createElement('li');
       li.style.display = 'block';
-      li.appendChild(mkBtn('newpl', '+ New playlist', null, () => { newPlaylist(); }));
+      li.appendChild(mkBtn('newpl', '+ New playlist', null, openNewPlaylistMenu));
       list.appendChild(li);
       if (!playlists.length) {
         empty.innerHTML = '<strong>No playlists yet.</strong><br>Make one here, then go to <strong>Songs</strong> and tap the <strong>+</strong> next to a song to add it.';
@@ -1498,6 +1504,7 @@
           meta: plural(validIds(pl).length, 'song'),
           current: pl.id === queuePlId && curId !== null,
           art: covers.get(pl.id) || null,
+          yt: !!pl.youtube,
           onPick: () => { openPl = pl.id; render(); },
           actions: [mkBtn('act more', '\u22ef', 'Options for ' + pl.name, () => openPlaylistMenu(pl))]
         }));
@@ -1513,6 +1520,7 @@
     const back = mkBtn('back', '\u2039 Playlists', null, () => { openPl = null; render(); });
     const h = document.createElement('h2');
     h.textContent = pl.name;
+    if (pl.youtube) h.prepend(mkYtIcon());
     const nameRow = document.createElement('div');
     nameRow.className = 'plnamerow';
     back.setAttribute('aria-label', 'Back to playlists');
@@ -1969,6 +1977,11 @@
     sheetOpt(panel, 'Add all songs to another playlist\u2026', () => { closeSheet(); afterSheet(() => openCopyAllSheet(pl)); });
     sheetOpt(panel, 'Rename', () => { closeSheet(); renamePlaylist(pl); });
     sheetOpt(panel, 'Cover image\u2026', () => { closeSheet(); openCoverMenu(pl); });
+    if (pl.youtube) {
+      const ob = sheetOpt(panel, 'Open on YouTube', () => { closeSheet(); window.open(pl.youtube.url, '_blank', 'noopener'); });
+      ob.prepend(mkYtIcon(''));
+      sheetOpt(panel, 'Copy YouTube link', () => { closeSheet(); copyText(pl.youtube.url); });
+    }
     sheetOpt(panel, 'Delete playlist', () => { closeSheet(); deletePlaylist(pl); }, true);
     sheetCancel(panel, 'Cancel');
     showSheet();
@@ -2079,6 +2092,7 @@
     b.appendChild(label);
     b.addEventListener('click', fn);
     panel.appendChild(b);
+    return b;
   }
   function sheetCancel(panel, text) {
     const done = document.createElement('button');
@@ -2166,7 +2180,8 @@
           addedAt: kept.map((id) => am[id] || null), // lines up with songIds
           sort: plSort(p),
           sortSeed: p.sortSeed || null,
-          createdAt: p.createdAt || null
+          createdAt: p.createdAt || null,
+          youtube: cleanYt(p.youtube) // the linked YouTube playlist, or null
         };
         const du = covers.get(p.id);
         if (du) {
@@ -2322,11 +2337,17 @@
         });
         const cStart = off;
         if (p.coverSize) off += p.coverSize;
-        const existing = byName.get(p.name);
+        const impYt = cleanYt(p.youtube);
+        // a YouTube-linked playlist merges into the one already linked to the same YouTube playlist, even if renamed
+        const existing = (impYt && playlists.find((x) => x.youtube && x.youtube.id === impYt.id)) || byName.get(p.name);
         let plId;
         if (existing) {
           plId = existing.id;
           const fresh = ids.filter((id) => !existing.songIds.includes(id));
+          if (impYt && !existing.youtube) {
+            existing.youtube = impYt; // an unlinked playlist picks up the link from the backup
+            if (!fresh.length) await savePlaylist(existing); // otherwise it is saved with the new songs below
+          }
           if (fresh.length) {
             existing.songIds = [...existing.songIds, ...fresh];
             const am = addedMap(existing);
@@ -2340,6 +2361,7 @@
           const rec = { name: p.name, songIds: ids, addedAt: impAdded, sort: SORTS.some((x) => x.key === p.sort) ? p.sort : 'manual' };
           if (typeof p.sortSeed === 'number' && p.sortSeed > 0) rec.sortSeed = p.sortSeed;
           rec.createdAt = typeof p.createdAt === 'number' && p.createdAt > 0 ? p.createdAt : Date.now();
+          if (impYt) rec.youtube = impYt;
           const id = await dbRun('playlists', 'readwrite', (s) => s.add(rec));
           byName.set(p.name, { id, ...rec });
           plId = id;
@@ -2369,6 +2391,89 @@
     } finally {
       ioBusy = false;
     }
+  }
+
+  // ---------- YouTube-linked playlists ----------
+  // A playlist can remember the YouTube playlist it came from: pl.youtube = { id, url }.
+  // Only the link is kept (nothing is downloaded); it is shown with a YouTube icon and travels with backups.
+  const YT_ICON = '<svg class="yt" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="4.5" width="22" height="15" rx="4.5" fill="#ff0033"/><path d="M10 8.6v6.8l5.8-3.4z" fill="#fff"/></svg>';
+  function mkYtIcon(label) {
+    const s = document.createElement('span');
+    s.className = 'ytbadge';
+    s.innerHTML = YT_ICON;
+    s.setAttribute('role', 'img');
+    s.setAttribute('aria-label', label || 'Linked to a YouTube playlist');
+    return s;
+  }
+  // accepts any YouTube / YouTube Music link that carries a playlist (list=...), or a bare playlist ID
+  function parseYtPlaylist(text) {
+    const raw = String(text || '').trim();
+    if (!raw) return null;
+    const okId = (id) => /^[A-Za-z0-9_-]{10,}$/.test(id || '');
+    if (okId(raw) && !raw.includes('.')) return { id: raw, url: 'https://www.youtube.com/playlist?list=' + raw };
+    let u;
+    try { u = new URL(/^[a-z]+:\/\//i.test(raw) ? raw : 'https://' + raw); } catch { return null; }
+    const host = u.hostname.toLowerCase().replace(/^(www|m|music)\./, '');
+    if (host !== 'youtube.com' && host !== 'youtu.be' && host !== 'youtube-nocookie.com') return null;
+    const id = u.searchParams.get('list');
+    if (!okId(id)) return null;
+    return { id, url: 'https://www.youtube.com/playlist?list=' + id };
+  }
+  function cleanYt(y) {
+    if (!y || typeof y !== 'object') return null;
+    return parseYtPlaylist(y.url || y.id); // re-validates links coming from backups
+  }
+  async function fetchJson(url, ms) {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), ms);
+    try {
+      const r = await fetch(url, { signal: ctl.signal });
+      if (!r.ok) return null;
+      return await r.json();
+    } catch { return null; } finally { clearTimeout(t); }
+  }
+  // YouTube's oEmbed gives a playlist's title; noembed.com is a backup if YouTube refuses the request
+  async function ytPlaylistTitle(yt) {
+    const q = encodeURIComponent(yt.url);
+    for (const url of ['https://www.youtube.com/oembed?format=json&url=' + q, 'https://noembed.com/embed?url=' + q]) {
+      const j = await fetchJson(url, 7000);
+      const title = j && !j.error && typeof j.title === 'string' ? j.title.trim() : '';
+      if (title) return title;
+    }
+    return '';
+  }
+  async function newYoutubePlaylist() {
+    const yt = parseYtPlaylist(prompt('Paste a link to a YouTube playlist'));
+    if (!yt) { toast('That does not look like a YouTube playlist link'); return null; }
+    const already = playlists.find((p) => p.youtube && p.youtube.id === yt.id);
+    if (already) { toast('Already linked to "' + already.name + '"'); return already; }
+    toast('Looking up the playlist...');
+    let name = await ytPlaylistTitle(yt);
+    if (!name) {
+      // offline, private playlist, or YouTube blocked the lookup: ask for the name instead
+      name = (prompt('Could not get the name from YouTube. Name this playlist:') || '').trim();
+      if (!name) return null;
+    }
+    const id = await dbRun('playlists', 'readwrite', (s) => s.add({ name, songIds: [], addedAt: {}, createdAt: Date.now(), youtube: yt }));
+    await loadAll();
+    toast('Created "' + name + '"');
+    return playlists.find((p) => p.id === id) || null;
+  }
+  function openNewPlaylistMenu() {
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'New playlist';
+    panel.appendChild(h);
+    const go = (pl) => { if (pl) { openPl = pl.id; render(); } };
+    sheetOpt(panel, 'Empty playlist', () => { closeSheet(); newPlaylist(); });
+    const yb = sheetOpt(panel, 'From a YouTube playlist link…', () => { closeSheet(); newYoutubePlaylist().then(go); });
+    if (yb) yb.prepend(mkYtIcon(''));
+    sheetCancel(panel, 'Cancel');
+    showSheet();
+  }
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); toast('Link copied'); } catch { prompt('Copy this link:', text); }
   }
 
   // ---------- playlists ----------
