@@ -244,6 +244,10 @@
   .nowarea .chev { width: 24px; height: 24px; fill: var(--muted); flex: none; opacity: 0; position: relative; top: -15px; }
   .nowarea.active .chev { opacity: 1; }
 
+  /* frequency visualizers */
+  #viz { position: absolute; left: 18px; bottom: 100%; width: calc(100% - 36px); height: 64px; pointer-events: none; }
+  #fViz { position: absolute; left: 0; bottom: 0; width: 100%; height: calc(130px + env(safe-area-inset-bottom, 0px)); pointer-events: none; z-index: 3; }
+
   /* full screen player + queue */
   #full { position: absolute; inset: 0; z-index: 15; background: var(--ink); display: flex; flex-direction: column; }
   .fhead { display: flex; align-items: center; gap: 8px; padding: calc(env(safe-area-inset-top, 0px) + 10px) 10px 0; flex: none; }
@@ -297,6 +301,7 @@
 </main>
 
 <footer>
+  <canvas id="viz" aria-hidden="true"></canvas>
   <div class="nowarea" id="nowArea" role="button" tabindex="0" aria-label="Open full screen player">
     <div class="nowtext">
       <div class="now" id="now">Nothing playing</div>
@@ -371,6 +376,7 @@
       <div class="fempty hidden" id="fEmpty"></div>
     </div>
   </div>
+  <canvas id="fViz" aria-hidden="true"></canvas>
 </div>
 
 <div id="sheet" class="hidden"><div class="panel" id="sheetPanel"></div></div>
@@ -381,7 +387,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v33';
+  const APP_VERSION = 'v34';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -1563,6 +1569,7 @@
       if (ioBusy) { toast('Please wait, still working...'); return; }
       $('#importInput').click();
     });
+    sheetOpt(panel, 'Music visualizer: ' + (vizOn ? 'On' : 'Off'), () => { closeSheet(); setViz(!vizOn); });
     sheetOpt(panel, 'Reset audio (if playback is stuck)', () => { closeSheet(); resetAudioAll(); });
     sheetOpt(panel, 'Clear all data', () => { closeSheet(); clearAllData(); }, true);
     sheetCancel(panel, 'Cancel');
@@ -2310,6 +2317,7 @@
     try { old.pause(); old.removeAttribute('src'); old.load(); } catch { /* ignore */ }
     if (old.parentNode) old.replaceWith(fresh); else document.body.appendChild(fresh);
     bindAudio(fresh);
+    ensureViz(false);
   }
 
   function handlePlayError(err, s) {
@@ -2475,6 +2483,124 @@
     });
   }
 
+  // ---------- frequency visualizer ----------
+  // The audio element is routed through an AnalyserNode (Web Audio) so we can read its frequency data.
+  // It is only hooked up when the visualizer is on; turning it off and restarting the app leaves audio untouched.
+  let vizOn = true;
+  try { vizOn = localStorage.getItem('oxlsp-visualizer') !== '0'; } catch { /* ignore */ }
+  let actx = null, analyser = null, srcNode = null, freqData = null;
+  const hooked = new WeakSet();
+  function ensureViz(create) {
+    try {
+      if (!actx) {
+        if (!create || !vizOn) return;
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        actx = new AC();
+        analyser = actx.createAnalyser();
+        analyser.fftSize = 512;
+        analyser.smoothingTimeConstant = 0.7;
+        analyser.connect(actx.destination);
+        freqData = new Uint8Array(analyser.frequencyBinCount);
+        // if the system suspends the context, audio would go silent, so always bring it back
+        actx.onstatechange = () => { if (actx.state !== 'running' && curId !== null) actx.resume().catch(() => {}); };
+      }
+      if (!hooked.has(audio)) {
+        hooked.add(audio);
+        try { if (srcNode) srcNode.disconnect(); } catch { /* ignore */ }
+        srcNode = actx.createMediaElementSource(audio);
+        srcNode.connect(analyser);
+      }
+      if (actx.state !== 'running') actx.resume().catch(() => {});
+    } catch { /* visualizer is optional; never break playback */ }
+  }
+  ['click', 'touchend'].forEach((ev) => document.addEventListener(ev, () => ensureViz(true), true));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (actx && actx.state !== 'running') actx.resume().catch(() => {}); vizKick(); } });
+
+  const BARS = 36;
+  const vizLevels = new Float32Array(BARS);
+  let vizRaf = 0;
+  function setViz(on) {
+    vizOn = on;
+    try { localStorage.setItem('oxlsp-visualizer', on ? '1' : '0'); } catch { /* ignore */ }
+    if (on) { ensureViz(true); vizKick(); toast('Visualizer on'); }
+    else { vizLevels.fill(0); drawViz(); toast('Visualizer off'); }
+  }
+  function vizKick() { if (vizOn && !vizRaf && !document.hidden) vizRaf = requestAnimationFrame(vizFrame); }
+  function drawBars(cv, strong) {
+    if (!cv.clientWidth) return;
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    const g = cv.getContext('2d');
+    g.clearRect(0, 0, w, h);
+    if (!vizOn) return;
+    const slot = w / BARS, bw = Math.max(2, slot * 0.62);
+    const grad = g.createLinearGradient(0, h, 0, 0);
+    grad.addColorStop(0, strong ? 'rgba(168, 107, 255, 0.85)' : 'rgba(168, 107, 255, 0.95)');
+    grad.addColorStop(1, strong ? 'rgba(226, 200, 255, 0.5)' : 'rgba(226, 200, 255, 0.85)');
+    g.fillStyle = grad;
+    for (let i = 0; i < BARS; i++) {
+      const bh = Math.max(0, vizLevels[i] * h * 0.96);
+      if (bh < 1) continue;
+      const x = i * slot + (slot - bw) / 2, r = Math.min(bw / 2, bh / 2);
+      g.beginPath();
+      if (g.roundRect) g.roundRect(x, h - bh, bw, bh, [r, r, 0, 0]); else g.rect(x, h - bh, bw, bh);
+      g.fill();
+    }
+  }
+  function drawViz() {
+    if (fullOpen) drawBars($('#fViz'), true); else drawBars($('#viz'), false);
+    if (!fullOpen) { const f = $('#fViz'); if (f.width) f.getContext('2d').clearRect(0, 0, f.width, f.height); }
+    else { const f = $('#viz'); if (f.width) f.getContext('2d').clearRect(0, 0, f.width, f.height); }
+  }
+  function vizFrame() {
+    vizRaf = 0;
+    if (!vizOn || document.hidden) return;
+    const playing = curId !== null && !userPaused && !audio.paused && !onSilence;
+    let got = false;
+    if (playing && analyser) { try { analyser.getByteFrequencyData(freqData); got = true; } catch { /* ignore */ } }
+    const top = Math.min(freqData ? freqData.length : 0, 190); // up to roughly 16 kHz
+    let any = false;
+    for (let i = 0; i < BARS; i++) {
+      let v = 0;
+      if (got) {
+        // log-spaced bins so the bass does not take all the room
+        const a = Math.floor(Math.pow(top, i / BARS)), b = Math.max(a + 1, Math.floor(Math.pow(top, (i + 1) / BARS)));
+        let sum = 0, n = 0;
+        for (let k = a; k < b && k < top; k++) { sum += freqData[k]; n++; }
+        v = n ? sum / n / 255 : 0;
+        v = Math.pow(v, 1.5) * (0.9 + (i / BARS) * 0.9); // lift the quieter highs a little
+        if (v > 1) v = 1;
+      }
+      vizLevels[i] = v > vizLevels[i] ? v : vizLevels[i] * 0.88; // quick rise, smooth fall
+      if (vizLevels[i] < 0.01) vizLevels[i] = 0; else any = true;
+    }
+    drawViz();
+    if (playing || any) vizRaf = requestAnimationFrame(vizFrame);
+  }
+
+  // swipe up on the now-playing area to open the full screen player; swipe down on its title area to close it
+  function onSwipe(el, dir, fn) {
+    let sx = 0, sy = 0, st = 0, on = false;
+    el.addEventListener('touchstart', (e) => {
+      on = e.touches.length === 1;
+      if (!on) return;
+      sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = e.timeStamp;
+    }, { passive: true });
+    el.addEventListener('touchcancel', () => { on = false; }, { passive: true });
+    el.addEventListener('touchend', (e) => {
+      if (!on) return;
+      on = false;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - sx, dy = (t.clientY - sy) * dir; // dir -1 = up, 1 = down
+      if (dy > 40 && dy > Math.abs(dx) * 1.3 && e.timeStamp - st < 900) fn();
+    }, { passive: true });
+  }
+  onSwipe($('#nowArea'), -1, openFull);
+  onSwipe(document.querySelector('.fhead'), 1, closeFull);
+  onSwipe($('#fTitle'), 1, closeFull);
+
   // ---------- audio events ----------
   const PLAY_PATH = 'M8 5v14l11-7L8 5z';
   const PAUSE_PATH = 'M6 5h4v14H6V5zm8 0h4v14h-4V5z';
@@ -2499,6 +2625,8 @@
       if (!mine()) return;
       paintPlayIcon();
       setPlaybackState(userPaused ? 'paused' : 'playing');
+      ensureViz(false);
+      vizKick();
     });
     el.addEventListener('pause', () => {
       if (!mine() || swapping || el.ended) return;
