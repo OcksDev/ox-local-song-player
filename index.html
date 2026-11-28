@@ -68,7 +68,9 @@
   .art svg { width: 22px; height: 22px; fill: var(--muted); }
   .art.big { width: 68px; height: 68px; border-radius: 12px; margin-left: 0; }
   .art.huge { width: min(72vw, 300px); height: min(72vw, 300px); border-radius: 16px; margin: 4px auto 14px; }
-  .plnamerow { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; margin-bottom: 6px; }
+  /* back button | title | options. Both side columns are the same width so the title stays centred. */
+  .plnamerow { display: grid; grid-template-columns: 72px minmax(0, 1fr) 72px; align-items: center; margin-bottom: 6px; }
+  .plnamerow .back { justify-self: start; padding: 8px 0; white-space: nowrap; }
   .plnamerow .more { padding: 8px 0; text-align: center; justify-self: end; width: 44px; }
   .idx { flex: none; text-align: right; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; padding-right: 2px; }
   li.plrow.current .idx { color: var(--accent); }
@@ -466,7 +468,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v52';
+  const APP_VERSION = 'v53';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -1513,12 +1515,12 @@
     h.textContent = pl.name;
     const nameRow = document.createElement('div');
     nameRow.className = 'plnamerow';
+    back.setAttribute('aria-label', 'Back to playlists');
     nameRow.append(
-      document.createElement('span'),
+      back,
       h,
       mkBtn('act more', '\u22ef', 'Playlist options', () => openPlaylistMenu(pl))
     );
-    pin.appendChild(back);
     pin.appendChild(nameRow);
     if (covers.has(pl.id)) {
       // the cover scrolls away with the list; title, sort and select stay pinned above it
