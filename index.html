@@ -387,7 +387,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v35';
+  const APP_VERSION = 'v36';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -2498,8 +2498,8 @@
         if (!AC) return;
         actx = new AC();
         analyser = actx.createAnalyser();
-        analyser.fftSize = 512;
-        analyser.smoothingTimeConstant = 0.45; // less smoothing so drums hit hard
+        analyser.fftSize = 1024; // finer frequency detail, so every bar has its own distinct bins
+        analyser.smoothingTimeConstant = 0.3; // very little smoothing so drum hits stay sharp
         analyser.connect(actx.destination);
         freqData = new Uint8Array(analyser.frequencyBinCount);
         // if the system suspends the context, audio would go silent, so always bring it back
@@ -2517,8 +2517,9 @@
   ['click', 'touchend'].forEach((ev) => document.addEventListener(ev, () => ensureViz(true), true));
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (actx && actx.state !== 'running') actx.resume().catch(() => {}); vizKick(); } });
 
-  const BARS = 36;
+  const BARS = 28;
   const vizLevels = new Float32Array(BARS);
+  const vizAvg = new Float32Array(BARS); // each bar's own recent average, used to spot hits
   let vizRaf = 0;
   function setViz(on) {
     vizOn = on;
@@ -2564,39 +2565,43 @@
     const playing = curId !== null && !userPaused && !audio.paused && !onSilence;
     let got = false;
     if (playing && analyser) { try { analyser.getByteFrequencyData(freqData); got = true; } catch { /* ignore */ } }
-    const top = Math.min(freqData ? freqData.length : 0, 190); // up to roughly 16 kHz
+    const LOW = 6;                                        // first bar starts here (the very lowest, blurry bins are left out)
+    const top = Math.min(freqData ? freqData.length : 0, 372); // up to roughly 16 kHz
     if (got) {
-      // beat detection: a sudden jump in low-end energy (kick drum, bass hit) over its recent average
+      // beat detection: a sudden jump in low-end energy (kick drum, bass hit) over its recent average.
+      // The low bins are measured here but not drawn as bars of their own.
       let bass = 0;
-      for (let k = 1; k <= 5; k++) bass += freqData[k];
-      bass = bass / 5 / 255;
+      for (let k = 1; k <= 7; k++) bass += freqData[k];
+      bass = bass / 7 / 255;
       const now = performance.now();
-      if (bass > beatAvg * 1.22 + 0.04 && now - lastBeat > 110) {
-        kick = Math.min(1.4, kick + 0.5 + (bass - beatAvg) * 2.5);
+      if (bass > beatAvg * 1.2 + 0.04 && now - lastBeat > 110) {
+        kick = Math.min(1.5, kick + 0.55 + (bass - beatAvg) * 2.5);
         lastBeat = now;
       }
       beatAvg = beatAvg * 0.9 + bass * 0.1;
     }
     kick *= 0.8;
-    const bassBars = BARS * 0.4;
+    const span = top / LOW;
     let any = false;
     for (let i = 0; i < BARS; i++) {
       let v = 0;
       if (got) {
-        // log-spaced bins so the bass does not take all the room
-        const a = Math.floor(Math.pow(top, i / BARS)), b = Math.max(a + 1, Math.floor(Math.pow(top, (i + 1) / BARS)));
+        // log-spaced bins from LOW up to the top
+        const a = Math.floor(LOW * Math.pow(span, i / BARS)), b = Math.max(a + 1, Math.floor(LOW * Math.pow(span, (i + 1) / BARS)));
         let sum = 0, n = 0;
         for (let k = a; k < b && k < top; k++) { sum += freqData[k]; n++; }
         v = n ? sum / n / 255 : 0;
         v = Math.max(0, v - 0.12) / 0.88;          // ignore the quiet noise floor
         v = Math.pow(v, 1.7);                       // quiet things stay small, loud things stand out
-        v *= 1.7 - 1.25 * (i / BARS);               // strong bass, much calmer highs
-        if (i < bassBars) v += kick * 0.75 * (1 - i / bassBars); // the beat punches the low bars
-        v *= 1 + kick * 0.2;                        // and lifts everything slightly
+        // rhythm: how far this bar just jumped above its own recent average (a drum hit, a snare, a hat)
+        const onset = Math.max(0, v - vizAvg[i]);
+        vizAvg[i] = vizAvg[i] * 0.93 + v * 0.07;
+        v = v * 0.6 + onset * 2.4;                  // steady sound stays calm, hits spike
+        v *= 1 + kick * 0.9;                        // a detected beat lifts every bar together
+      } else {
+        vizAvg[i] *= 0.9;
       }
-      // instant rise; the bass falls away faster so each hit reads as a separate punch
-      const fall = i < bassBars ? 0.78 : 0.86;
-      vizLevels[i] = v > vizLevels[i] ? v : vizLevels[i] * fall;
+      vizLevels[i] = v > vizLevels[i] ? v : vizLevels[i] * 0.82; // instant rise, quick fall so each hit reads separately
       if (vizLevels[i] < 0.01) vizLevels[i] = 0; else any = true;
     }
     drawViz();
