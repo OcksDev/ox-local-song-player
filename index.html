@@ -104,7 +104,7 @@
     position: absolute; left: 0; right: 0; bottom: 0; z-index: 5;
     background: var(--panel);
     border-radius: 18px 18px 0 0;
-    padding: 12px 18px calc(env(safe-area-inset-bottom, 0px) * 0.4 + 4px);
+    padding: 22px 18px calc(env(safe-area-inset-bottom, 0px) * 0.4 + 14px);
   }
   .now { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 20px; }
   .seek-row { display: flex; align-items: center; gap: 10px; margin: 6px 0 2px; }
@@ -183,7 +183,6 @@
   <ul id="list"></ul>
   <div class="empty hidden" id="empty"></div>
   <div class="storage" id="storage"></div>
-  <div class="storage" id="gapToggle" style="padding-top:0"></div>
   <div class="storage" id="audioReset" style="padding-top:0">Audio trouble? Tap here to reset audio</div>
 </main>
 
@@ -222,7 +221,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v13';
+  const APP_VERSION = 'v15';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -776,6 +775,7 @@
   let onSilence = false;     // the element is currently playing the silent loop
   let advanceToken = 0;      // cancels a pending "go to next song" if the user acts first
   let stallTimer = null;
+  let preEnding = null;      // song id we already moved on from, just before its natural end
 
   // When a song ends, go through silence first (the same swap that works for pause and resume),
   // then start the next song. Jumping straight from "ended" to a new song can leave iOS playing it silently.
@@ -883,6 +883,7 @@
     silenceStopped = false;
     onSilence = false;
     advanceToken++;
+    preEnding = null;
     clearTimeout(silenceTimer);
     swapping = true;
     audio.src = objectUrl;
@@ -1115,9 +1116,19 @@
       // paused by the system (call, Siri, headphones): treat it as a normal pause
       pauseMusic();
     });
-    el.addEventListener('timeupdate', () => { if (mine() && !userPaused && !onSilence) paintSeek(); });
+    el.addEventListener('timeupdate', () => {
+      if (!mine() || userPaused || onSilence) return;
+      paintSeek();
+      // Move on while the audio is still running. iOS handles a song change fine mid-playback,
+      // but if the audio actually stops while the phone is locked it can leave the next song silent.
+      const d = el.duration, t = el.currentTime;
+      if (!el.loop && isFinite(d) && d > 3 && d - t <= 0.5 && preEnding !== curId) {
+        preEnding = curId;
+        next(true);
+      }
+    });
     el.addEventListener('loadedmetadata', () => { if (mine() && !userPaused && !onSilence) { paintSeek(); updatePosition(); } });
-    el.addEventListener('seeked', () => { if (mine() && !userPaused && !onSilence) updatePosition(); });
+    el.addEventListener('seeked', () => { if (mine() && !userPaused && !onSilence) { preEnding = null; updatePosition(); } });
     el.addEventListener('ended', () => { if (mine() && !userPaused && !onSilence) advanceFromEnded(); });
     el.addEventListener('error', () => {
       if (!mine() || curId === null || userPaused || onSilence) return;
@@ -1201,19 +1212,15 @@
   if (window.ResizeObserver) new ResizeObserver(syncFooter).observe(footerEl);
   footerEl.addEventListener('touchmove', (e) => { if (e.target !== seek) e.preventDefault(); }, { passive: false });
 
-  // ---------- bottom gap workaround ----------
-  // On some iPhones the home screen app is laid out ~one status-bar-height shorter than the screen
-  // (measured: view 894 vs screen 956). We stretch the page to the real screen height.
-  const gapKey = 'oxlsp-gapfix';
-  const gapOn = () => { try { return localStorage.getItem(gapKey) !== 'off'; } catch { return true; } };
+  // ---------- bottom gap fix (always on) ----------
+  // On some iPhones the home screen app is laid out about one status-bar-height shorter than the screen.
+  // We always stretch the page to the real screen height so the player bar sits on the true bottom edge.
   function applyGapFix() {
     const html = document.documentElement;
     const full = Math.max(screen.width, screen.height);
     const standalone = navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
-    const portrait = window.innerHeight > window.innerWidth;
-    const gap = full - window.innerHeight;
-    if (html.classList.contains('gapfix') && portrait && gapOn()) return;
-    if (gapOn() && standalone && portrait && gap > 20 && gap < 120) {
+    const landscape = window.matchMedia && matchMedia('(orientation: landscape)').matches;
+    if (standalone && !landscape) {
       html.style.setProperty('--full', full + 'px');
       html.classList.add('gapfix');
     } else {
@@ -1221,16 +1228,14 @@
     }
     syncFooter();
   }
-  const paintGapToggle = () => { $('#gapToggle').textContent = 'Bottom gap fix: ' + (gapOn() ? 'on' : 'off') + ' (tap to change)'; };
-  $('#gapToggle').addEventListener('click', () => {
-    try { localStorage.setItem(gapKey, gapOn() ? 'off' : 'on'); } catch { /* ignore */ }
-    location.reload();
-  });
-  paintGapToggle();
   $('#audioReset').addEventListener('click', resetAudioAll);
   applyGapFix();
+  setTimeout(applyGapFix, 800);
+  setTimeout(applyGapFix, 2500);
   window.addEventListener('resize', () => setTimeout(applyGapFix, 300));
   window.addEventListener('orientationchange', () => setTimeout(applyGapFix, 300));
+  window.addEventListener('pageshow', applyGapFix);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) applyGapFix(); });
 
   // ---------- startup ----------
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
