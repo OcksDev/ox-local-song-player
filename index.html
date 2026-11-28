@@ -380,7 +380,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v29';
+  const APP_VERSION = 'v30';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -2586,12 +2586,13 @@
   });
   $('#tabSongs').addEventListener('click', () => { tab = 'songs'; render(); });
   $('#tabPlaylists').addEventListener('click', () => { tab = 'playlists'; openPl = null; render(); });
-  // swipe left on the song list to reach playlists, swipe right on the playlist list to go back
+  // swipe left on the song list to reach playlists; swipe right to go back (out of a playlist, then to songs).
+    // Inside a playlist a left swipe is left alone, since on a row it removes the song.
   (() => {
     const main = $('main');
     let sx = 0, sy = 0, st = 0, tracking = false;
     main.addEventListener('touchstart', (e) => {
-      tracking = e.touches.length === 1 && !(tab === 'playlists' && openPl !== null) && !e.target.closest('input, textarea, .handle');
+      tracking = e.touches.length === 1 && !e.target.closest('input, textarea, .handle');
       if (!tracking) return;
       sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = e.timeStamp;
     }, { passive: true });
@@ -2603,7 +2604,11 @@
       const dx = t.clientX - sx, dy = t.clientY - sy;
       if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5 || e.timeStamp - st > 800) return;
       if (tab === 'songs' && dx < 0) { tab = 'playlists'; openPl = null; render(); }
-      else if (tab === 'playlists' && openPl === null && dx > 0) { tab = 'songs'; render(); }
+      else if (tab === 'playlists' && dx > 0) {
+        if (openPl !== null) openPl = null; // inside a playlist: back out to the list of playlists
+        else tab = 'songs';
+        render();
+      }
     }, { passive: true });
   })();
   $('#playBtn').addEventListener('click', togglePlay);
