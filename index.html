@@ -245,8 +245,8 @@
   .nowarea.active .chev { opacity: 1; }
 
   /* frequency visualizers */
-  #viz { position: absolute; left: 18px; bottom: 100%; width: calc(100% - 36px); height: 64px; pointer-events: none; }
-  #fViz { position: absolute; left: 0; bottom: 0; width: 100%; height: calc(130px + env(safe-area-inset-bottom, 0px)); pointer-events: none; z-index: 3; }
+  #viz { position: absolute; left: 18px; bottom: 100%; width: calc(100% - 36px); height: 220px; pointer-events: none; }
+  #fViz { position: absolute; left: 0; bottom: 0; width: 100%; height: calc(320px + env(safe-area-inset-bottom, 0px)); pointer-events: none; z-index: 3; }
 
   /* full screen player + queue */
   #full { position: absolute; inset: 0; z-index: 15; background: var(--ink); display: flex; flex-direction: column; }
@@ -387,7 +387,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v34';
+  const APP_VERSION = 'v35';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -2499,7 +2499,7 @@
         actx = new AC();
         analyser = actx.createAnalyser();
         analyser.fftSize = 512;
-        analyser.smoothingTimeConstant = 0.7;
+        analyser.smoothingTimeConstant = 0.45; // less smoothing so drums hit hard
         analyser.connect(actx.destination);
         freqData = new Uint8Array(analyser.frequencyBinCount);
         // if the system suspends the context, audio would go silent, so always bring it back
@@ -2536,14 +2536,17 @@
     g.clearRect(0, 0, w, h);
     if (!vizOn) return;
     const slot = w / BARS, bw = Math.max(2, slot * 0.62);
-    const grad = g.createLinearGradient(0, h, 0, 0);
-    grad.addColorStop(0, strong ? 'rgba(168, 107, 255, 0.85)' : 'rgba(168, 107, 255, 0.95)');
-    grad.addColorStop(1, strong ? 'rgba(226, 200, 255, 0.5)' : 'rgba(226, 200, 255, 0.85)');
-    g.fillStyle = grad;
+    const alpha = strong ? 0.8 : 0.92;
     for (let i = 0; i < BARS; i++) {
-      const bh = Math.max(0, vizLevels[i] * h * 0.96);
+      // a level of 1 fills half the canvas, so loud hits keep growing instead of hitting a ceiling
+      const bh = vizLevels[i] * h * 0.5;
       if (bh < 1) continue;
       const x = i * slot + (slot - bw) / 2, r = Math.min(bw / 2, bh / 2);
+      // each bar gets its own gradient from its base to its tip, so tips always show the light end
+      const grad = g.createLinearGradient(0, h, 0, h - bh);
+      grad.addColorStop(0, 'rgba(168, 107, 255, ' + alpha + ')');
+      grad.addColorStop(1, 'rgba(226, 200, 255, ' + alpha + ')');
+      g.fillStyle = grad;
       g.beginPath();
       if (g.roundRect) g.roundRect(x, h - bh, bw, bh, [r, r, 0, 0]); else g.rect(x, h - bh, bw, bh);
       g.fill();
@@ -2554,6 +2557,7 @@
     if (!fullOpen) { const f = $('#fViz'); if (f.width) f.getContext('2d').clearRect(0, 0, f.width, f.height); }
     else { const f = $('#viz'); if (f.width) f.getContext('2d').clearRect(0, 0, f.width, f.height); }
   }
+  let beatAvg = 0, kick = 0, lastBeat = 0;
   function vizFrame() {
     vizRaf = 0;
     if (!vizOn || document.hidden) return;
@@ -2561,6 +2565,20 @@
     let got = false;
     if (playing && analyser) { try { analyser.getByteFrequencyData(freqData); got = true; } catch { /* ignore */ } }
     const top = Math.min(freqData ? freqData.length : 0, 190); // up to roughly 16 kHz
+    if (got) {
+      // beat detection: a sudden jump in low-end energy (kick drum, bass hit) over its recent average
+      let bass = 0;
+      for (let k = 1; k <= 5; k++) bass += freqData[k];
+      bass = bass / 5 / 255;
+      const now = performance.now();
+      if (bass > beatAvg * 1.22 + 0.04 && now - lastBeat > 110) {
+        kick = Math.min(1.4, kick + 0.5 + (bass - beatAvg) * 2.5);
+        lastBeat = now;
+      }
+      beatAvg = beatAvg * 0.9 + bass * 0.1;
+    }
+    kick *= 0.8;
+    const bassBars = BARS * 0.4;
     let any = false;
     for (let i = 0; i < BARS; i++) {
       let v = 0;
@@ -2570,10 +2588,15 @@
         let sum = 0, n = 0;
         for (let k = a; k < b && k < top; k++) { sum += freqData[k]; n++; }
         v = n ? sum / n / 255 : 0;
-        v = Math.pow(v, 1.5) * (0.9 + (i / BARS) * 0.9); // lift the quieter highs a little
-        if (v > 1) v = 1;
+        v = Math.max(0, v - 0.12) / 0.88;          // ignore the quiet noise floor
+        v = Math.pow(v, 1.7);                       // quiet things stay small, loud things stand out
+        v *= 1.7 - 1.25 * (i / BARS);               // strong bass, much calmer highs
+        if (i < bassBars) v += kick * 0.75 * (1 - i / bassBars); // the beat punches the low bars
+        v *= 1 + kick * 0.2;                        // and lifts everything slightly
       }
-      vizLevels[i] = v > vizLevels[i] ? v : vizLevels[i] * 0.88; // quick rise, smooth fall
+      // instant rise; the bass falls away faster so each hit reads as a separate punch
+      const fall = i < bassBars ? 0.78 : 0.86;
+      vizLevels[i] = v > vizLevels[i] ? v : vizLevels[i] * fall;
       if (vizLevels[i] < 0.01) vizLevels[i] = 0; else any = true;
     }
     drawViz();
