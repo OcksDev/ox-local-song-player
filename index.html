@@ -162,6 +162,31 @@
     li, .add-btn, .controls button, .tabs button { transition: background-color .15s; }
   }
   button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* tap-to-expand now playing area */
+  .nowarea { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+  .nowtext { flex: 1; min-width: 0; }
+  .nowarea .chev { width: 24px; height: 24px; fill: var(--muted); flex: none; opacity: 0; }
+  .nowarea.active .chev { opacity: 1; }
+
+  /* full screen player + queue */
+  #full { position: absolute; inset: 0; z-index: 15; background: var(--ink); display: flex; flex-direction: column; }
+  .fhead { display: flex; align-items: center; gap: 8px; padding: calc(env(safe-area-inset-top, 0px) + 10px) 10px 0; flex: none; }
+  .fclose { background: none; border: 0; color: var(--text); width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; flex: none; }
+  .fclose svg { width: 28px; height: 28px; fill: currentColor; }
+  .fhead .ftext { flex: 1; min-width: 0; text-align: center; }
+  .fhead .flabel { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+  .fhead .fname { font-size: 13px; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fhead .fspacer { width: 44px; flex: none; }
+  .fplayer { padding: 12px 22px 8px; flex: none; }
+  .ftitle { font-size: 22px; font-weight: 700; text-align: center; overflow-wrap: anywhere; margin: 6px 0 14px; line-height: 1.25; max-height: 3.75em; overflow: hidden; }
+  .fplayer .controls { margin-top: 6px; }
+  .fscroll {
+    flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+    padding: 0 12px calc(env(safe-area-inset-bottom, 0px) + 24px); border-top: 1px solid var(--panel-2);
+  }
+  .fqhead { display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; font-weight: 600; letter-spacing: 0.04em; padding: 14px 6px 8px; }
+  .fempty { color: var(--muted); font-size: 14px; line-height: 1.5; padding: 10px 6px; }
 </style>
 </head>
 <body>
@@ -187,8 +212,13 @@
 </main>
 
 <footer>
-  <div class="now" id="now">Nothing playing</div>
-  <div class="from hidden" id="from"></div>
+  <div class="nowarea" id="nowArea" role="button" tabindex="0" aria-label="Open full screen player">
+    <div class="nowtext">
+      <div class="now" id="now">Nothing playing</div>
+      <div class="from hidden" id="from"></div>
+    </div>
+    <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z"/></svg>
+  </div>
   <div class="seek-row">
     <span class="time" id="cur">0:00</span>
     <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek">
@@ -213,6 +243,49 @@
   </div>
 </footer>
 
+<div id="full" class="hidden">
+  <div class="fhead">
+    <button class="fclose" id="fClose" type="button" aria-label="Close full screen player">
+      <svg viewBox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+    </button>
+    <div class="ftext">
+      <div class="flabel">Playing from</div>
+      <div class="fname" id="fFrom"></div>
+    </div>
+    <span class="fspacer"></span>
+  </div>
+  <div class="fplayer">
+    <div class="ftitle" id="fTitle"></div>
+    <div class="seek-row">
+      <span class="time" id="fCur">0:00</span>
+      <input type="range" id="fSeek" min="0" max="1000" value="0" aria-label="Seek">
+      <span class="time right" id="fDur">0:00</span>
+    </div>
+    <div class="controls">
+      <button class="toggle" id="fShuffle" type="button" aria-label="Shuffle: off">
+        <svg viewBox="0 0 24 24"><path d="M16 3h5v5l-2-2-4.6 4.6-1.4-1.4L17.6 4.6 16 3zM3 6h4.5c1 0 1.9.4 2.6 1.1l8 8L20 13.6V18h-4.4l1.8-1.8-8-8C9 7.9 8.8 7.8 8.5 7.8H3V6zm0 10.2h4.5c.3 0 .5-.1.7-.3l1.7-1.7 1.4 1.4-1.7 1.7c-.7.7-1.6 1.1-2.6 1.1H3v-1.8zM16 21l1.6-1.6-3.6-3.6 1.4-1.4 3.6 3.6L21 16v5h-5z"/></svg>
+      </button>
+      <button id="fPrev" type="button" aria-label="Previous song">
+        <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6V6zm3.5 6L18 18V6l-8.5 6z"/></svg>
+      </button>
+      <button class="play" id="fPlay" type="button" aria-label="Play">
+        <svg viewBox="0 0 24 24" id="fPlayIcon"><path d="M8 5v14l11-7L8 5z"/></svg>
+      </button>
+      <button id="fNext" type="button" aria-label="Next song">
+        <svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2V6zM6 18l8.5-6L6 6v12z"/></svg>
+      </button>
+      <button class="toggle" id="fRepeat" type="button" aria-label="Repeat: off">
+        <svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>
+      </button>
+    </div>
+  </div>
+  <div class="fscroll" id="fScroll">
+    <div class="fqhead"><span>Up next</span><span id="fCount"></span></div>
+    <ul id="fList"></ul>
+    <div class="fempty hidden" id="fEmpty"></div>
+  </div>
+</div>
+
 <div id="sheet" class="hidden"><div class="panel" id="sheetPanel"></div></div>
 <audio id="audio" preload="auto" playsinline></audio>
 <div id="toast" class="hidden" role="status"></div>
@@ -221,7 +294,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v15';
+  const APP_VERSION = 'v16';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -329,6 +402,7 @@
     updateNowLabel();
     renderList();
     updateStorage();
+    renderFull();
   }
 
   function renderList() {
@@ -430,11 +504,25 @@
     t.textContent = songTitle(s);
     pick.appendChild(t);
     pick.addEventListener('click', () => startQueue(validIds(pl), pl.name, pl.id, id));
-    slide.append(handle, pick);
+    const more = mkBtn('act more', '\u22ef', 'More options for ' + songTitle(s), () => openSongMenu(id));
+    slide.append(handle, pick, more);
     li.append(bg, slide);
     li.addEventListener('click', (e) => { if (li._wasDrag) { e.stopPropagation(); e.preventDefault(); li._wasDrag = false; } }, true);
     attachSwipe(li, slide, () => removeFromPlaylist(pl, id));
-    attachDrag(li, handle, pl);
+    attachDrag(li, handle, {
+      list: $('#list'),
+      scroller: $('main'),
+      bottomEl: $('footer'),
+      onMove: async (from, to) => {
+        const ids = validIds(pl);
+        const [moved] = ids.splice(from, 1);
+        ids.splice(to, 0, moved);
+        pl.songIds = ids;
+        await savePlaylist(pl);
+        refreshQueue(pl);
+      },
+      after: () => render()
+    });
     return li;
   }
 
@@ -490,12 +578,12 @@
   }
 
   // drag the handle to reorder; the other rows slide out of the way as you move
-  function attachDrag(li, handle, pl) {
+  function attachDrag(li, handle, opts) {
     handle.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.preventDefault();
-      const main = $('main');
-      const rows = Array.from($('#list').children);
+      const main = opts.scroller;
+      const rows = Array.from(opts.list.children);
       const n = rows.length;
       const i = rows.indexOf(li);
       if (i < 0) return;
@@ -508,6 +596,7 @@
       let lastY = startY, target = i, raf = 0, dragging = true;
       try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ }
       li.classList.add('dragging');
+      if (opts.onStart) opts.onStart();
       li.style.transition = 'none';
       rows.forEach((r) => { if (r !== li) r.style.transition = 'transform .15s ease'; });
 
@@ -529,7 +618,7 @@
       const tick = () => {
         if (!dragging) return;
         const edge = 70;
-        const bottomLimit = Math.min(mainRect.bottom, footerEl.getBoundingClientRect().top);
+        const bottomLimit = opts.bottomEl ? Math.min(mainRect.bottom, opts.bottomEl.getBoundingClientRect().top) : mainRect.bottom;
         if (lastY < mainRect.top + edge) main.scrollTop -= 10;
         else if (lastY > bottomLimit - edge) main.scrollTop += 10;
         update();
@@ -547,15 +636,8 @@
         li.style.transition = 'transform .15s ease';
         li.style.transform = 'translateY(' + (finalTop - base[i]) + 'px)';
         setTimeout(async () => {
-          if (target !== i) {
-            const ids = validIds(pl);
-            const [moved] = ids.splice(i, 1);
-            ids.splice(target, 0, moved);
-            pl.songIds = ids;
-            await savePlaylist(pl);
-            refreshQueue(pl);
-          }
-          render();
+          if (target !== i) await opts.onMove(i, target);
+          opts.after();
         }, 160);
       };
       handle.addEventListener('pointermove', move);
@@ -586,8 +668,10 @@
       b.addEventListener('click', () => { closeSheet(); fn(); });
       panel.appendChild(b);
     };
+    opt('Add to start of queue', () => addToQueue(s.id, 'start'));
+    opt('Add to end of queue', () => addToQueue(s.id, 'end'));
     opt('Rename', () => renameSong(s));
-    opt('Remove from OXLSP', () => removeSong(s), true);
+    opt('Delete', () => removeSong(s), true);
     const done = document.createElement('button');
     done.type = 'button';
     done.className = 'pill primary done';
@@ -607,6 +691,7 @@
   }
 
   function updateNowLabel() {
+    $('#nowArea').classList.toggle('active', curId !== null);
     const el = $('#from');
     if (queuePlId !== null && curId !== null) {
       el.textContent = 'Playlist: ' + queueName;
@@ -685,6 +770,125 @@
     const start = shuffle ? ids[Math.floor(Math.random() * ids.length)] : ids[0];
     startQueue(ids, pl.name, pl.id, start);
   }
+
+  // ---------- play queue ----------
+  // 'order' is the true play sequence (already shuffled when shuffle is on), so the songs after
+  // the current one in 'order' are exactly what will play next.
+  function upcomingIds() {
+    const i = order.indexOf(curId);
+    return order.slice(i + 1);
+  }
+
+  // Keep 'queue' in step with manual changes to 'order' so rebuilding the order never drops them.
+  function syncQueue() {
+    if (!shuffle) queue = order.slice();
+    else order.forEach((id) => { if (!queue.includes(id)) queue.push(id); });
+  }
+
+  function moveUpcoming(from, to) {
+    const pos = order.indexOf(curId) + 1;
+    const up = order.slice(pos);
+    const [moved] = up.splice(from, 1);
+    up.splice(to, 0, moved);
+    order = order.slice(0, pos).concat(up);
+    syncQueue();
+  }
+
+  function addToQueue(id, where) {
+    const s = songById(id);
+    if (!s) return;
+    if (curId === null) {
+      startQueue([id], 'Queue', null, id);
+      toast('Nothing was playing, so it started playing');
+      return;
+    }
+    if (id === curId) { toast('That song is already playing'); return; }
+    order = order.filter((x) => x !== id);
+    const pos = order.indexOf(curId);
+    if (where === 'start') order.splice(pos + 1, 0, id);
+    else order.push(id);
+    syncQueue();
+    toast(where === 'start' ? 'Playing next: ' + songTitle(s) : 'Added to end of queue: ' + songTitle(s));
+    renderFull();
+  }
+
+  // ---------- full screen player ----------
+  const fullEl = $('#full');
+  let fullOpen = false;
+  let fullDragging = false;
+
+  function openFull() {
+    if (curId === null) return;
+    fullOpen = true;
+    fullEl.classList.remove('hidden');
+    renderFull();
+    paintSeek();
+    paintPlayIcon();
+    paintToggles();
+  }
+  function closeFull() {
+    fullOpen = false;
+    fullEl.classList.add('hidden');
+  }
+
+  function renderFull() {
+    if (!fullOpen) return;
+    const s = curId !== null ? songById(curId) : null;
+    if (!s) { closeFull(); return; }
+    $('#fTitle').textContent = songTitle(s);
+    $('#fFrom').textContent = queueName + (shuffle ? ' \u00b7 Shuffled' : '');
+    if (fullDragging) return;
+    const list = $('#fList');
+    const empty = $('#fEmpty');
+    list.innerHTML = '';
+    const up = upcomingIds();
+    $('#fCount').textContent = up.length ? plural(up.length, 'song') : '';
+    if (!up.length) {
+      empty.textContent = repeat === 'off' ? 'Nothing up next.' : 'Nothing up next. The queue starts over after this song.';
+      empty.classList.remove('hidden');
+    } else {
+      empty.classList.add('hidden');
+    }
+    up.forEach((id) => { if (songById(id)) list.appendChild(mkQueueRow(id)); });
+  }
+
+  function mkQueueRow(id) {
+    const s = songById(id);
+    const li = document.createElement('li');
+    li.className = 'plrow';
+    const slide = document.createElement('div');
+    slide.className = 'slide';
+    const handle = document.createElement('button');
+    handle.type = 'button';
+    handle.className = 'handle';
+    handle.setAttribute('aria-label', 'Drag to reorder');
+    handle.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 7h16v2H4V7zm0 4h16v2H4v-2zm0 4h16v2H4v-2z"/></svg>';
+    const pick = document.createElement('button');
+    pick.type = 'button';
+    pick.className = 'pick';
+    const t = document.createElement('span');
+    t.className = 'title';
+    t.textContent = songTitle(s);
+    pick.appendChild(t);
+    pick.addEventListener('click', () => playById(id));
+    slide.append(handle, pick);
+    li.appendChild(slide);
+    attachDrag(li, handle, {
+      list: $('#fList'),
+      scroller: $('#fScroll'),
+      onStart: () => { fullDragging = true; },
+      onMove: (from, to) => moveUpcoming(from, to),
+      after: () => { fullDragging = false; renderFull(); }
+    });
+    return li;
+  }
+
+  $('#nowArea').addEventListener('click', openFull);
+  $('#nowArea').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openFull(); } });
+  $('#fClose').addEventListener('click', closeFull);
+  $('#fPlay').addEventListener('click', () => togglePlay());
+  $('#fNext').addEventListener('click', () => next(false));
+  $('#fPrev').addEventListener('click', () => prev());
 
   // ---------- add-to-playlist sheet ----------
   function openSheet(songId) {
@@ -998,7 +1202,7 @@
   }
 
   async function removeSong(s) {
-    if (!confirm('Remove "' + songTitle(s) + '" from OXLSP? It will also leave any playlists.')) return;
+    if (!confirm('Delete "' + songTitle(s) + '" from OXLSP? It will also leave any playlists.')) return;
     if (s.id === curId) {
       userPaused = false;
       onSilence = false;
@@ -1061,43 +1265,62 @@
     toast(msg);
   }
 
-  // ---------- seek bar ----------
-  const seek = $('#seek');
+  // ---------- seek bar (footer + full screen player) ----------
+  const seekUIs = [
+    { el: $('#seek'), cur: $('#cur'), dur: $('#dur') },
+    { el: $('#fSeek'), cur: $('#fCur'), dur: $('#fDur') }
+  ];
+  const seek = seekUIs[0].el;
   let scrubbing = false;
   function paintSeek() {
     const dur = userPaused ? pauseDur : audio.duration;
     const t = userPaused ? pausePos : audio.currentTime;
     const pct = dur ? (t / dur) * 100 : 0;
-    seek.style.setProperty('--pct', pct + '%');
-    if (!scrubbing) seek.value = dur ? (t / dur) * 1000 : 0;
-    $('#cur').textContent = fmtTime(t);
-    $('#dur').textContent = fmtTime(dur);
+    for (const u of seekUIs) {
+      u.el.style.setProperty('--pct', pct + '%');
+      if (!scrubbing) u.el.value = dur ? (t / dur) * 1000 : 0;
+      u.cur.textContent = fmtTime(t);
+      u.dur.textContent = fmtTime(dur);
+    }
   }
-  function resetSeek() { seek.value = 0; seek.style.setProperty('--pct', '0%'); $('#cur').textContent = '0:00'; $('#dur').textContent = '0:00'; }
-  seek.addEventListener('input', () => {
-    scrubbing = true;
-    const dur = userPaused ? pauseDur : audio.duration;
-    if (dur) {
-      seek.style.setProperty('--pct', (seek.value / 10) + '%');
-      $('#cur').textContent = fmtTime((seek.value / 1000) * dur);
+  function resetSeek() {
+    for (const u of seekUIs) {
+      u.el.value = 0;
+      u.el.style.setProperty('--pct', '0%');
+      u.cur.textContent = '0:00';
+      u.dur.textContent = '0:00';
     }
-  });
-  seek.addEventListener('change', () => {
-    const dur = userPaused ? pauseDur : audio.duration;
-    if (dur) {
-      const t = (seek.value / 1000) * dur;
-      if (userPaused) pausePos = t; else audio.currentTime = t;
-    }
-    scrubbing = false;
-    paintSeek();
-  });
+  }
+  for (const u of seekUIs) {
+    u.el.addEventListener('input', () => {
+      scrubbing = true;
+      const dur = userPaused ? pauseDur : audio.duration;
+      if (dur) {
+        u.el.style.setProperty('--pct', (u.el.value / 10) + '%');
+        u.cur.textContent = fmtTime((u.el.value / 1000) * dur);
+      }
+    });
+    u.el.addEventListener('change', () => {
+      const dur = userPaused ? pauseDur : audio.duration;
+      if (dur) {
+        const t = (u.el.value / 1000) * dur;
+        if (userPaused) pausePos = t; else audio.currentTime = t;
+      }
+      scrubbing = false;
+      paintSeek();
+    });
+  }
 
   // ---------- audio events ----------
   const PLAY_PATH = 'M8 5v14l11-7L8 5z';
   const PAUSE_PATH = 'M6 5h4v14H6V5zm8 0h4v14h-4V5z';
   function paintPlayIcon() {
-    $('#playIcon').innerHTML = '<path d="' + ((userPaused || audio.paused) ? PLAY_PATH : PAUSE_PATH) + '"/>';
-    $('#playBtn').setAttribute('aria-label', (userPaused || audio.paused) ? 'Play' : 'Pause');
+    const paused = userPaused || audio.paused;
+    const d = '<path d="' + (paused ? PLAY_PATH : PAUSE_PATH) + '"/>';
+    $('#playIcon').innerHTML = d;
+    $('#fPlayIcon').innerHTML = d;
+    $('#playBtn').setAttribute('aria-label', paused ? 'Play' : 'Pause');
+    $('#fPlay').setAttribute('aria-label', paused ? 'Play' : 'Pause');
   }
   function bindAudio(el) {
     const mine = () => el === audio;
@@ -1190,20 +1413,34 @@
   $('#playBtn').addEventListener('click', togglePlay);
   $('#nextBtn').addEventListener('click', () => next(false));
   $('#prevBtn').addEventListener('click', prev);
-  $('#shuffleBtn').addEventListener('click', (e) => {
+  function paintToggles() {
+    for (const id of ['#shuffleBtn', '#fShuffle']) {
+      $(id).classList.toggle('on', shuffle);
+      $(id).setAttribute('aria-label', 'Shuffle: ' + (shuffle ? 'on' : 'off'));
+    }
+    for (const id of ['#repeatBtn', '#fRepeat']) {
+      $(id).classList.toggle('on', repeat !== 'off');
+      $(id).setAttribute('aria-label', 'Repeat: ' + repeat);
+    }
+  }
+  function toggleShuffle() {
     shuffle = !shuffle;
     rebuildOrder();
-    e.currentTarget.classList.toggle('on', shuffle);
-    e.currentTarget.setAttribute('aria-label', 'Shuffle: ' + (shuffle ? 'on' : 'off'));
+    paintToggles();
     toast('Shuffle: ' + (shuffle ? 'on' : 'off'));
-  });
-  $('#repeatBtn').addEventListener('click', (e) => {
+    renderFull();
+  }
+  function cycleRepeat() {
     repeat = repeat === 'off' ? 'all' : repeat === 'all' ? 'one' : 'off';
     if (!userPaused) audio.loop = repeat === 'one';
-    e.currentTarget.classList.toggle('on', repeat !== 'off');
-    e.currentTarget.setAttribute('aria-label', 'Repeat: ' + repeat);
+    paintToggles();
     toast('Repeat: ' + repeat);
-  });
+    renderFull();
+  }
+  $('#shuffleBtn').addEventListener('click', toggleShuffle);
+  $('#fShuffle').addEventListener('click', toggleShuffle);
+  $('#repeatBtn').addEventListener('click', cycleRepeat);
+  $('#fRepeat').addEventListener('click', cycleRepeat);
 
   // ---------- pin the player bar ----------
   const footerEl = document.querySelector('footer');
