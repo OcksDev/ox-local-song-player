@@ -75,12 +75,13 @@
   li.plrow .idx + .pick { padding-left: 6px; }
   .sortrow { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 8px; margin: 2px 0 4px; }
   li { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-  .chk { flex: none; width: 22px; height: 22px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--muted); margin: 0 6px 0 10px; display: grid; place-items: center; }
+  .chk { position: relative; flex: none; width: 22px; height: 22px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--muted); margin: 0 6px 0 10px; display: grid; place-items: center; }
+  .chk::before { content: ''; position: absolute; inset: -12px; }
   .chk svg { width: 15px; height: 15px; fill: var(--accent-ink); opacity: 0; }
   .chk.on { background: var(--accent); border-color: var(--accent); }
   .chk.on svg { opacity: 1; }
   li.sel, li.plrow.sel { background: rgba(168, 107, 255, 0.14); }
-  li.plrow.sel .slide { background: transparent; }
+  li.plrow.sel .slide, li.plrow.selmode .slide { background: transparent; }
   li.plrow.sel .idx + .pick, li .chk + .pick { padding-left: 6px; }
   #selBar {
     position: absolute; left: 0; right: 0; z-index: 4; bottom: calc(var(--footer-h, 0px) - 18px);
@@ -426,7 +427,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v46';
+  const APP_VERSION = 'v47';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -753,9 +754,10 @@
   }
 
   // ---------- multi-select ----------
-  function mkCheck(on) {
+  function mkCheck(on, onTap) {
     const c = document.createElement('span');
     c.className = 'chk' + (on ? ' on' : '');
+    if (onTap) c.addEventListener('click', onTap);
     c.innerHTML = '<svg viewBox="0 0 24 24"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>';
     return c;
   }
@@ -1314,7 +1316,7 @@
     const li = document.createElement('li');
     if (current) li.className = 'current';
     if (sid !== undefined) li.dataset.sid = String(sid);
-    if (check !== undefined) { li.appendChild(mkCheck(check)); if (check) li.classList.add('sel'); }
+    if (check !== undefined) { li.appendChild(mkCheck(check, onPick)); if (check) li.classList.add('sel'); }
     const pick = document.createElement('button');
     pick.className = 'pick';
     pick.type = 'button';
@@ -1542,7 +1544,8 @@
     li.append(bg, slide);
     if (selMode) {
       const on = selected.has(id);
-      slide.replaceChildren(mkCheck(on), idx, pick);
+      slide.replaceChildren(mkCheck(on, () => toggleSel(id, li)), idx, pick);
+      li.replaceChildren(slide); // no swipe-to-remove layer behind the row
       li.classList.toggle('sel', on);
       return li;
     }
