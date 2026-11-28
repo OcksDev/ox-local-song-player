@@ -162,6 +162,8 @@
   .controls button svg { width: 24px; height: 24px; fill: currentColor; }
   .controls .toggle { color: var(--muted); }
   .controls .toggle.on { color: var(--accent); }
+  .controls .toggle { position: relative; }
+  .controls .toggle.weighted::after { content: 'W'; position: absolute; top: 5px; right: 3px; font-size: 10px; font-weight: 800; line-height: 1; color: var(--accent); }
   .controls .play { background: var(--accent); color: var(--accent-ink); width: 54px; height: 54px; }
   .controls .play svg { width: 26px; height: 26px; }
   .storage { text-align: center; font-size: 11px; color: var(--muted); padding: 18px 0 4px; min-height: 14px; }
@@ -381,7 +383,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v39';
+  const APP_VERSION = 'v40';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -393,7 +395,8 @@
   let queuePlId = null;    // playlist id the queue came from (null = whole library)
   let curId = null;
   let objectUrl = null;
-  let shuffle = false;
+  let shuffle = false;     // true for both shuffle modes
+  let shuffleMode = 0;     // 0 off, 1 random, 2 weighted (songs nearer the top of the list come up more)
   let loop = false; // true = the current song restarts when it ends, ignoring the queue
   let tab = 'songs';
   let openPl = null;
@@ -569,15 +572,9 @@
     return (h ^ (h >>> 16)) >>> 0;
   }
 
-  // valid song ids in display (and play) order
-  function plIds(pl) {
-    const ids = validIds(pl);
-    const mode = plSort(pl);
-    if (mode === 'manual') return ids;
+  // sorts a list of song ids by one of the SORTS modes. addT gives the time a song was added to the list being sorted.
+  function sortIdsBy(ids, mode, addT, seed) {
     const pos = new Map(ids.map((id, i) => [id, i]));
-    const added = addedMap(pl);
-    // songs added before add-times were tracked fall back to their position in the playlist
-    const addT = (id) => added[id] || pos.get(id) + 1;
     const name = (id) => songTitle(songById(id));
     const byName = (a, b) => name(a).localeCompare(name(b), undefined, { numeric: true, sensitivity: 'base' });
     const st = (id) => statOf(id);
@@ -596,13 +593,31 @@
       // songs whose length isn't known yet (never played) go to the bottom
       longest: (a, b) => (st(b).dur || -1) - (st(a).dur || -1),
       shortest: (a, b) => (st(a).dur || Infinity) - (st(b).dur || Infinity) || 0,
-      random: (a, b) => hashMix(pl.sortSeed || 1, a) - hashMix(pl.sortSeed || 1, b)
-    }[mode];
+      random: (a, b) => hashMix(seed || 1, a) - hashMix(seed || 1, b)
+    }[mode] || byName;
     return ids.slice().sort((a, b) => {
       const r = cmp(a, b);
       return (Number.isNaN(r) || !r) ? tie(a, b) : r;
     });
   }
+
+  // valid song ids in display (and play) order
+  function plIds(pl) {
+    const ids = validIds(pl);
+    const mode = plSort(pl);
+    if (mode === 'manual') return ids;
+    const pos = new Map(ids.map((id, i) => [id, i]));
+    const added = addedMap(pl);
+    // songs added before add-times were tracked fall back to their position in the playlist
+    return sortIdsBy(ids, mode, (id) => added[id] || pos.get(id) + 1, pl.sortSeed);
+  }
+
+  // The Songs tab can use the same sorts, but its choice is never saved: reloading goes back to A–Z.
+  let libSort = 'az';
+  let libSeed = 1;
+  const LIB_SORTS = SORTS.filter((o) => o.key !== 'manual' && o.key !== 'libNew');
+  const libSortInfo = (k) => LIB_SORTS.find((x) => x.key === k) || LIB_SORTS[0];
+  const libIds = () => sortIdsBy(songs.map((x) => x.id), libSort, (id) => (songById(id) || {}).added || 0, libSeed);
 
   const ago = (t) => {
     const s = Math.max(0, (Date.now() - t) / 1000);
@@ -614,10 +629,11 @@
     return Math.floor(s / (86400 * 365)) + 'y ago';
   };
   // a small hint under each song showing the number the sort is based on
-  function sortMeta(pl, id) {
+  function sortMeta(pl, id) { return sortMetaBy(plSort(pl), id, addedMap(pl)[id]); }
+  function sortMetaBy(mode, id, addedAt) {
     const st = statOf(id);
-    switch (plSort(pl)) {
-      case 'addedNew': case 'addedOld': { const t = addedMap(pl)[id]; return t ? 'Added ' + ago(t) : 'Added a while ago'; }
+    switch (mode) {
+      case 'addedNew': case 'addedOld': { const t = addedAt; return t ? 'Added ' + ago(t) : 'Added a while ago'; }
       case 'mostPlayed': case 'leastPlayed': return plural(st.plays || 0, 'listen');
       case 'recent': case 'obscure': case 'neverFirst': return st.lastPlayed ? 'Heard ' + ago(st.lastPlayed) + ' · ' + plural(st.plays || 0, 'listen') : 'Never listened';
       case 'libNew': { const s = songById(id); return s && s.added ? 'In library since ' + ago(s.added) : ''; }
@@ -686,6 +702,51 @@
         render();
         toast('Saved as your manual order');
       });
+    }
+    sheetCancel(panel, 'Cancel');
+    showSheet();
+  }
+
+  function setLibSort(key) {
+    libSort = key;
+    if (key === 'random') libSeed = (Math.random() * 4294967295) >>> 0 || 1;
+    render();
+    toast('Sorted: ' + libSortInfo(key).label);
+  }
+
+  function openLibSortMenu() {
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'Sort songs';
+    const note = document.createElement('p');
+    note.className = 'sheet-note';
+    note.textContent = 'This is not saved. The list goes back to A\u2013Z when the app reloads.';
+    panel.append(h, note);
+    for (const o of LIB_SORTS) {
+      if (o.sec) {
+        const sec = document.createElement('div');
+        sec.className = 'sheet-sec';
+        sec.textContent = o.sec === 'Added to playlist' ? 'Added' : o.sec;
+        panel.appendChild(sec);
+      }
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'opt' + (o.key === libSort ? ' member' : '');
+      const label = document.createElement('span');
+      label.textContent = o.label;
+      if (o.sub) { const sub = document.createElement('span'); sub.className = 'sub'; sub.textContent = o.sub; label.appendChild(sub); }
+      const tick = document.createElement('span'); tick.className = 'tick'; tick.textContent = o.key === libSort ? '\u2713' : '';
+      b.append(label, tick);
+      b.addEventListener('click', () => { closeSheet(); if (o.key !== libSort) setLibSort(o.key); });
+      panel.appendChild(b);
+    }
+    if (libSort === 'random') {
+      const sec = document.createElement('div');
+      sec.className = 'sheet-sec';
+      sec.textContent = 'Actions';
+      panel.appendChild(sec);
+      sheetOpt(panel, 'Reshuffle', () => { closeSheet(); setLibSort('random'); });
     }
     sheetCancel(panel, 'Cancel');
     showSheet();
@@ -1044,8 +1105,22 @@
     const countText = (shown, total, word) => (filtering() ? shown + ' of ' : '') + plural(total, word);
 
     if (tab === 'songs') {
-      const shown = songs.filter((s) => matchesQuery(songTitle(s)));
+      const shown = libIds().map((id) => songById(id)).filter((s) => matchesQuery(songTitle(s)));
       count.textContent = songs.length ? countText(shown.length, songs.length, 'song') : '';
+      if (songs.length) {
+        head.classList.remove('hidden');
+        const sortRow = document.createElement('div');
+        sortRow.className = 'sortrow';
+        const sb = document.createElement('button');
+        sb.type = 'button';
+        sb.className = 'sortbtn';
+        sb.setAttribute('aria-label', 'Sort: ' + libSortInfo(libSort).label + '. Change sort');
+        sb.innerHTML = 'Sort: <b></b> \u25be';
+        sb.querySelector('b').textContent = libSortInfo(libSort).label;
+        sb.addEventListener('click', openLibSortMenu);
+        sortRow.appendChild(sb);
+        head.appendChild(sortRow);
+      }
       if (!songs.length) {
         empty.innerHTML = '<strong>No songs yet.</strong><br>Tap <strong>Add songs</strong> and pick audio files from the Files app. Select as many as you like at once. They are copied into the player, so they keep working with no internet.';
         empty.classList.remove('hidden');
@@ -1056,7 +1131,7 @@
       for (const s of shown) {
         list.appendChild(mkRow({
           title: songTitle(s),
-          meta: fmtSize(s.size),
+          meta: (() => { const hint = sortMetaBy(libSort, s.id, s.added); return hint ? fmtSize(s.size) + ' \u00b7 ' + hint : fmtSize(s.size); })(),
           current: s.id === curId,
           onPick: () => startQueue(shown.map((x) => x.id), filtering() ? 'Search results' : 'Library', null, s.id),
           actions: [
@@ -1893,8 +1968,7 @@
   function playPlaylist(pl) {
     const ids = plIds(pl);
     if (!ids.length) { toast('Add some songs to this playlist first'); return; }
-    const start = shuffle ? ids[Math.floor(Math.random() * ids.length)] : ids[0];
-    startQueue(ids, pl.name, pl.id, start);
+    startQueue(ids, pl.name, pl.id, pickStart(ids));
   }
 
   // ---------- play queue ----------
@@ -1970,7 +2044,7 @@
     const s = curId !== null ? songById(curId) : null;
     if (!s) { closeFull(); return; }
     $('#fTitle').textContent = songTitle(s);
-    $('#fFrom').textContent = queueName + (shuffle ? ' \u00b7 Shuffled' : '');
+    $('#fFrom').textContent = queueName + (shuffleMode === 2 ? ' \u00b7 Weighted shuffle' : shuffle ? ' \u00b7 Shuffled' : '');
     if (fullDragging) return;
     const list = $('#fList');
     const empty = $('#fEmpty');
@@ -2091,7 +2165,28 @@
   $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
 
   // ---------- playback ----------
+  // Weighted shuffle: the list is in priority order, top first. Every song still gets a turn, but songs near
+  // the top are far more likely to come early (and so to actually get heard) than songs near the bottom.
+  const weightAt = (i, n) => Math.pow(1 - i / n, 2) + 0.04;
+  function weightedShuffled(arr) {
+    const n = arr.length;
+    return arr
+      .map((id, i) => ({ id, k: Math.pow(Math.random(), 1 / weightAt(i, n)) })) // weighted random ordering
+      .sort((a, b) => b.k - a.k)
+      .map((x) => x.id);
+  }
+  function pickStart(ids) {
+    if (!shuffle) return ids[0];
+    if (shuffleMode === 2) {
+      const n = ids.length;
+      let r = Math.random() * ids.reduce((t, _, i) => t + weightAt(i, n), 0);
+      for (let i = 0; i < n; i++) { r -= weightAt(i, n); if (r <= 0) return ids[i]; }
+      return ids[n - 1];
+    }
+    return ids[Math.floor(Math.random() * ids.length)];
+  }
   function shuffled(arr) {
+    if (shuffleMode === 2) return weightedShuffled(arr);
     const a = arr.slice();
     for (let i = a.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -2267,9 +2362,8 @@
         if (pl) { playPlaylist(pl); return; }
       }
       if (songs.length) {
-        const ids = songs.map((x) => x.id);
-        const start = shuffle ? ids[Math.floor(Math.random() * ids.length)] : ids[0];
-        startQueue(ids, 'Library', null, start);
+        const ids = libIds();
+        startQueue(ids, 'Library', null, pickStart(ids));
       }
       return;
     }
@@ -2711,7 +2805,8 @@
   function paintToggles() {
     for (const id of ['#shuffleBtn', '#fShuffle']) {
       $(id).classList.toggle('on', shuffle);
-      $(id).setAttribute('aria-label', 'Shuffle: ' + (shuffle ? 'on' : 'off'));
+      $(id).classList.toggle('weighted', shuffleMode === 2);
+      $(id).setAttribute('aria-label', 'Shuffle: ' + (shuffleMode === 2 ? 'weighted' : shuffle ? 'on' : 'off'));
     }
     for (const id of ['#repeatBtn', '#fRepeat']) {
       $(id).classList.toggle('on', loop);
@@ -2719,10 +2814,11 @@
     }
   }
   function toggleShuffle() {
-    shuffle = !shuffle;
+    shuffleMode = (shuffleMode + 1) % 3; // off, random, weighted, then off again
+    shuffle = shuffleMode > 0;
     rebuildOrder();
     paintToggles();
-    toast('Shuffle: ' + (shuffle ? 'on' : 'off'));
+    toast(shuffleMode === 2 ? 'Shuffle: weighted (top of the list comes up more)' : 'Shuffle: ' + (shuffle ? 'on' : 'off'));
     renderFull();
   }
   function toggleLoop() {
