@@ -339,7 +339,7 @@
       <div class="flabel">Playing from</div>
       <div class="fname" id="fFrom"></div>
     </div>
-    <span class="fspacer"></span>
+    <button class="fclose" id="fMore" type="button" aria-label="Song options"><svg viewBox="0 0 24 24"><path d="M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg></button>
   </div>
   <div class="fplayer">
     <div class="ftitle" id="fTitle"></div>
@@ -383,7 +383,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v40';
+  const APP_VERSION = 'v41';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -1220,6 +1220,7 @@
     const s = songById(id);
     const li = document.createElement('li');
     li.className = 'plrow' + (id === curId ? ' current' : '');
+    li.dataset.sid = String(id);
     const bg = document.createElement('div');
     bg.className = 'swipe-bg';
     bg.textContent = 'Remove';
@@ -1422,11 +1423,75 @@
     };
     opt('Add to start of queue', () => addToQueue(s.id, 'start'));
     opt('Add to end of queue', () => addToQueue(s.id, 'end'));
+    if (fullOpen) opt('Add to playlist\u2026', () => afterSheet(() => openSheet(s.id)));
+    opt('Jump to position in playlist\u2026', () => afterSheet(() => openSongPlaylistPicker(s.id, 'jump')));
+    // inside a playlist that holds this song, "remove" means that playlist; otherwise pick one
+    const viewPl = (tab === 'playlists' && openPl !== null) ? playlists.find((p) => p.id === openPl) : null;
+    if (viewPl && viewPl.songIds.includes(s.id)) {
+      opt('Remove from this playlist', () => removeFromPlaylist(viewPl, s.id), true);
+    } else {
+      opt('Remove from playlist\u2026', () => afterSheet(() => openSongPlaylistPicker(s.id, 'remove')), true);
+    }
     opt('Stats', () => afterSheet(() => openSongStats(s.id)));
     opt('Rename', () => renameSong(s));
     opt('Delete', () => removeSong(s), true);
     sheetCancel(panel, 'Cancel');
     showSheet();
+  }
+
+  // pick one of the playlists that contain this song, then jump to it or remove the song from it
+  function openSongPlaylistPicker(songId, mode) {
+    const s = songById(songId);
+    if (!s) return;
+    const inPl = playlists.filter((p) => p.songIds.includes(songId));
+    if (!inPl.length) { toast('Not in any playlist'); return; }
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = (mode === 'jump' ? 'Jump to "' : 'Remove "') + songTitle(s) + (mode === 'jump' ? '" in\u2026' : '" from\u2026');
+    panel.appendChild(h);
+    for (const pl of inPl) {
+      const ids = plIds(pl);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'opt';
+      const label = document.createElement('span');
+      label.textContent = pl.name;
+      const sub = document.createElement('span');
+      sub.className = 'sub';
+      sub.textContent = 'Position ' + (ids.indexOf(songId) + 1) + ' of ' + ids.length;
+      b.append(label, sub);
+      if (mode === 'remove') label.style.color = '#ff7a9c';
+      b.addEventListener('click', () => {
+        closeSheet();
+        if (mode === 'jump') jumpToSongInPlaylist(pl, songId);
+        else removeFromPlaylist(pl, songId);
+      });
+      panel.appendChild(b);
+    }
+    sheetCancel(panel, 'Cancel');
+    showSheet();
+  }
+
+  // open a playlist, scroll to the song and flash its row
+  function jumpToSongInPlaylist(pl, songId) {
+    closeFull();
+    query = ''; $('#search').value = ''; // a leftover search could hide the row
+    tab = 'playlists'; openPl = pl.id;
+    render();
+    const find = () => Array.from(document.querySelectorAll('#list li.plrow')).find((li) => li.dataset.sid === String(songId));
+    const go = () => {
+      const row = find();
+      if (!row) return;
+      row.scrollIntoView({ block: 'center' });
+      const slide = row.querySelector('.slide');
+      if (slide && slide.animate && !reduceMotion()) {
+        const rest = getComputedStyle(slide).backgroundColor;
+        slide.animate([{ backgroundColor: 'rgba(168, 107, 255, 0.45)' }, { backgroundColor: rest }], { duration: 1400, easing: 'ease-out' });
+      }
+    };
+    go();
+    requestAnimationFrame(go); // once more after the view-switch animation has started
   }
 
   async function renameSong(s) {
@@ -2094,6 +2159,7 @@
   $('#nowArea').addEventListener('click', openFull);
   $('#nowArea').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openFull(); } });
   $('#fClose').addEventListener('click', closeFull);
+  $('#fMore').addEventListener('click', () => { if (curId !== null) openSongMenu(curId); });
   $('#fPlay').addEventListener('click', () => togglePlay());
   $('#fNext').addEventListener('click', () => next(false));
   $('#fPrev').addEventListener('click', () => prev());
