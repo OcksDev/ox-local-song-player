@@ -231,6 +231,7 @@
     position: fixed; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 70px); z-index: 30;
     transform: translateX(-50%); background: var(--panel-2); color: var(--text);
     padding: 10px 16px; border-radius: 12px; font-size: 14px; max-width: 88%; text-align: center;
+    border: 2px solid var(--accent); cursor: pointer;
   }
   #sheet { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,0.6); display: flex; align-items: flex-end; }
   #sheet .panel {
@@ -1117,25 +1118,58 @@
   }
 
   const reduceMotion = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  // Toasts are shown one at a time. Extra ones wait in a queue. Tapping the open toast closes it at once.
   let toastTimer, toastHideTimer;
-  function toast(msg) {
-    const el = $('#toast');
-    el.textContent = msg;
-    clearTimeout(toastTimer);
-    clearTimeout(toastHideTimer);
-    const wasShowing = !el.classList.contains('hidden') && !el.classList.contains('closing');
-    el.classList.remove('hidden', 'closing');
-    if (!wasShowing) {
-      el.classList.remove('show');
-      void el.offsetWidth;
-      el.classList.add('show');
+  let toastCur = null;        // { msg, progress, closing } while one is on screen
+  const toastQueue = [];
+  function toast(msg, opts) {
+    const progress = !!(opts && opts.progress);
+    if (!toastCur) { showToast({ msg, progress, closing: false }); return; }
+    const last = toastQueue[toastQueue.length - 1];
+    // progress messages (e.g. "Importing song 3 of 50...") update in place instead of piling up
+    if (progress && toastCur.progress && !toastCur.closing && !toastQueue.length) {
+      toastCur.msg = msg;
+      $('#toast').textContent = msg;
+      holdToast();
+      return;
     }
+    if (progress && last && last.progress) { last.msg = msg; return; }
+    // the same message again: keep the open one up a bit longer, or skip a duplicate in the queue
+    if (!toastQueue.length && !toastCur.closing && toastCur.msg === msg) { holdToast(); return; }
+    if (last && last.msg === msg) return;
+    toastQueue.push({ msg, progress, closing: false });
+  }
+  function showToast(item) {
+    const el = $('#toast');
+    toastCur = item;
+    el.textContent = item.msg;
+    el.classList.remove('hidden', 'closing', 'show');
+    void el.offsetWidth;
+    el.classList.add('show');
+    holdToast();
+  }
+  function holdToast() {
+    const el = $('#toast');
+    clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
+      if (!toastCur) return;
+      toastCur.closing = true;
       el.classList.remove('show');
       el.classList.add('closing');
-      toastHideTimer = setTimeout(() => { el.classList.add('hidden'); el.classList.remove('closing'); }, reduceMotion() ? 0 : 450);
+      toastHideTimer = setTimeout(endToast, reduceMotion() ? 0 : 450);
     }, 1700);
   }
+  function endToast() {
+    const el = $('#toast');
+    clearTimeout(toastTimer);
+    clearTimeout(toastHideTimer);
+    el.classList.remove('show', 'closing');
+    el.classList.add('hidden');
+    toastCur = null;
+    const next = toastQueue.shift();
+    if (next) showToast(next);
+  }
+  $('#toast').addEventListener('click', () => { if (toastCur) endToast(); });
 
   // ---------- stats viewers ----------
   // open a new sheet once the closing one has slid away
@@ -2191,7 +2225,7 @@
     if (!songs.length && !playlists.length) { toast('Nothing to export yet'); return; }
     ioBusy = true;
     try {
-      toast('Preparing backup...');
+      toast('Preparing backup...', { progress: true });
       // make sure every song can actually be read before packing it
       const good = [];
       let unreadable = 0;
@@ -2322,7 +2356,7 @@
         const m = list[k];
         const start = off;
         off += m.size;
-        toast('Importing song ' + (k + 1) + ' of ' + list.length + '...');
+        toast('Importing song ' + (k + 1) + ' of ' + list.length + '...', { progress: true });
         const dup = known.find((x) => x.name === m.name && x.size === m.size);
         if (dup) {
           idMap.set(m.id, dup.id);
@@ -2498,7 +2532,7 @@
     if (!yt) { toast('That does not look like a YouTube playlist link'); return null; }
     const already = playlists.find((p) => p.youtube && p.youtube.id === yt.id);
     if (already) { toast('Already linked to "' + already.name + '"'); return already; }
-    toast('Looking up the playlist...');
+    toast('Looking up the playlist...', { progress: true });
     let name = await ytPlaylistTitle(yt);
     if (!name) {
       // offline, private playlist, or YouTube blocked the lookup: ask for the name instead
@@ -2717,8 +2751,8 @@
     ytSyncing.add(pl.id);
     render();
     try {
-      if (!quiet) toast('Checking YouTube...');
-      const r = await fetchYtPlaylist(pl.youtube, (msg) => toast(msg));
+      if (!quiet) toast('Checking YouTube...', { progress: true });
+      const r = await fetchYtPlaylist(pl.youtube, (msg) => toast(msg, { progress: true }));
       const fresh = playlists.find((p) => p.id === pl.id) || pl; // the list may have reloaded meanwhile
       if (!r || r.failed) {
         toast(r && r.keyFailed ? 'Your YouTube API key was refused, and no public server answered. Try again later.' : 'Could not reach YouTube. Try again later.');
@@ -3573,7 +3607,7 @@
     }
   }
 
-  function resetAudioAll() {
+  function resetAudioAll(quiet) {
     try { audio.pause(); } catch { /* ignore */ }
     resetAudioElement();
     userPaused = false; silenceStopped = false; onSilence = false; advanceToken++; clearTimeout(silenceTimer);
@@ -3588,7 +3622,7 @@
     resetSeek();
     paintPlayIcon();
     render();
-    toast('Audio reset. Tap a song to play.');
+    if (!quiet) toast('Audio reset. Tap a song to play.');
   }
 
   async function removeSong(s) {
@@ -4025,7 +4059,8 @@
   $('#selClose').addEventListener('click', exitSelect);
   $('#selAll').addEventListener('click', toggleSelectAll);
   $('#selActions').addEventListener('click', openSelActions);
-  for (const id of ['#stopBtn', '#fStop']) $(id).addEventListener('click', resetAudioAll);
+  // no pop-up when clearing a song that is actually playing
+  for (const id of ['#stopBtn', '#fStop']) $(id).addEventListener('click', () => resetAudioAll(curId !== null));
   for (const id of ['#outBtn', '#fOut']) $(id).addEventListener('click', pickAudioOutput);
   $('#shuffleBtn').addEventListener('click', toggleShuffle);
   $('#fShuffle').addEventListener('click', toggleShuffle);
