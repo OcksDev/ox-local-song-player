@@ -514,7 +514,7 @@
     try { if (id === null) localStorage.removeItem('oxlsp-last-playlist'); else localStorage.setItem('oxlsp-last-playlist', String(id)); } catch { /* ignore */ }
   }
   let covers = new Map();  // playlist id -> cover image as a data URL
-  let stats = new Map();   // song id -> { id, plays, lastPlayed, firstPlayed, dur }
+  let stats = new Map();   // song id -> { id, plays, skips, lastPlayed, firstPlayed, dur, time }
   let query = '';          // search text for whichever list is showing
   let sleep = null;        // sleep timer: { kind: 'time', endAt } | { kind: 'song' } | { kind: 'queue' }
   let selMode = false;     // multi-select on
@@ -573,7 +573,7 @@
   const savePlaylist = (pl) => dbRun('playlists', 'readwrite', (s) => s.put(pl));
 
   // ---------- listening stats ----------
-  const statOf = (id) => stats.get(id) || { id, plays: 0, lastPlayed: 0, firstPlayed: 0, dur: 0, time: 0 };
+  const statOf = (id) => stats.get(id) || { id, plays: 0, skips: 0, lastPlayed: 0, firstPlayed: 0, dur: 0, time: 0 };
   // includes listening time not saved yet, so the stats viewers are always current
   const timeOf = (id) => (statOf(id).time || 0) + (pendTime.get(id) || 0);
   async function putStat(st) {
@@ -582,13 +582,14 @@
   }
   // Importing a backup: keep the bigger numbers, so re-importing your own backup never double-counts.
   async function mergeStat(id, m) {
-    const plays = Number(m.plays) || 0, last = Number(m.lastPlayed) || 0, first = Number(m.firstPlayed) || 0, dur = Number(m.dur) || 0, time = Number(m.listenTime) || 0;
-    if (!plays && !last && !first && !dur && !time) return;
+    const plays = Number(m.plays) || 0, last = Number(m.lastPlayed) || 0, first = Number(m.firstPlayed) || 0, dur = Number(m.dur) || 0, time = Number(m.listenTime) || 0, skips = Number(m.skips) || 0;
+    if (!plays && !last && !first && !dur && !time && !skips) return;
     const cur = statOf(id);
     const firsts = [cur.firstPlayed, first].filter((x) => x > 0);
     await putStat({
       id,
       plays: Math.max(cur.plays || 0, plays),
+      skips: Math.max(cur.skips || 0, skips),
       lastPlayed: Math.max(cur.lastPlayed || 0, last),
       firstPlayed: firsts.length ? Math.min(...firsts) : 0,
       dur: cur.dur || dur,
@@ -603,6 +604,18 @@
     if (!st.firstPlayed) st.firstPlayed = now;
     await putStat(st);
   }
+  // A skip: you moved forward to the next song before a listen was counted for this one.
+  function recordSkip(id) {
+    const st = { ...statOf(id) };
+    st.skips = (st.skips || 0) + 1;
+    return putStat(st);
+  }
+  function maybeRecordSkip() {
+    if (curId === null || alarmActive || !songById(curId)) return;
+    // not a skip if it was already listened to, including before a loop restarted it
+    if (listen.id !== curId || listen.counted || listen.sessionCounted) return;
+    recordSkip(curId);
+  }
   function recordDuration(id, d) {
     if (!isFinite(d) || d <= 0) return;
     const st = statOf(id);
@@ -612,6 +625,7 @@
 
   // A play counts as a "listen" once you've actually heard 30 seconds of it (or half, for short songs).
   // Seeking ahead doesn't count as listening. Each loop of a looped song is a new listen.
+  // Skipping forward before a listen is counted is a "skip" (unless the song already had a listen, e.g. before it looped).
   let listen = { id: null, heard: 0, lastT: 0, counted: false };
   function resetListen(id) { flushTime(); listen = { id, heard: 0, lastT: 0, counted: false }; }
 
@@ -633,7 +647,7 @@
     if (listen.id !== curId) resetListen(curId);
     const dt = t - listen.lastT;
     // a big jump back to the start (loop restart) begins a fresh listen
-    if (loop && dt < -2 && t < 2 && listen.counted) { resetListen(curId); listen.lastT = t; return; }
+    if (loop && dt < -2 && t < 2 && listen.counted) { resetListen(curId); listen.lastT = t; listen.sessionCounted = true; return; }
     if (dt > 0 && dt < 1.5) {
       listen.heard += dt;
       pendTime.set(curId, (pendTime.get(curId) || 0) + dt);
@@ -663,6 +677,7 @@
     { key: 'recent', label: 'Recently listened to', sub: 'Last heard at the top' },
     { key: 'obscure', label: 'Obscure', sub: 'Not heard in the longest time at the top' },
     { key: 'neverFirst', label: 'Never listened first', sub: 'Unheard songs at the top' },
+    { key: 'stinkers', label: 'Potential Stinkers', sec: 'Skips', sub: 'Most skipped songs at the top' },
     { key: 'libNew', label: 'Newest in library first', sec: 'Other' },
     { key: 'longest', label: 'Longest first' },
     { key: 'shortest', label: 'Shortest first' },
@@ -700,6 +715,8 @@
       recent: (a, b) => (st(b).lastPlayed || 0) - (st(a).lastPlayed || 0),
       obscure: (a, b) => (st(a).lastPlayed || 0) - (st(b).lastPlayed || 0),
       neverFirst: (a, b) => ((st(a).plays || 0) > 0) - ((st(b).plays || 0) > 0) || (st(a).lastPlayed || 0) - (st(b).lastPlayed || 0),
+      // most skips first; among skipped songs, the ones you listen to least come first
+      stinkers: (a, b) => (st(b).skips || 0) - (st(a).skips || 0) || ((st(a).skips || 0) > 0 ? (st(a).plays || 0) - (st(b).plays || 0) : 0),
       libNew: (a, b) => ((songById(b).added || 0) - (songById(a).added || 0)),
       // songs whose length isn't known yet (never played) go to the bottom
       longest: (a, b) => (st(b).dur || -1) - (st(a).dur || -1),
@@ -747,6 +764,7 @@
       case 'addedNew': case 'addedOld': { const t = addedAt; return t ? 'Added ' + ago(t) : 'Added a while ago'; }
       case 'mostPlayed': case 'leastPlayed': return plural(st.plays || 0, 'listen');
       case 'recent': case 'obscure': case 'neverFirst': return st.lastPlayed ? 'Heard ' + ago(st.lastPlayed) + ' · ' + plural(st.plays || 0, 'listen') : 'Never listened';
+      case 'stinkers': return plural(st.skips || 0, 'skip') + ' · ' + plural(st.plays || 0, 'listen');
       case 'libNew': { const s = songById(id); return s && s.added ? 'In library since ' + ago(s.added) : ''; }
       case 'longest': case 'shortest': return st.dur ? fmtTime(st.dur) : 'Length unknown (play it once)';
       default: return '';
@@ -1265,6 +1283,7 @@
     statSec(panel, 'Listening');
     statRow(panel, 'Last heard', when(st.lastPlayed));
     statRow(panel, 'First heard', when(st.firstPlayed));
+    statRow(panel, 'Skipped', plural(st.skips || 0, 'time'));
     if (st.plays && st.dur) statRow(panel, 'Average heard per listen', Math.min(100, Math.round(timeOf(id) / st.plays / st.dur * 100)) + '%');
     const rank = byPlays(songs.map((x) => x.id)).indexOf(id);
     statRow(panel, 'Rank in library', rank >= 0 ? '#' + (rank + 1) + ' of ' + songs.length : 'Not ranked yet');
@@ -1362,7 +1381,7 @@
     const note = document.createElement('p');
     note.className = 'sheet-note';
     note.style.marginTop = '12px';
-    note.textContent = 'A listen counts after 30 seconds of playing (or half of a short song). Skipping ahead doesn’t count.';
+    note.textContent = 'A listen counts after 30 seconds of playing (or half of a short song). Skipping ahead doesn’t count. Moving on to the next song before a listen counts is logged as a skip (used by Potential Stinkers).';
     panel.appendChild(note);
     sheetCancel(panel, 'Done');
     showSheet();
@@ -2266,7 +2285,7 @@
           const st = statOf(s.id);
           return {
             id: s.id, name: s.name, title: s.title || null, type: s.type || s.blob.type || 'audio/mpeg', size: s.blob.size, added: s.added || null,
-            plays: st.plays || 0, lastPlayed: st.lastPlayed || null, firstPlayed: st.firstPlayed || null, dur: st.dur || null,
+            plays: st.plays || 0, skips: st.skips || 0, lastPlayed: st.lastPlayed || null, firstPlayed: st.firstPlayed || null, dur: st.dur || null,
             listenTime: Math.round(timeOf(s.id)) || 0
           };
         }),
@@ -3334,6 +3353,7 @@
 
   function next(fromEnded = false) {
     if (!order.length) return;
+    if (!fromEnded) maybeRecordSkip();
     if (fromEnded && sleepAtEnd()) { sleepFire(true); return; }
     let pos = order.indexOf(curId) + 1;
     if (pos >= order.length) {
