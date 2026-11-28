@@ -63,6 +63,13 @@
   .hright { display: flex; align-items: center; gap: 8px; flex: none; }
   .menu-btn { background: var(--panel-2); color: var(--text); border: 0; border-radius: 999px; width: 40px; height: 40px; display: grid; place-items: center; }
   .menu-btn svg { width: 22px; height: 22px; fill: currentColor; }
+  .art { width: 44px; height: 44px; border-radius: 8px; background: var(--panel-2); flex: none; margin-left: 6px; overflow: hidden; display: grid; place-items: center; }
+  .art img { width: 100%; height: 100%; object-fit: cover; display: block; -webkit-user-drag: none; }
+  .art svg { width: 22px; height: 22px; fill: var(--muted); }
+  .art.big { width: 68px; height: 68px; border-radius: 12px; margin-left: 0; }
+  .plhrow { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .plhrow h2 { margin: 0; min-width: 0; }
+  .cover-preview { display: block; width: 140px; height: 140px; border-radius: 14px; object-fit: cover; margin: 0 auto 12px; }
   .sheet-note { color: var(--muted); font-size: 14px; line-height: 1.5; margin: 0 0 8px; }
   .tabs { display: flex; gap: 6px; padding: 0 18px 10px; }
   .tabs button {
@@ -214,6 +221,7 @@
   </div>
   <input id="fileInput" class="hidden" type="file" multiple accept="audio/*,.mp3,.m4a,.aac,.wav,.flac">
   <input id="importInput" class="hidden" type="file">
+  <input id="coverInput" class="hidden" type="file" accept="image/*">
 </header>
 
 <nav class="tabs">
@@ -312,7 +320,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v19';
+  const APP_VERSION = 'v20';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -328,6 +336,7 @@
   let loop = false; // true = the current song restarts when it ends, ignoring the queue
   let tab = 'songs';
   let openPl = null;
+  let covers = new Map();  // playlist id -> cover image as a data URL
   let query = '';          // search text for whichever list is showing
   let scopeKey = '';       // which list the search text belongs to
   let recoveredFor = null;
@@ -336,12 +345,13 @@
   // ---------- storage (IndexedDB) ----------
   // NOTE: database name stays 'pocket-player' so songs imported before the rename are kept.
   const dbReady = new Promise((resolve, reject) => {
-    const req = indexedDB.open('pocket-player', 3);
+    const req = indexedDB.open('pocket-player', 4);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains('songs')) db.createObjectStore('songs', { keyPath: 'id', autoIncrement: true });
       if (!db.objectStoreNames.contains('playlists')) db.createObjectStore('playlists', { keyPath: 'id', autoIncrement: true });
       if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('covers')) db.createObjectStore('covers', { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -367,6 +377,8 @@
     songs.forEach((s) => { if (titles.has(s.id)) s.title = titles.get(s.id); });
     songs.sort((a, b) => songTitle(a).localeCompare(songTitle(b), undefined, { numeric: true, sensitivity: 'base' }));
     playlists = await dbRun('playlists', 'readonly', (s) => s.getAll());
+    const cv = await dbRun('covers', 'readonly', (s) => s.getAll());
+    covers = new Map(cv.map((c) => [c.id, c.dataUrl]));
     playlists.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
     render();
   }
@@ -415,7 +427,39 @@
     return b;
   }
 
-  function mkRow({ title, meta, current, onPick, actions = [] }) {
+  function mkArt(dataUrl, big) {
+    const d = document.createElement('div');
+    d.className = 'art' + (big ? ' big' : '');
+    if (dataUrl) {
+      const i = document.createElement('img');
+      i.src = dataUrl;
+      i.alt = '';
+      i.draggable = false;
+      d.appendChild(i);
+    } else {
+      d.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg>';
+    }
+    return d;
+  }
+
+  function dataUrlToBlob(du) {
+    const i = du.indexOf(',');
+    const type = du.slice(5, i).split(';')[0] || 'image/jpeg';
+    const bin = atob(du.slice(i + 1));
+    const u = new Uint8Array(bin.length);
+    for (let k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k);
+    return new Blob([u], { type });
+  }
+  function blobToDataUrl(b) {
+    return new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(r.result);
+      r.onerror = () => rej(r.error);
+      r.readAsDataURL(b);
+    });
+  }
+
+  function mkRow({ title, meta, current, onPick, actions = [], art }) {
     const li = document.createElement('li');
     if (current) li.className = 'current';
     const pick = document.createElement('button');
@@ -425,6 +469,11 @@
     pick.append(t);
     if (meta) { const m = document.createElement('span'); m.className = 'meta'; m.textContent = meta; pick.append(m); }
     pick.addEventListener('click', onPick);
+    if (art !== undefined) {
+      const a = mkArt(art);
+      a.addEventListener('click', onPick);
+      li.appendChild(a);
+    }
     li.appendChild(pick);
     actions.forEach((a) => li.appendChild(a));
     return li;
@@ -505,6 +554,7 @@
           title: pl.name,
           meta: plural(validIds(pl).length, 'song'),
           current: pl.id === queuePlId && curId !== null,
+          art: covers.get(pl.id) || null,
           onPick: () => { openPl = pl.id; render(); }
         }));
       }
@@ -524,9 +574,18 @@
     bar.append(
       mkBtn('pill primary', 'Play', 'Play playlist', () => playPlaylist(pl)),
       mkBtn('pill', 'Rename', null, () => renamePlaylist(pl)),
+      mkBtn('pill', 'Cover', 'Playlist cover image', () => openCoverMenu(pl)),
       mkBtn('pill', 'Delete', null, () => deletePlaylist(pl))
     );
-    head.append(back, h, bar);
+    const titleRow = document.createElement('div');
+    titleRow.className = 'plhrow';
+    if (covers.has(pl.id)) {
+      const big = mkArt(covers.get(pl.id), true);
+      big.addEventListener('click', () => openCoverMenu(pl));
+      titleRow.appendChild(big);
+    }
+    titleRow.appendChild(h);
+    head.append(back, titleRow, bar);
     if (!ids.length) {
       empty.innerHTML = '<strong>This playlist is empty.</strong><br>Go to <strong>Songs</strong> and tap the <strong>+</strong> next to a song to add it here.';
       empty.classList.remove('hidden');
@@ -769,6 +828,85 @@
     } catch { $('#storage').textContent = APP_VERSION; }
   }
 
+  // ---------- playlist cover images ----------
+  let coverTarget = null;
+
+  // centre-crop to a square and shrink, so covers stay small and look right on the lock screen
+  async function makeCover(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((res, rej) => {
+        const i = new Image();
+        i.onload = () => res(i);
+        i.onerror = () => rej(new Error('decode'));
+        i.src = url;
+      });
+      const w = img.naturalWidth, h = img.naturalHeight;
+      if (!w || !h) throw new Error('empty');
+      const side = Math.min(w, h);
+      const size = Math.min(512, side);
+      const c = document.createElement('canvas');
+      c.width = size; c.height = size;
+      c.getContext('2d').drawImage(img, (w - side) / 2, (h - side) / 2, side, side, 0, 0, size, size);
+      return c.toDataURL('image/jpeg', 0.85);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  const refreshSessionMeta = () => {
+    const cs = curId !== null ? songById(curId) : null;
+    if (cs) setSessionMeta(cs);
+  };
+
+  async function storeCover(plId, dataUrl) {
+    await dbRun('covers', 'readwrite', (s) => s.put({ id: plId, dataUrl }));
+    covers.set(plId, dataUrl);
+  }
+
+  async function setCover(pl, file) {
+    try {
+      const dataUrl = await makeCover(file);
+      await storeCover(pl.id, dataUrl);
+      if (queuePlId === pl.id) refreshSessionMeta();
+      render();
+      toast('Cover updated');
+    } catch {
+      toast('Could not use that image');
+    }
+  }
+
+  async function removeCover(pl) {
+    await dbRun('covers', 'readwrite', (s) => s.delete(pl.id));
+    covers.delete(pl.id);
+    if (queuePlId === pl.id) refreshSessionMeta();
+    render();
+    toast('Cover removed');
+  }
+
+  function openCoverMenu(pl) {
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'Cover for "' + pl.name + '"';
+    panel.appendChild(h);
+    if (covers.has(pl.id)) {
+      const img = document.createElement('img');
+      img.className = 'cover-preview';
+      img.alt = '';
+      img.src = covers.get(pl.id);
+      panel.appendChild(img);
+    }
+    sheetOpt(panel, covers.has(pl.id) ? 'Choose a different image\u2026' : 'Choose image\u2026', () => {
+      closeSheet();
+      coverTarget = pl.id;
+      $('#coverInput').click();
+    });
+    if (covers.has(pl.id)) sheetOpt(panel, 'Remove image', () => { closeSheet(); removeCover(pl); }, true);
+    sheetCancel(panel, 'Cancel');
+    $('#sheet').classList.remove('hidden');
+  }
+
   // ---------- main menu, export + import ----------
   // Backup file layout: 8-byte tag "OXLSPBK1", 4-byte little-endian header length, JSON header
   // (songs with sizes, playlists with song ids), then every song's audio bytes back to back.
@@ -825,19 +963,33 @@
         try { await s.blob.slice(0, 1).arrayBuffer(); good.push(s); } catch { unreadable++; }
       }
       const goodIds = new Set(good.map((s) => s.id));
+      const coverBlobs = [];
+      const plHeaders = playlists.map((p) => {
+        const entry = { name: p.name, songIds: p.songIds.filter((id) => goodIds.has(id)) };
+        const du = covers.get(p.id);
+        if (du) {
+          try {
+            const b = dataUrlToBlob(du);
+            entry.coverType = b.type;
+            entry.coverSize = b.size;
+            coverBlobs.push(b);
+          } catch { /* skip a cover that cannot be read */ }
+        }
+        return entry;
+      });
       const header = {
         app: 'OXLSP',
         version: 1,
         exported: new Date().toISOString(),
         songs: good.map((s) => ({ id: s.id, name: s.name, title: s.title || null, type: s.type || s.blob.type || 'audio/mpeg', size: s.blob.size, added: s.added || null })),
-        playlists: playlists.map((p) => ({ name: p.name, songIds: p.songIds.filter((id) => goodIds.has(id)) }))
+        playlists: plHeaders
       };
       const hbytes = new TextEncoder().encode(JSON.stringify(header));
       const lenBuf = new Uint8Array(4);
       new DataView(lenBuf.buffer).setUint32(0, hbytes.length, true);
-      const blob = new Blob([new TextEncoder().encode(BACKUP_MAGIC), lenBuf, hbytes, ...good.map((s) => s.blob)], { type: 'application/octet-stream' });
+      const blob = new Blob([new TextEncoder().encode(BACKUP_MAGIC), lenBuf, hbytes, ...good.map((s) => s.blob), ...coverBlobs], { type: 'application/octet-stream' });
       const file = new File([blob], 'OXLSP-backup-' + new Date().toISOString().slice(0, 10) + '.oxlsp', { type: 'application/octet-stream' });
-      let info = plural(good.length, 'song') + ' and ' + plural(playlists.length, 'playlist') + ', ' + fmtSize(file.size) + '.';
+      let info = plural(good.length, 'song') + ' and ' + plural(playlists.length, 'playlist') + (coverBlobs.length ? ' (' + plural(coverBlobs.length, 'cover image') + ')' : '') + ', ' + fmtSize(file.size) + '.';
       if (unreadable) info += ' ' + plural(unreadable, 'song') + ' could not be read and ' + (unreadable === 1 ? 'was' : 'were') + ' left out.';
       showExportReady(file, info);
     } catch (err) {
@@ -932,10 +1084,15 @@
       await loadAll();
       const byName = new Map(playlists.map((p) => [p.name, p]));
       let plNew = 0, plMerged = 0;
+      let coversAdded = 0;
       for (const p of (Array.isArray(header.playlists) ? header.playlists : [])) {
         const ids = (p.songIds || []).map((i) => idMap.get(i)).filter((i) => i !== undefined);
+        const cStart = off;
+        if (p.coverSize) off += p.coverSize;
         const existing = byName.get(p.name);
+        let plId;
         if (existing) {
+          plId = existing.id;
           const fresh = ids.filter((id) => !existing.songIds.includes(id));
           if (fresh.length) {
             existing.songIds = [...existing.songIds, ...fresh];
@@ -946,7 +1103,16 @@
         } else {
           const id = await dbRun('playlists', 'readwrite', (s) => s.add({ name: p.name, songIds: ids }));
           byName.set(p.name, { id, name: p.name, songIds: ids });
+          plId = id;
           plNew++;
+        }
+        // keep the cover you already have on a merged playlist; otherwise use the imported one
+        if (p.coverSize && !covers.has(plId)) {
+          try {
+            const du = await blobToDataUrl(file.slice(cStart, cStart + p.coverSize, p.coverType || 'image/jpeg'));
+            await storeCover(plId, du);
+            coversAdded++;
+          } catch { /* ignore a bad cover */ }
         }
       }
       await loadAll();
@@ -954,6 +1120,7 @@
       if (skipped) msg += ' (' + skipped + ' already there)';
       msg += ', ' + plural(plNew, 'new playlist');
       if (plMerged) msg += ', ' + plMerged + ' merged';
+      if (coversAdded) msg += ', ' + plural(coversAdded, 'cover');
       if (failed) msg += '. ' + failed + ' failed (storage full?)';
       toast(msg);
     } catch (err) {
@@ -988,6 +1155,8 @@
   async function deletePlaylist(pl) {
     if (!confirm('Delete the playlist "' + pl.name + '"? Your songs stay in the library.')) return;
     await dbRun('playlists', 'readwrite', (s) => s.delete(pl.id));
+    try { await dbRun('covers', 'readwrite', (s) => s.delete(pl.id)); } catch { /* ignore */ }
+    covers.delete(pl.id);
     if (queuePlId === pl.id) {
       queuePlId = null;
       const cs = curId !== null ? songById(curId) : null;
@@ -1626,7 +1795,9 @@
       title: songTitle(s),
       artist: queuePlId !== null ? queueName : 'OXLSP',
       album: queueName,
-      artwork: [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }]
+      artwork: (queuePlId !== null && covers.has(queuePlId))
+        ? [{ src: covers.get(queuePlId), sizes: '512x512', type: 'image/jpeg' }]
+        : [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }]
     });
   }
   function updatePosition() {
@@ -1660,6 +1831,12 @@
   // ---------- buttons ----------
   $('#addBtn').addEventListener('click', () => $('#fileInput').click());
   $('#menuBtn').addEventListener('click', openMainMenu);
+  $('#coverInput').addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    const pl = playlists.find((p) => p.id === coverTarget);
+    if (f && pl) setCover(pl, f);
+  });
   $('#search').addEventListener('input', (e) => { query = e.target.value; renderList(); });
   $('#search').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
   $('#importInput').addEventListener('change', (e) => {
