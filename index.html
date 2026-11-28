@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>OXLSP</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
@@ -22,7 +22,8 @@
     --accent-ink: #0a0612;
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   }
-  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  /* touch-action: manipulation turns off double-tap zoom everywhere (rows that set their own touch-action keep it) */
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
   html { height: 100%; margin: 0; background: var(--panel); overflow: hidden; overscroll-behavior: none; }
   body {
     margin: 0;
@@ -52,6 +53,10 @@
     font-weight: 600;
     font-family: inherit;
   }
+  .hright { display: flex; align-items: center; gap: 8px; }
+  .menu-btn { background: var(--panel-2); color: var(--text); border: 0; border-radius: 999px; width: 40px; height: 40px; display: grid; place-items: center; }
+  .menu-btn svg { width: 22px; height: 22px; fill: currentColor; }
+  .sheet-note { color: var(--muted); font-size: 14px; line-height: 1.5; margin: 0 0 8px; }
   .tabs { display: flex; gap: 6px; padding: 0 18px 10px; }
   .tabs button {
     flex: 1;
@@ -193,8 +198,14 @@
 
 <header>
   <h1>OXLSP</h1>
-  <button class="add-btn" id="addBtn" type="button">Add songs</button>
+  <div class="hright">
+    <button class="add-btn" id="addBtn" type="button">Add songs</button>
+    <button class="menu-btn" id="menuBtn" type="button" aria-label="Menu">
+      <svg viewBox="0 0 24 24"><path d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg>
+    </button>
+  </div>
   <input id="fileInput" class="hidden" type="file" multiple accept="audio/*,.mp3,.m4a,.aac,.wav,.flac">
+  <input id="importInput" class="hidden" type="file">
 </header>
 
 <nav class="tabs">
@@ -294,7 +305,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v16';
+  const APP_VERSION = 'v17';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -316,11 +327,12 @@
   // ---------- storage (IndexedDB) ----------
   // NOTE: database name stays 'pocket-player' so songs imported before the rename are kept.
   const dbReady = new Promise((resolve, reject) => {
-    const req = indexedDB.open('pocket-player', 2);
+    const req = indexedDB.open('pocket-player', 3);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains('songs')) db.createObjectStore('songs', { keyPath: 'id', autoIncrement: true });
       if (!db.objectStoreNames.contains('playlists')) db.createObjectStore('playlists', { keyPath: 'id', autoIncrement: true });
+      if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -339,6 +351,11 @@
 
   async function loadAll() {
     songs = await dbRun('songs', 'readonly', (s) => s.getAll());
+    // Renamed titles are kept in their own store. Re-saving a song record would rewrite its audio blob,
+    // which is what used to break playback after a rename.
+    const metas = await dbRun('meta', 'readonly', (s) => s.getAll());
+    const titles = new Map(metas.map((m) => [m.id, m.title]));
+    songs.forEach((s) => { if (titles.has(s.id)) s.title = titles.get(s.id); });
     songs.sort((a, b) => songTitle(a).localeCompare(songTitle(b), undefined, { numeric: true, sensitivity: 'base' }));
     playlists = await dbRun('playlists', 'readonly', (s) => s.getAll());
     playlists.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
@@ -684,8 +701,8 @@
   async function renameSong(s) {
     const name = (prompt('Rename song', songTitle(s)) || '').trim();
     if (!name || name === songTitle(s)) return;
+    await dbRun('meta', 'readwrite', (st) => st.put({ id: s.id, title: name }));
     s.title = name;
-    await dbRun('songs', 'readwrite', (st) => st.put(s));
     if (s.id === curId) { $('#now').textContent = name; setSessionMeta(s); }
     await loadAll();
   }
@@ -706,6 +723,199 @@
       const e = await navigator.storage.estimate();
       $('#storage').textContent = APP_VERSION + ' \u00b7 Using ' + fmtSize(e.usage || 0);
     } catch { $('#storage').textContent = APP_VERSION; }
+  }
+
+  // ---------- main menu, export + import ----------
+  // Backup file layout: 8-byte tag "OXLSPBK1", 4-byte little-endian header length, JSON header
+  // (songs with sizes, playlists with song ids), then every song's audio bytes back to back.
+  const BACKUP_MAGIC = 'OXLSPBK1';
+  let ioBusy = false;
+
+  function sheetOpt(panel, text, fn, danger) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'opt';
+    const label = document.createElement('span');
+    label.textContent = text;
+    if (danger) label.style.color = '#ff7a9c';
+    b.appendChild(label);
+    b.addEventListener('click', fn);
+    panel.appendChild(b);
+  }
+  function sheetCancel(panel, text) {
+    const done = document.createElement('button');
+    done.type = 'button';
+    done.className = 'pill done';
+    done.textContent = text || 'Cancel';
+    done.addEventListener('click', closeSheet);
+    panel.appendChild(done);
+  }
+
+  function openMainMenu() {
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'Library';
+    panel.appendChild(h);
+    sheetOpt(panel, 'Export library & playlists', () => { closeSheet(); exportLibrary(); });
+    sheetOpt(panel, 'Import library & playlists', () => {
+      closeSheet();
+      if (ioBusy) { toast('Please wait, still working...'); return; }
+      $('#importInput').click();
+    });
+    sheetCancel(panel, 'Cancel');
+    $('#sheet').classList.remove('hidden');
+  }
+
+  async function exportLibrary() {
+    if (ioBusy) { toast('Please wait, still working...'); return; }
+    if (!songs.length && !playlists.length) { toast('Nothing to export yet'); return; }
+    ioBusy = true;
+    try {
+      toast('Preparing backup...');
+      // make sure every song can actually be read before packing it
+      const good = [];
+      let unreadable = 0;
+      for (const s of songs) {
+        try { await s.blob.slice(0, 1).arrayBuffer(); good.push(s); } catch { unreadable++; }
+      }
+      const goodIds = new Set(good.map((s) => s.id));
+      const header = {
+        app: 'OXLSP',
+        version: 1,
+        exported: new Date().toISOString(),
+        songs: good.map((s) => ({ id: s.id, name: s.name, title: s.title || null, type: s.type || s.blob.type || 'audio/mpeg', size: s.blob.size, added: s.added || null })),
+        playlists: playlists.map((p) => ({ name: p.name, songIds: p.songIds.filter((id) => goodIds.has(id)) }))
+      };
+      const hbytes = new TextEncoder().encode(JSON.stringify(header));
+      const lenBuf = new Uint8Array(4);
+      new DataView(lenBuf.buffer).setUint32(0, hbytes.length, true);
+      const blob = new Blob([new TextEncoder().encode(BACKUP_MAGIC), lenBuf, hbytes, ...good.map((s) => s.blob)], { type: 'application/octet-stream' });
+      const file = new File([blob], 'OXLSP-backup-' + new Date().toISOString().slice(0, 10) + '.oxlsp', { type: 'application/octet-stream' });
+      let info = plural(good.length, 'song') + ' and ' + plural(playlists.length, 'playlist') + ', ' + fmtSize(file.size) + '.';
+      if (unreadable) info += ' ' + plural(unreadable, 'song') + ' could not be read and ' + (unreadable === 1 ? 'was' : 'were') + ' left out.';
+      showExportReady(file, info);
+    } catch (err) {
+      toast('Export failed: ' + ((err && err.message) || 'unknown error'));
+    } finally {
+      ioBusy = false;
+    }
+  }
+
+  // Saving needs a fresh tap (iOS refuses to open the share sheet after a long wait), hence this extra step.
+  function showExportReady(file, info) {
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'Backup ready';
+    const p = document.createElement('p');
+    p.className = 'sheet-note';
+    p.textContent = info + ' Choose where to save it, for example a flash drive in the Files app.';
+    const save = document.createElement('button');
+    save.type = 'button';
+    save.className = 'pill primary done';
+    save.textContent = 'Save backup\u2026';
+    save.addEventListener('click', () => { closeSheet(); saveBackup(file); });
+    panel.append(h, p, save);
+    sheetCancel(panel, 'Cancel');
+    $('#sheet').classList.remove('hidden');
+  }
+
+  async function saveBackup(file) {
+    if (window.showSaveFilePicker) {
+      try {
+        const handle = await window.showSaveFilePicker({ suggestedName: file.name, types: [{ description: 'OXLSP backup', accept: { 'application/octet-stream': ['.oxlsp'] } }] });
+        const w = await handle.createWritable();
+        await w.write(file);
+        await w.close();
+        toast('Backup saved');
+        return;
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+      }
+    }
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: file.name });
+        return;
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+      }
+    }
+    const url = URL.createObjectURL(file);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = file.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 120000);
+    toast('Backup downloaded');
+  }
+
+  async function importLibrary(file) {
+    if (ioBusy) { toast('Please wait, still working...'); return; }
+    ioBusy = true;
+    try {
+      const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+      const tag = String.fromCharCode(...head.slice(0, 8));
+      if (head.length < 12 || tag !== BACKUP_MAGIC) { toast('That is not an OXLSP backup file'); return; }
+      const hlen = new DataView(head.buffer).getUint32(8, true);
+      const header = JSON.parse(await file.slice(12, 12 + hlen).text());
+      const list = Array.isArray(header.songs) ? header.songs : [];
+      let off = 12 + hlen;
+      const known = songs.map((s) => ({ id: s.id, name: s.name, size: s.size }));
+      const idMap = new Map();
+      let added = 0, skipped = 0, failed = 0;
+      for (let k = 0; k < list.length; k++) {
+        const m = list[k];
+        const start = off;
+        off += m.size;
+        toast('Importing song ' + (k + 1) + ' of ' + list.length + '...');
+        const dup = known.find((x) => x.name === m.name && x.size === m.size);
+        if (dup) { idMap.set(m.id, dup.id); skipped++; continue; }
+        try {
+          const type = m.type || 'audio/mpeg';
+          const blob = new Blob([file.slice(start, start + m.size)], { type });
+          const id = await dbRun('songs', 'readwrite', (st) => st.add({ name: m.name, size: m.size, type, blob, added: m.added || Date.now() }));
+          if (m.title) await dbRun('meta', 'readwrite', (st) => st.put({ id, title: m.title }));
+          idMap.set(m.id, id);
+          known.push({ id, name: m.name, size: m.size });
+          added++;
+        } catch { failed++; }
+      }
+      await loadAll();
+      const byName = new Map(playlists.map((p) => [p.name, p]));
+      let plNew = 0, plMerged = 0;
+      for (const p of (Array.isArray(header.playlists) ? header.playlists : [])) {
+        const ids = (p.songIds || []).map((i) => idMap.get(i)).filter((i) => i !== undefined);
+        const existing = byName.get(p.name);
+        if (existing) {
+          const fresh = ids.filter((id) => !existing.songIds.includes(id));
+          if (fresh.length) {
+            existing.songIds = [...existing.songIds, ...fresh];
+            await savePlaylist(existing);
+            refreshQueue(existing);
+          }
+          plMerged++;
+        } else {
+          const id = await dbRun('playlists', 'readwrite', (s) => s.add({ name: p.name, songIds: ids }));
+          byName.set(p.name, { id, name: p.name, songIds: ids });
+          plNew++;
+        }
+      }
+      await loadAll();
+      let msg = 'Imported ' + plural(added, 'song');
+      if (skipped) msg += ' (' + skipped + ' already there)';
+      msg += ', ' + plural(plNew, 'new playlist');
+      if (plMerged) msg += ', ' + plMerged + ' merged';
+      if (failed) msg += '. ' + failed + ' failed (storage full?)';
+      toast(msg);
+    } catch (err) {
+      toast('Could not read that file');
+    } finally {
+      ioBusy = false;
+    }
   }
 
   // ---------- playlists ----------
@@ -1219,6 +1429,7 @@
     queue = queue.filter((id) => id !== s.id);
     rebuildOrder();
     await dbRun('songs', 'readwrite', (st) => st.delete(s.id));
+    try { await dbRun('meta', 'readwrite', (st) => st.delete(s.id)); } catch { /* ignore */ }
     for (const pl of playlists) {
       if (pl.songIds.includes(s.id)) {
         pl.songIds = pl.songIds.filter((id) => id !== s.id);
@@ -1403,6 +1614,14 @@
 
   // ---------- buttons ----------
   $('#addBtn').addEventListener('click', () => $('#fileInput').click());
+  $('#menuBtn').addEventListener('click', openMainMenu);
+  $('#importInput').addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (f) importLibrary(f);
+  });
+  // no pinch zoom on iOS
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach((ev) => document.addEventListener(ev, (e) => e.preventDefault()));
   $('#fileInput').addEventListener('change', (e) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
