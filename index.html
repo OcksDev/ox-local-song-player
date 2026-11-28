@@ -77,6 +77,16 @@
   .sortbtn { background: var(--panel); color: var(--muted); border: 0; border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 13px; font-weight: 600; }
   .sortbtn b { color: var(--accent); font-weight: 600; }
   #sheet .opt .sub { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .statrow { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 9px 10px; border-radius: 10px; font-size: 15px; width: 100%; background: none; border: 0; color: var(--text); font-family: inherit; text-align: left; }
+  .statrow .k { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .statrow .v { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .statrow .v small { display: block; font-weight: 400; font-size: 12px; color: var(--muted); }
+  .statrow.link .k { color: var(--text); }
+  .statrow.link:active { background: var(--panel-2); }
+  .stathero { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 4px 0 6px; }
+  .stathero div { background: var(--panel-2); border-radius: 12px; padding: 10px 6px; text-align: center; }
+  .stathero b { display: block; font-size: 20px; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .stathero span { font-size: 11px; color: var(--muted); }
   #sheet .sheet-sec { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin: 12px 10px 4px; }
   .cover-preview { display: block; width: 140px; height: 140px; border-radius: 14px; object-fit: cover; margin: 0 auto 12px; }
   .sheet-note { color: var(--muted); font-size: 14px; line-height: 1.5; margin: 0 0 8px; }
@@ -370,7 +380,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v26';
+  const APP_VERSION = 'v27';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -441,15 +451,17 @@
   const savePlaylist = (pl) => dbRun('playlists', 'readwrite', (s) => s.put(pl));
 
   // ---------- listening stats ----------
-  const statOf = (id) => stats.get(id) || { id, plays: 0, lastPlayed: 0, firstPlayed: 0, dur: 0 };
+  const statOf = (id) => stats.get(id) || { id, plays: 0, lastPlayed: 0, firstPlayed: 0, dur: 0, time: 0 };
+  // includes listening time not saved yet, so the stats viewers are always current
+  const timeOf = (id) => (statOf(id).time || 0) + (pendTime.get(id) || 0);
   async function putStat(st) {
     stats.set(st.id, st);
     try { await dbRun('stats', 'readwrite', (s) => s.put(st)); } catch { /* ignore */ }
   }
   // Importing a backup: keep the bigger numbers, so re-importing your own backup never double-counts.
   async function mergeStat(id, m) {
-    const plays = Number(m.plays) || 0, last = Number(m.lastPlayed) || 0, first = Number(m.firstPlayed) || 0, dur = Number(m.dur) || 0;
-    if (!plays && !last && !first && !dur) return;
+    const plays = Number(m.plays) || 0, last = Number(m.lastPlayed) || 0, first = Number(m.firstPlayed) || 0, dur = Number(m.dur) || 0, time = Number(m.listenTime) || 0;
+    if (!plays && !last && !first && !dur && !time) return;
     const cur = statOf(id);
     const firsts = [cur.firstPlayed, first].filter((x) => x > 0);
     await putStat({
@@ -457,7 +469,8 @@
       plays: Math.max(cur.plays || 0, plays),
       lastPlayed: Math.max(cur.lastPlayed || 0, last),
       firstPlayed: firsts.length ? Math.min(...firsts) : 0,
-      dur: cur.dur || dur
+      dur: cur.dur || dur,
+      time: Math.max(cur.time || 0, time)
     });
   }
   async function recordListen(id) {
@@ -478,14 +491,31 @@
   // A play counts as a "listen" once you've actually heard 30 seconds of it (or half, for short songs).
   // Seeking ahead doesn't count as listening. Each loop of a looped song is a new listen.
   let listen = { id: null, heard: 0, lastT: 0, counted: false };
-  function resetListen(id) { listen = { id, heard: 0, lastT: 0, counted: false }; }
+  function resetListen(id) { flushTime(); listen = { id, heard: 0, lastT: 0, counted: false }; }
+
+  // Seconds actually heard per song. Collected in memory and saved now and then, not on every tick.
+  const pendTime = new Map();
+  function flushTime() {
+    for (const [id, sec] of pendTime) {
+      if (sec < 0.5 || !songById(id)) continue;
+      const st = statOf(id);
+      putStat({ ...st, time: (st.time || 0) + sec });
+    }
+    pendTime.clear();
+  }
+  setInterval(flushTime, 20000);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flushTime(); });
+  window.addEventListener('pagehide', flushTime);
   function trackListen(t, d) {
     if (curId === null) return;
     if (listen.id !== curId) resetListen(curId);
     const dt = t - listen.lastT;
     // a big jump back to the start (loop restart) begins a fresh listen
     if (loop && dt < -2 && t < 2 && listen.counted) { resetListen(curId); listen.lastT = t; return; }
-    if (dt > 0 && dt < 1.5) listen.heard += dt;
+    if (dt > 0 && dt < 1.5) {
+      listen.heard += dt;
+      pendTime.set(curId, (pendTime.get(curId) || 0) + dt);
+    }
     listen.lastT = t;
     const need = isFinite(d) && d > 0 ? Math.min(30, d * 0.5) : 30;
     if (!listen.counted && listen.heard >= need) {
@@ -694,6 +724,203 @@
       el.classList.add('closing');
       toastHideTimer = setTimeout(() => { el.classList.add('hidden'); el.classList.remove('closing'); }, reduceMotion() ? 0 : 200);
     }, 2800);
+  }
+
+  // ---------- stats viewers ----------
+  // open a new sheet once the closing one has slid away
+  const afterSheet = (fn) => setTimeout(fn, reduceMotion() ? 0 : 260);
+  const fmtLong = (sec) => {
+    sec = Math.round(sec || 0);
+    if (sec < 60) return sec + 's';
+    const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+    if (d) return d + 'd ' + h + 'h';
+    if (h) return h + 'h ' + m + 'm';
+    return m + 'm ' + (sec % 60) + 's';
+  };
+  const fmtDate = (t) => new Date(t).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  const when = (t) => (t ? { v: ago(t), small: fmtDate(t) } : { v: 'Never' });
+  const sumKnownLength = (ids) => {
+    let total = 0, unknown = 0;
+    ids.forEach((id) => { const d = statOf(id).dur; if (d) total += d; else unknown++; });
+    return { v: total ? fmtLong(total) : '—', small: unknown ? plural(unknown, 'song') + ' not measured yet' : '' };
+  };
+
+  function statsPanel(title) {
+    flushTime();
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = title;
+    panel.appendChild(h);
+    return panel;
+  }
+  function statHero(panel, items) {
+    const g = document.createElement('div');
+    g.className = 'stathero';
+    for (const [v, k] of items) {
+      const d = document.createElement('div');
+      const b = document.createElement('b'); b.textContent = v;
+      const sp = document.createElement('span'); sp.textContent = k;
+      d.append(b, sp);
+      g.appendChild(d);
+    }
+    panel.appendChild(g);
+  }
+  function statSec(panel, text) {
+    const sec = document.createElement('div');
+    sec.className = 'sheet-sec';
+    sec.textContent = text;
+    panel.appendChild(sec);
+  }
+  // val can be a string or { v, small }; onTap makes the row a link
+  function statRow(panel, key, val, onTap) {
+    const r = document.createElement(onTap ? 'button' : 'div');
+    r.className = 'statrow' + (onTap ? ' link' : '');
+    if (onTap) { r.type = 'button'; r.addEventListener('click', onTap); }
+    const k = document.createElement('span'); k.className = 'k'; k.textContent = key;
+    const v = document.createElement('span'); v.className = 'v';
+    const o = typeof val === 'object' && val ? val : { v: val };
+    v.textContent = o.v;
+    if (o.small) { const sm = document.createElement('small'); sm.textContent = o.small; v.appendChild(sm); }
+    r.append(k, v);
+    panel.appendChild(r);
+  }
+  const songLink = (id, back) => () => openSongStats(id, back);
+  // a ranked list of songs; empty lists say so instead of vanishing
+  function songList(panel, title, ids, valFn, back, emptyText) {
+    statSec(panel, title);
+    if (!ids.length) { statRow(panel, emptyText || 'Nothing yet', ''); return; }
+    ids.forEach((id, i) => statRow(panel, (i + 1) + '. ' + songTitle(songById(id)), valFn(id), songLink(id, back)));
+  }
+  const byPlays = (ids) => ids.filter((id) => statOf(id).plays > 0)
+    .sort((a, b) => statOf(b).plays - statOf(a).plays || timeOf(b) - timeOf(a));
+  const byRecent = (ids) => ids.filter((id) => statOf(id).lastPlayed > 0)
+    .sort((a, b) => statOf(b).lastPlayed - statOf(a).lastPlayed);
+  function backButton(panel, back) {
+    if (!back) return sheetCancel(panel, 'Done');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pill done';
+    b.textContent = '‹ Back';
+    b.addEventListener('click', back);
+    panel.appendChild(b);
+  }
+
+  // back = how to return to the list this song was opened from (or nothing)
+  function openSongStats(id, back) {
+    const s = songById(id);
+    if (!s) return;
+    const st = statOf(id);
+    const panel = statsPanel(songTitle(s));
+    statHero(panel, [
+      [String(st.plays || 0), st.plays === 1 ? 'listen' : 'listens'],
+      [fmtLong(timeOf(id)), 'listened'],
+      [st.dur ? fmtTime(st.dur) : '—', 'length']
+    ]);
+    statSec(panel, 'Listening');
+    statRow(panel, 'Last heard', when(st.lastPlayed));
+    statRow(panel, 'First heard', when(st.firstPlayed));
+    if (st.plays && st.dur) statRow(panel, 'Average heard per listen', Math.min(100, Math.round(timeOf(id) / st.plays / st.dur * 100)) + '%');
+    const rank = byPlays(songs.map((x) => x.id)).indexOf(id);
+    statRow(panel, 'Rank in library', rank >= 0 ? '#' + (rank + 1) + ' of ' + songs.length : 'Not ranked yet');
+    statSec(panel, 'File');
+    statRow(panel, 'In library since', s.added ? when(s.added) : 'Unknown');
+    statRow(panel, 'Size', fmtSize(s.size));
+    statRow(panel, 'Format', (s.name.split('.').pop() || '').toUpperCase() || '—');
+    const inPl = playlists.filter((p) => p.songIds.includes(id));
+    statSec(panel, inPl.length ? 'In ' + plural(inPl.length, 'playlist') : 'Playlists');
+    if (!inPl.length) statRow(panel, 'Not in any playlist', '');
+    inPl.forEach((p) => {
+      const t = addedMap(p)[id];
+      statRow(panel, p.name, t ? { v: 'Added ' + ago(t), small: fmtDate(t) } : 'Added a while ago', () => openPlaylistStats(p, () => openSongStats(id, back)));
+    });
+    backButton(panel, back);
+    showSheet();
+  }
+
+  function openPlaylistStats(pl, back) {
+    const ids = validIds(pl);
+    const panel = statsPanel(pl.name);
+    const self = () => openPlaylistStats(pl, back);
+    const plays = ids.reduce((n, id) => n + (statOf(id).plays || 0), 0);
+    const time = ids.reduce((n, id) => n + timeOf(id), 0);
+    const heard = ids.filter((id) => statOf(id).plays > 0).length;
+    statHero(panel, [
+      [String(ids.length), ids.length === 1 ? 'song' : 'songs'],
+      [String(plays), plays === 1 ? 'listen' : 'listens'],
+      [fmtLong(time), 'listened']
+    ]);
+    statSec(panel, 'Overview');
+    statRow(panel, 'Total length', sumKnownLength(ids));
+    statRow(panel, 'Songs heard at least once', ids.length ? heard + ' of ' + ids.length + ' (' + Math.round(heard / ids.length * 100) + '%)' : '—');
+    statRow(panel, 'Average listens per song', ids.length ? (plays / ids.length).toFixed(1) : '—');
+    const recent = byRecent(ids);
+    statRow(panel, 'Last song heard', recent.length ? { v: ago(statOf(recent[0]).lastPlayed), small: songTitle(songById(recent[0])) } : 'Never');
+    if (pl.createdAt) statRow(panel, 'Created', when(pl.createdAt));
+    const adds = ids.map((id) => addedMap(pl)[id]).filter(Boolean);
+    if (adds.length) statRow(panel, 'Last song added', when(Math.max(...adds)));
+    statRow(panel, 'Sort', sortInfo(plSort(pl)).label);
+    statRow(panel, 'Storage', fmtSize(ids.reduce((n, id) => n + (songById(id).size || 0), 0)));
+    songList(panel, 'Most listened', byPlays(ids).slice(0, 5), (id) => plural(statOf(id).plays, 'listen'), self, 'No listens yet');
+    songList(panel, 'Recently heard', recent.slice(0, 5), (id) => ago(statOf(id).lastPlayed), self, 'No listens yet');
+    const never = ids.filter((id) => !statOf(id).plays);
+    if (never.length) songList(panel, 'Never listened (' + never.length + ')', never.slice(0, 5), () => '', self);
+    const note = document.createElement('p');
+    note.className = 'sheet-note';
+    note.style.marginTop = '12px';
+    note.textContent = 'Listens count everywhere a song is played, not just from this playlist.';
+    panel.appendChild(note);
+    backButton(panel, back);
+    showSheet();
+  }
+
+  function openLibraryStats() {
+    const ids = songs.map((s) => s.id);
+    const panel = statsPanel('Listening stats');
+    const self = () => openLibraryStats();
+    const plays = ids.reduce((n, id) => n + (statOf(id).plays || 0), 0);
+    const time = ids.reduce((n, id) => n + timeOf(id), 0);
+    const heard = ids.filter((id) => statOf(id).plays > 0).length;
+    statHero(panel, [
+      [String(plays), plays === 1 ? 'listen' : 'listens'],
+      [fmtLong(time), 'listened'],
+      [String(heard), heard === 1 ? 'song heard' : 'songs heard']
+    ]);
+    statSec(panel, 'Library');
+    statRow(panel, 'Songs', String(songs.length));
+    statRow(panel, 'Playlists', String(playlists.length));
+    statRow(panel, 'Total length', sumKnownLength(ids));
+    statRow(panel, 'Storage used by songs', fmtSize(songs.reduce((n, s) => n + (s.size || 0), 0)));
+    statRow(panel, 'Never listened', ids.length ? (ids.length - heard) + ' of ' + ids.length : '—');
+    statSec(panel, 'Listening');
+    const firsts = ids.map((id) => statOf(id).firstPlayed).filter(Boolean);
+    const since = firsts.length ? Math.min(...firsts) : 0;
+    statRow(panel, 'Counting since', since ? when(since) : 'Your first listen');
+    if (since) {
+      const days = Math.max(1, (Date.now() - since) / 86400000);
+      statRow(panel, 'Average per day', { v: fmtLong(time / days), small: (plays / days).toFixed(1) + ' listens' });
+    }
+    statRow(panel, 'Average listens per song', ids.length ? (plays / ids.length).toFixed(1) : '—');
+    const recent = byRecent(ids);
+    statRow(panel, 'Last heard', recent.length ? { v: ago(statOf(recent[0]).lastPlayed), small: songTitle(songById(recent[0])) } : 'Never');
+    songList(panel, 'Top songs', byPlays(ids).slice(0, 10), (id) => ({ v: plural(statOf(id).plays, 'listen'), small: fmtLong(timeOf(id)) }), self, 'No listens yet');
+    songList(panel, 'Most time listened', ids.filter((id) => timeOf(id) >= 1).sort((a, b) => timeOf(b) - timeOf(a)).slice(0, 5), (id) => fmtLong(timeOf(id)), self, 'No listening time yet');
+    songList(panel, 'Recently heard', recent.slice(0, 5), (id) => ago(statOf(id).lastPlayed), self, 'No listens yet');
+    // playlists ranked by the listens of the songs in them
+    statSec(panel, 'Top playlists');
+    const plRank = playlists.map((p) => {
+      const pids = validIds(p);
+      return { p, plays: pids.reduce((n, id) => n + (statOf(id).plays || 0), 0), time: pids.reduce((n, id) => n + timeOf(id), 0) };
+    }).filter((x) => x.plays > 0).sort((a, b) => b.plays - a.plays || b.time - a.time).slice(0, 5);
+    if (!plRank.length) statRow(panel, playlists.length ? 'No listens yet' : 'No playlists yet', '');
+    plRank.forEach((x, i) => statRow(panel, (i + 1) + '. ' + x.p.name, { v: plural(x.plays, 'listen'), small: fmtLong(x.time) }, () => openPlaylistStats(x.p, self)));
+    const note = document.createElement('p');
+    note.className = 'sheet-note';
+    note.style.marginTop = '12px';
+    note.textContent = 'A listen counts after 30 seconds of playing (or half of a short song). Skipping ahead doesn’t count.';
+    panel.appendChild(note);
+    sheetCancel(panel, 'Done');
+    showSheet();
   }
 
   // ---------- rendering ----------
@@ -1110,6 +1337,7 @@
     };
     opt('Add to start of queue', () => addToQueue(s.id, 'start'));
     opt('Add to end of queue', () => addToQueue(s.id, 'end'));
+    opt('Stats', () => afterSheet(() => openSongStats(s.id)));
     opt('Rename', () => renameSong(s));
     opt('Delete', () => removeSong(s), true);
     sheetCancel(panel, 'Cancel');
@@ -1237,6 +1465,7 @@
     panel.appendChild(h);
     sheetOpt(panel, 'Play', () => { closeSheet(); playPlaylist(pl); });
     sheetOpt(panel, 'Sort… (' + sortInfo(plSort(pl)).label + ')', () => { closeSheet(); setTimeout(() => openSortMenu(pl), reduceMotion() ? 0 : 260); });
+    sheetOpt(panel, 'Stats', () => { closeSheet(); afterSheet(() => openPlaylistStats(pl)); });
     sheetOpt(panel, 'Rename', () => { closeSheet(); renamePlaylist(pl); });
     sheetOpt(panel, 'Cover image\u2026', () => { closeSheet(); openCoverMenu(pl); });
     sheetOpt(panel, 'Delete playlist', () => { closeSheet(); deletePlaylist(pl); }, true);
@@ -1321,6 +1550,7 @@
     const h = document.createElement('h3');
     h.textContent = 'Library';
     panel.appendChild(h);
+    sheetOpt(panel, 'Listening stats', () => { closeSheet(); afterSheet(openLibraryStats); });
     sheetOpt(panel, 'Export library & playlists', () => { closeSheet(); exportLibrary(); });
     sheetOpt(panel, 'Import library & playlists', () => {
       closeSheet();
@@ -1355,7 +1585,8 @@
           songIds: kept,
           addedAt: kept.map((id) => am[id] || null), // lines up with songIds
           sort: plSort(p),
-          sortSeed: p.sortSeed || null
+          sortSeed: p.sortSeed || null,
+          createdAt: p.createdAt || null
         };
         const du = covers.get(p.id);
         if (du) {
@@ -1376,7 +1607,8 @@
           const st = statOf(s.id);
           return {
             id: s.id, name: s.name, title: s.title || null, type: s.type || s.blob.type || 'audio/mpeg', size: s.blob.size, added: s.added || null,
-            plays: st.plays || 0, lastPlayed: st.lastPlayed || null, firstPlayed: st.firstPlayed || null, dur: st.dur || null
+            plays: st.plays || 0, lastPlayed: st.lastPlayed || null, firstPlayed: st.firstPlayed || null, dur: st.dur || null,
+            listenTime: Math.round(timeOf(s.id)) || 0
           };
         }),
         playlists: plHeaders
@@ -1527,6 +1759,7 @@
         } else {
           const rec = { name: p.name, songIds: ids, addedAt: impAdded, sort: SORTS.some((x) => x.key === p.sort) ? p.sort : 'manual' };
           if (typeof p.sortSeed === 'number' && p.sortSeed > 0) rec.sortSeed = p.sortSeed;
+          rec.createdAt = typeof p.createdAt === 'number' && p.createdAt > 0 ? p.createdAt : Date.now();
           const id = await dbRun('playlists', 'readwrite', (s) => s.add(rec));
           byName.set(p.name, { id, ...rec });
           plId = id;
@@ -1562,7 +1795,7 @@
   async function newPlaylist() {
     const name = (prompt('Playlist name') || '').trim();
     if (!name) return null;
-    const id = await dbRun('playlists', 'readwrite', (s) => s.add({ name, songIds: [] }));
+    const id = await dbRun('playlists', 'readwrite', (s) => s.add({ name, songIds: [], addedAt: {}, createdAt: Date.now() }));
     await loadAll();
     return playlists.find((p) => p.id === id) || null;
   }
