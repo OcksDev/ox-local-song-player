@@ -83,6 +83,17 @@
   li.sel, li.plrow.sel { background: rgba(168, 107, 255, 0.14); }
   li.plrow.sel .slide, li.plrow.selmode .slide { background: transparent; }
   li.plrow.sel .idx + .pick, li .chk + .pick { padding-left: 6px; }
+  #alarmOverlay { position: absolute; inset: 0; z-index: 25; background: var(--ink); display: flex; align-items: center; justify-content: center; text-align: center;
+    padding: env(safe-area-inset-top, 0px) 24px env(safe-area-inset-bottom, 0px); }
+  .alarm-inner { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; }
+  .alarm-title { font-size: 34px; font-weight: 800; letter-spacing: -0.02em; }
+  .alarm-sub { color: var(--muted); font-size: 16px; margin-bottom: 18px; }
+  .alarm-stop { width: min(72vw, 280px); height: min(72vw, 280px); border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-ink); font: inherit; font-size: 30px; font-weight: 800; box-shadow: 0 0 0 14px rgba(168, 107, 255, 0.18); }
+  .alarm-resume { margin-top: 26px; padding: 14px 28px; font-size: 17px; }
+  @media (prefers-reduced-motion: no-preference) {
+    #alarmOverlay:not(.hidden) .alarm-stop { animation: alarmPulse 1.4s ease-in-out infinite; }
+    @keyframes alarmPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.05); } }
+  }
   #selBar {
     position: absolute; left: 0; right: 0; z-index: 4; bottom: calc(var(--footer-h, 0px) - 18px);
     display: flex; align-items: center; gap: 8px; padding: 10px 12px 28px;
@@ -423,13 +434,22 @@
 
 <div id="sheet" class="hidden"><div class="panel" id="sheetPanel"></div></div>
 <audio id="audio" preload="auto" playsinline></audio>
+<div id="alarmOverlay" class="hidden" role="alertdialog" aria-label="Sleep timer finished">
+  <div class="alarm-inner">
+    <div class="alarm-title">Time’s up</div>
+    <div class="alarm-sub">Your sleep timer has finished</div>
+    <button type="button" id="alarmStop" class="alarm-stop">Stop alarm</button>
+    <button type="button" id="alarmResume" class="pill alarm-resume">Resume song</button>
+  </div>
+</div>
+
 <div id="toast" class="hidden" role="status"></div>
 
 <script>
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v50';
+  const APP_VERSION = 'v51';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -2717,7 +2737,8 @@
 
   function resumeMusic() {
     const s = curId !== null ? songById(curId) : null;
-    if (!s) return;
+    if (!s) { stopAlarm(true); return; }
+    stopAlarm(false); // play, pause or the on-screen button all resume the song and end the alarm
     clearTimeout(silenceTimer);
     const pos = pausePos;
     userPaused = false;
@@ -2749,6 +2770,7 @@
   function playById(id) {
     const s = songById(id);
     if (!s) return;
+    stopAlarm(false); // skipping ends the alarm and plays
     recoveredFor = null;
     if (!queue.includes(id)) { queue = songs.map((x) => x.id); queueName = 'Library'; queuePlId = null; curId = id; rebuildOrder(); }
     if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -2805,6 +2827,7 @@
 
   function prev() {
     if (!order.length) return;
+    if (alarmActive) { pausePos = 0; resumeMusic(); return; }
     const here = userPaused ? pausePos : audio.currentTime;
     if (here > 3) {
       if (userPaused) { pausePos = 0; paintSeek(); } else audio.currentTime = 0;
@@ -2821,57 +2844,75 @@
   let sleepAlarm = false;
   try { sleepAlarm = localStorage.getItem('oxlsp-sleep-alarm') === '1'; } catch { /* ignore */ }
   let alarmUrl = null;
-  // a short synthesised alarm: four groups of four beeps, built as a WAV so the main audio element can play it
+  // A bell-like arpeggio built as a looping WAV, so the main audio element can play it (works with the screen locked).
   function alarmWav() {
-    const rate = 22050, beepOn = 0.14, beepOff = 0.09, groups = 4, perGroup = 4, gap = 0.55;
-    const total = Math.ceil(rate * groups * (perGroup * (beepOn + beepOff) + gap));
-    const pcm = new Int16Array(total);
-    let at = 0;
-    for (let g = 0; g < groups; g++) {
-      for (let b = 0; b < perGroup; b++) {
-        const n = Math.floor(rate * beepOn);
-        for (let i = 0; i < n; i++) {
-          const env = Math.min(1, i / (rate * 0.01), (n - i) / (rate * 0.02)); // short fade in and out, no clicks
-          const t = i / rate;
-          pcm[at + i] = Math.round(((Math.sin(2 * Math.PI * 880 * t) + 0.4 * Math.sin(2 * Math.PI * 1320 * t)) / 1.4) * env * 0.7 * 32767);
-        }
-        at += n + Math.floor(rate * beepOff);
+    const rate = 44100, len = 6, n = rate * len;
+    const f = new Float32Array(n);
+    const partials = [[1, 1, 3.2], [2.01, 0.45, 4.5], [3.0, 0.22, 6], [4.07, 0.12, 9], [5.4, 0.06, 12]]; // ratio, level, decay per second
+    const bell = (t0, freq, amp) => {
+      const start = Math.floor(t0 * rate), dur = Math.floor(rate * 1.8);
+      for (let i = 0; i < dur; i++) {
+        const t = i / rate;
+        let v = 0;
+        for (const [r, a, d] of partials) v += a * Math.sin(2 * Math.PI * freq * r * t) * Math.exp(-d * t);
+        f[(start + i) % n] += v * Math.min(1, t / 0.004) * amp; // tails wrap round, so the loop is seamless
       }
-      at += Math.floor(rate * gap);
-    }
-    const buf = new ArrayBuffer(44 + pcm.length * 2);
+    };
+    const notes = [1046.5, 1318.5, 1568, 2093]; // C6 E6 G6 C7
+    for (const p of [0, 2, 4]) notes.forEach((hz, k) => bell(p + k * 0.17, hz, k === 3 ? 0.6 : 0.5));
+    let peak = 0;
+    for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(f[i]));
+    const scale = 0.85 / (peak || 1);
+    const buf = new ArrayBuffer(44 + n * 2);
     const v = new DataView(buf);
     const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
-    str(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+    str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
     v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
     v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
-    str(36, 'data'); v.setUint32(40, pcm.length * 2, true);
-    for (let i = 0; i < pcm.length; i++) v.setInt16(44 + i * 2, pcm[i], true);
+    str(36, 'data'); v.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.round(f[i] * scale * 32767), true);
     return new Blob([buf], { type: 'audio/wav' });
   }
+  const ensureAlarm = () => { if (!alarmUrl) alarmUrl = URL.createObjectURL(alarmWav()); return alarmUrl; };
+
+  const ALARM_MS = 5 * 60 * 1000; // the alarm keeps ringing for 5 minutes unless you stop it
+  let alarmActive = false, alarmTimer = null;
   function playAlarm() {
     try {
-      if (!alarmUrl) alarmUrl = URL.createObjectURL(alarmWav());
+      const url = ensureAlarm();
       const el = audio;
+      closeSheet();
+      alarmActive = true;
       swapping = true;
       onSilence = true; // keeps the normal playback handlers out of the way
-      el.loop = false;
-      el.src = alarmUrl;
-      el.addEventListener('ended', () => {
-        if (el !== audio || el.src !== alarmUrl) return; // something else took over meanwhile
-        if (userPaused && curId !== null) {
-          // back to the silent loop, like any other pause
-          swapping = true;
-          el.loop = true;
-          el.src = silentUrl;
-          el.play().catch(() => {}).finally(() => { swapping = false; });
-        } else {
-          onSilence = false;
-          try { el.pause(); el.removeAttribute('src'); el.load(); } catch { /* ignore */ }
-        }
-      }, { once: true });
+      el.loop = true;
+      el.src = url;
       el.play().catch(() => {}).finally(() => { swapping = false; });
+      clearTimeout(alarmTimer);
+      alarmTimer = setTimeout(() => stopAlarm(true), ALARM_MS);
+      $('#alarmResume').classList.toggle('hidden', curId === null);
+      $('#alarmOverlay').classList.remove('hidden');
     } catch { /* ignore */ }
+  }
+  // restore = true: go quiet again (silent loop if a song is paused). restore = false: the caller is about to use the audio element itself.
+  function stopAlarm(restore) {
+    if (!alarmActive) return;
+    alarmActive = false;
+    clearTimeout(alarmTimer);
+    alarmTimer = null;
+    $('#alarmOverlay').classList.add('hidden');
+    if (!restore) return;
+    const el = audio;
+    if (userPaused && curId !== null) {
+      swapping = true;
+      onSilence = true;
+      el.loop = true;
+      el.src = silentUrl;
+      el.play().catch(() => {}).finally(() => { swapping = false; });
+    } else {
+      onSilence = false;
+      try { el.pause(); el.removeAttribute('src'); el.load(); } catch { /* ignore */ }
+    }
   }
   const SLEEP_PRESETS = [
     { label: '5 minutes', min: 5 }, { label: '10 minutes', min: 10 }, { label: '15 minutes', min: 15 },
@@ -2922,8 +2963,10 @@
       sleepTimeout = setTimeout(sleepTick, minutes * 60000 + 30);
       sleepInterval = setInterval(sleepTick, 1000);
       toast('Sleep timer set: ' + fmtMin(minutes));
+      if (sleepAlarm) ensureAlarm();
     } else {
       sleep = { kind };
+      if (sleepAlarm) ensureAlarm();
       toast('Playback will stop at the end of the ' + (kind === 'song' ? 'song' : 'queue'));
     }
     paintSleep();
@@ -2964,6 +3007,7 @@
     ab.addEventListener('click', () => {
       sleepAlarm = !sleepAlarm;
       try { localStorage.setItem('oxlsp-sleep-alarm', sleepAlarm ? '1' : '0'); } catch { /* ignore */ }
+      if (sleepAlarm) ensureAlarm();
       openSleepMenu(true); // redraw in place with the new state
     });
     panel.appendChild(ab);
@@ -2974,6 +3018,8 @@
     sheetCancel(panel, 'Cancel');
     if (!redraw) showSheet();
   }
+  $('#alarmStop').addEventListener('click', () => stopAlarm(true));
+  $('#alarmResume').addEventListener('click', () => { if (userPaused) resumeMusic(); else stopAlarm(true); });
   $('#fSleep').addEventListener('click', (e) => { e.stopPropagation(); openSleepMenu(); });
 
   // ---------- audio recovery ----------
@@ -3047,6 +3093,7 @@
     resetAudioElement();
     userPaused = false; silenceStopped = false; onSilence = false; advanceToken++; clearTimeout(silenceTimer);
     sleepClear();
+    stopAlarm(false);
     if ('mediaSession' in navigator) {
       try { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } catch { /* ignore */ }
     }
