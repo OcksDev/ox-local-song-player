@@ -427,7 +427,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v47';
+  const APP_VERSION = 'v48';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -1725,7 +1725,7 @@
     };
     opt('Add to start of queue', () => addToQueue(s.id, 'start'));
     opt('Add to end of queue', () => addToQueue(s.id, 'end'));
-    if (fullOpen) opt('Add to playlist\u2026', () => afterSheet(() => openSheet(s.id)));
+    opt('Add to playlist\u2026', () => afterSheet(() => openSheet(s.id)));
     opt('Jump to position in playlist\u2026', () => afterSheet(() => openSongPlaylistPicker(s.id, 'jump')));
     // inside a playlist that holds this song, "remove" means that playlist; otherwise pick one
     const viewPl = (tab === 'playlists' && openPl !== null) ? playlists.find((p) => p.id === openPl) : null;
