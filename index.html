@@ -222,7 +222,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v12';
+  const APP_VERSION = 'v13';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -773,6 +773,37 @@
   let silenceStopped = false;
   let swapping = false;
   let lastRestart = 0;
+  let onSilence = false;     // the element is currently playing the silent loop
+  let advanceToken = 0;      // cancels a pending "go to next song" if the user acts first
+  let stallTimer = null;
+
+  // When a song ends, go through silence first (the same swap that works for pause and resume),
+  // then start the next song. Jumping straight from "ended" to a new song can leave iOS playing it silently.
+  async function advanceFromEnded() {
+    if (userPaused || curId === null) return;
+    const my = ++advanceToken;
+    if (audio.duration && isFinite(audio.duration)) pauseDur = audio.duration;
+    swapping = true;
+    onSilence = true;
+    audio.loop = true;
+    audio.src = silentUrl;
+    try { await audio.play(); } catch { /* ignore */ }
+    await new Promise((r) => setTimeout(r, 150));
+    swapping = false;
+    if (my !== advanceToken || userPaused || curId === null) return;
+    next(true);
+    if (onSilence && !userPaused) pauseMusic(0); // nothing was started (end of the list)
+  }
+
+  // If a song "starts" but never moves, bounce it through silence once.
+  function armStallWatchdog(id) {
+    clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => {
+      if (curId !== id || userPaused || onSilence || audio.currentTime >= 0.3) return;
+      pauseMusic(0);
+      setTimeout(() => { if (userPaused && curId === id) resumeMusic(); }, 250);
+    }, 3000);
+  }
 
   function setPlaybackState(state) {
     if ('mediaSession' in navigator) { try { navigator.mediaSession.playbackState = state; } catch { /* ignore */ } }
@@ -786,13 +817,15 @@
   function pauseMusic(posOverride) {
     if (curId === null || userPaused) return;
     pausePos = posOverride !== undefined ? posOverride : (audio.currentTime || 0);
-    if (audio.duration && isFinite(audio.duration)) pauseDur = audio.duration;
+    clearTimeout(stallTimer);
+    if (!onSilence && audio.duration && isFinite(audio.duration)) pauseDur = audio.duration;
     userPaused = true;
     pausedAt = Date.now();
     silenceStopped = false;
     swapping = true;
     audio.loop = true;
     audio.src = silentUrl;
+    onSilence = true;
     audio.play().catch(() => {}).finally(() => { swapping = false; });
     clearTimeout(silenceTimer);
     // let go of the audio session after 30 minutes paused, to save battery
@@ -814,6 +847,7 @@
     const pos = pausePos;
     userPaused = false;
     silenceStopped = false;
+    onSilence = false;
     swapping = true;
     if (!objectUrl) objectUrl = URL.createObjectURL(s.blob);
     audio.loop = repeat === 'one';
@@ -847,12 +881,15 @@
     curId = id;
     userPaused = false;
     silenceStopped = false;
+    onSilence = false;
+    advanceToken++;
     clearTimeout(silenceTimer);
     swapping = true;
     audio.src = objectUrl;
     audio.loop = repeat === 'one';
     audio.play().catch((err) => handlePlayError(err, s)).finally(() => { swapping = false; });
     setPlaybackState('playing');
+    armStallWatchdog(id);
     $('#now').textContent = songTitle(s);
     setSessionMeta(s);
     render();
@@ -891,7 +928,11 @@
 
   function prev() {
     if (!order.length) return;
-    if (audio.currentTime > 3) { audio.currentTime = 0; return; }
+    const here = userPaused ? pausePos : audio.currentTime;
+    if (here > 3) {
+      if (userPaused) { pausePos = 0; paintSeek(); } else audio.currentTime = 0;
+      return;
+    }
     const i = order.indexOf(curId);
     playById(order[i <= 0 ? order.length - 1 : i - 1]);
   }
@@ -921,6 +962,7 @@
     recovering = true;
     try {
       userPaused = false;
+      onSilence = false;
       clearTimeout(silenceTimer);
       toast('Audio hiccup (' + why + '), retrying...');
       resetAudioElement();
@@ -941,7 +983,7 @@
   function resetAudioAll() {
     try { audio.pause(); } catch { /* ignore */ }
     resetAudioElement();
-    userPaused = false; silenceStopped = false; clearTimeout(silenceTimer);
+    userPaused = false; silenceStopped = false; onSilence = false; advanceToken++; clearTimeout(silenceTimer);
     if ('mediaSession' in navigator) {
       try { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } catch { /* ignore */ }
     }
@@ -958,6 +1000,8 @@
     if (!confirm('Remove "' + songTitle(s) + '" from OXLSP? It will also leave any playlists.')) return;
     if (s.id === curId) {
       userPaused = false;
+      onSilence = false;
+      advanceToken++;
       clearTimeout(silenceTimer);
       audio.pause();
       audio.removeAttribute('src');
@@ -1071,12 +1115,12 @@
       // paused by the system (call, Siri, headphones): treat it as a normal pause
       pauseMusic();
     });
-    el.addEventListener('timeupdate', () => { if (mine() && !userPaused) paintSeek(); });
-    el.addEventListener('loadedmetadata', () => { if (mine() && !userPaused) { paintSeek(); updatePosition(); } });
-    el.addEventListener('seeked', () => { if (mine() && !userPaused) updatePosition(); });
-    el.addEventListener('ended', () => { if (mine() && !userPaused) next(true); });
+    el.addEventListener('timeupdate', () => { if (mine() && !userPaused && !onSilence) paintSeek(); });
+    el.addEventListener('loadedmetadata', () => { if (mine() && !userPaused && !onSilence) { paintSeek(); updatePosition(); } });
+    el.addEventListener('seeked', () => { if (mine() && !userPaused && !onSilence) updatePosition(); });
+    el.addEventListener('ended', () => { if (mine() && !userPaused && !onSilence) advanceFromEnded(); });
     el.addEventListener('error', () => {
-      if (!mine() || curId === null || userPaused) return;
+      if (!mine() || curId === null || userPaused || onSilence) return;
       const s = songById(curId);
       const code = el.error ? el.error.code : 0;
       if (s && recoveredFor !== s.id) { recoveredFor = s.id; recoverAndPlay(s, 'media error ' + code); }
@@ -1119,8 +1163,8 @@
       if (d.seekTime == null) return;
       if (userPaused) { pausePos = d.seekTime; paintSeek(); } else audio.currentTime = d.seekTime;
     });
-    set('seekbackward', null);
-    set('seekforward', null);
+    set('seekbackward', () => prev());
+    set('seekforward', () => next(false));
   }
 
   // ---------- buttons ----------
