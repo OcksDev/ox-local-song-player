@@ -488,7 +488,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v55';
+  const APP_VERSION = 'v56';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -2545,26 +2545,37 @@
   }
   const MAX_YT_VIDEOS = 5000;
   const ytSkip = (title) => !title || title === 'Deleted video' || title === 'Private video' || title === '[Deleted video]' || title === '[Private video]';
-  function ytFinish(title, author, vids) {
+  // total = how many videos the source says the playlist has (0 if unknown); raw = distinct videos received,
+  // counting deleted/private ones, so we can tell whether the whole list arrived
+  function ytFinish(title, author, vids, total) {
     const seen = new Set();
     const videos = [];
     for (const v of vids) {
-      if (!v.id || seen.has(v.id) || ytSkip(v.title)) continue;
+      if (!v.id || seen.has(v.id)) continue;
       seen.add(v.id);
+      if (ytSkip(v.title)) continue;
       videos.push({ id: v.id, title: v.title, channel: (v.channel || '').replace(/ - Topic$/, '') });
     }
-    return { title: (title || '').trim(), author: (author || '').trim(), videos };
+    return { title: (title || '').trim(), author: (author || '').trim(), videos, total: Number(total) || 0, raw: seen.size };
+  }
+  // a few videos can be hidden from public servers (region locks etc.), so allow a small gap
+  const ytComplete = (r) => !!r && Array.isArray(r.videos) && (!r.total || r.raw >= r.total - Math.max(2, Math.ceil(r.total * 0.01)));
+  // fetch a page, trying once more if the first attempt fails
+  async function fetchPage(url) {
+    return (await fetchJson(url, 12000)) || (await fetchJson(url, 15000));
   }
   async function ytViaApi(id, key) {
     const base = 'https://www.googleapis.com/youtube/v3/';
     const k = '&key=' + encodeURIComponent(key);
-    const info = await fetchJson(base + 'playlists?part=snippet&id=' + id + k, 10000);
+    const info = await fetchJson(base + 'playlists?part=snippet,contentDetails&id=' + id + k, 10000);
     if (!info || !Array.isArray(info.items)) throw new Error('key');
-    const sn = info.items[0] ? info.items[0].snippet : null;
+    const it0 = info.items[0] || {};
+    const sn = it0.snippet || null;
+    const total = it0.contentDetails ? it0.contentDetails.itemCount : 0;
     const vids = [];
     let token = '';
-    for (let page = 0; page < 100 && vids.length < MAX_YT_VIDEOS; page++) {
-      const j = await fetchJson(base + 'playlistItems?part=snippet&maxResults=50&playlistId=' + id + k + (token ? '&pageToken=' + token : ''), 10000);
+    for (let page = 0; page < 200 && vids.length < MAX_YT_VIDEOS; page++) {
+      const j = await fetchPage(base + 'playlistItems?part=snippet&maxResults=50&playlistId=' + id + k + (token ? '&pageToken=' + token : ''));
       if (!j || !Array.isArray(j.items)) { if (page === 0) throw new Error('key'); break; }
       for (const it of j.items) {
         const s = it.snippet || {};
@@ -2573,7 +2584,7 @@
       token = j.nextPageToken || '';
       if (!token) break;
     }
-    return ytFinish(sn ? sn.title : '', sn ? sn.channelTitle : '', vids);
+    return ytFinish(sn ? sn.title : '', sn ? sn.channelTitle : '', vids, total);
   }
   async function invidiousHosts() {
     const list = await fetchJson('https://api.invidious.io/instances.json?sort_by=health', 6000);
@@ -2583,20 +2594,32 @@
     return [...new Set([...live, 'https://inv.nadeko.net', 'https://invidious.nerdvpn.de', 'https://yewtu.be'])].slice(0, 5);
   }
   async function ytViaInvidious(host, id) {
-    const first = await fetchJson(host + '/api/v1/playlists/' + id, 10000);
+    const first = await fetchPage(host + '/api/v1/playlists/' + id);
     if (!first || !Array.isArray(first.videos) || first.error) return null;
     const vids = [];
-    const add = (arr) => arr.forEach((v) => vids.push({ id: v.videoId, title: v.title, channel: v.author }));
+    const ids = new Set(); // distinct videos so far; pages can overlap, so duplicates must not count
+    const add = (arr) => {
+      let fresh = 0;
+      arr.forEach((v) => {
+        if (!v || !v.videoId) return;
+        if (!ids.has(v.videoId)) { ids.add(v.videoId); fresh++; }
+        vids.push({ id: v.videoId, title: v.title, channel: v.author });
+      });
+      return fresh;
+    };
     add(first.videos);
     const total = Number(first.videoCount) || 0;
-    for (let page = 2; page < 200 && vids.length < Math.min(total, MAX_YT_VIDEOS); page++) {
-      const j = await fetchJson(host + '/api/v1/playlists/' + id + '?page=' + page, 10000);
-      if (!j || !Array.isArray(j.videos) || !j.videos.length) break;
-      const before = new Set(vids.map((v) => v.id));
-      if (j.videos.every((v) => before.has(v.videoId))) break; // the server is repeating itself
-      add(j.videos);
+    const want = Math.min(total || MAX_YT_VIDEOS, MAX_YT_VIDEOS);
+    // Invidious pages are ~100 videos each; keep going until every video is in, giving up only
+    // after several pages in a row bring nothing new
+    let dry = 0;
+    for (let page = 2; page <= 120 && ids.size < want && dry < 3; page++) {
+      const j = await fetchPage(host + '/api/v1/playlists/' + id + '?page=' + page);
+      const fresh = j && Array.isArray(j.videos) ? add(j.videos) : 0;
+      dry = fresh ? 0 : dry + 1;
+      if (!total && j && Array.isArray(j.videos) && !j.videos.length) break; // unknown size: an empty page is the end
     }
-    return ytFinish(first.title, first.author, vids);
+    return ytFinish(first.title, first.author, vids, total);
   }
   async function pipedHosts() {
     const list = await fetchJson('https://piped-instances.kavin.rocks/', 6000);
@@ -2604,7 +2627,7 @@
     return [...new Set([...live, 'https://pipedapi.kavin.rocks'])].slice(0, 4);
   }
   async function ytViaPiped(host, id) {
-    const first = await fetchJson(host + '/playlists/' + id, 10000);
+    const first = await fetchPage(host + '/playlists/' + id);
     if (!first || !Array.isArray(first.relatedStreams) || first.error) return null;
     const vids = [];
     const add = (arr) => arr.forEach((v) => {
@@ -2613,29 +2636,36 @@
     });
     add(first.relatedStreams);
     let next = first.nextpage;
-    for (let page = 0; next && page < 200 && vids.length < MAX_YT_VIDEOS; page++) {
-      const j = await fetchJson(host + '/nextpage/playlists/' + id + '?nextpage=' + encodeURIComponent(next), 10000);
+    for (let page = 0; next && page < 300 && vids.length < MAX_YT_VIDEOS * 2; page++) {
+      const j = await fetchPage(host + '/nextpage/playlists/' + id + '?nextpage=' + encodeURIComponent(next));
       if (!j || !Array.isArray(j.relatedStreams)) break;
       add(j.relatedStreams);
       next = j.nextpage;
     }
-    return ytFinish(first.name, first.uploader, vids);
+    return ytFinish(first.name, first.uploader, vids, first.videos);
   }
-  // returns { title, author, videos, via } or null when nothing could be reached
-  async function fetchYtPlaylist(yt) {
+  // returns { title, author, videos, total, via } or null when nothing could be reached.
+  // Public servers sometimes stop partway through a long playlist, so if one returns a short list
+  // the next server is tried, and the longest list wins.
+  async function fetchYtPlaylist(yt, onProgress = () => {}) {
     const key = getYtKey();
     let keyFailed = false;
     if (key) {
       try { return { ...(await ytViaApi(yt.id, key)), via: 'api' }; } catch { keyFailed = true; }
     }
-    for (const h of await invidiousHosts()) {
-      const r = await ytViaInvidious(h, yt.id);
-      if (r && (r.title || r.videos.length)) return { ...r, via: 'invidious', keyFailed };
+    let best = null;
+    const consider = (r, via) => {
+      if (!r || !(r.title || r.videos.length)) return false;
+      if (!best || r.raw > best.raw) best = { ...r, via, keyFailed };
+      return ytComplete(best);
+    };
+    const tries = [...(await invidiousHosts()).map((h) => ['invidious', h]), ...(await pipedHosts()).map((h) => ['piped', h])];
+    for (const [via, h] of tries) {
+      if (best) onProgress('Got ' + best.raw + ' of ' + best.total + ' videos, trying another server...');
+      const r = via === 'invidious' ? await ytViaInvidious(h, yt.id) : await ytViaPiped(h, yt.id);
+      if (consider(r, via)) break;
     }
-    for (const h of await pipedHosts()) {
-      const r = await ytViaPiped(h, yt.id);
-      if (r && (r.title || r.videos.length)) return { ...r, via: 'piped', keyFailed };
-    }
+    if (best) return best;
     // last resort: the name alone, straight from YouTube
     const title = await ytPlaylistTitle(yt);
     return title ? { title, author: '', videos: null, via: 'oembed', keyFailed } : (keyFailed ? { keyFailed, failed: true } : null);
@@ -2688,7 +2718,7 @@
     render();
     try {
       if (!quiet) toast('Checking YouTube...');
-      const r = await fetchYtPlaylist(pl.youtube);
+      const r = await fetchYtPlaylist(pl.youtube, (msg) => toast(msg));
       const fresh = playlists.find((p) => p.id === pl.id) || pl; // the list may have reloaded meanwhile
       if (!r || r.failed) {
         toast(r && r.keyFailed ? 'Your YouTube API key was refused, and no public server answered. Try again later.' : 'Could not reach YouTube. Try again later.');
@@ -2708,12 +2738,14 @@
       if (r.author) yt.author = r.author;
       if (Array.isArray(r.videos)) {
         const match = makeMatcher();
+        // a list that came back short must not take songs out that are simply on the missing part
+        const partial = !ytComplete(r);
         const prevSids = new Set((yt.videos || []).map((v) => v.sid).filter((x) => x != null));
         const videos = r.videos.map((v) => { const sid = match(v); return sid != null ? { ...v, sid } : v; });
         const newSids = new Set(videos.map((v) => v.sid).filter((x) => x != null));
         // songs this sync added before, whose videos have left the YouTube playlist, are taken out again;
         // songs you added yourself are never touched
-        const gone = [...prevSids].filter((id) => !newSids.has(id));
+        const gone = partial ? [] : [...prevSids].filter((id) => !newSids.has(id));
         const ids = fresh.songIds.filter((id) => !gone.includes(id));
         const am = addedMap(fresh);
         const now = Date.now();
@@ -2725,6 +2757,11 @@
         });
         gone.forEach((id) => { delete am[id]; });
         fresh.songIds = ids;
+        if (partial && Array.isArray(yt.videos)) {
+          // keep the videos from the last full refresh that this short list did not reach
+          const got = new Set(videos.map((v) => v.id));
+          yt.videos.forEach((v) => { if (!got.has(v.id)) videos.push(v); });
+        }
         yt.videos = videos;
         yt.synced = now;
         const missing = videos.filter((v) => v.sid == null).length;
@@ -2732,6 +2769,7 @@
         if (addedN) parts.push(plural(addedN, 'song') + ' added');
         if (gone.length) parts.push(plural(gone.length, 'song') + ' removed');
         if (missing) parts.push(missing + ' only on YouTube');
+        if (partial) parts.push('only ' + r.raw + ' of ' + r.total + ' could be loaded, tap refresh to try again');
       } else {
         parts.push('the video list is not available right now');
       }
