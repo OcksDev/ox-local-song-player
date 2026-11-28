@@ -42,7 +42,6 @@
     justify-content: space-between;
     padding: calc(env(safe-area-inset-top, 0px) + 14px) 18px 12px;
   }
-  header h1 { font-size: 22px; font-weight: 700; margin: 0; letter-spacing: 0.04em; }
   .add-btn {
     background: var(--accent);
     color: var(--accent-ink);
@@ -54,11 +53,12 @@
     font-family: inherit;
   }
   header { gap: 10px; }
-  header h1 { flex: none; }
   .search {
-    flex: 1; min-width: 0; height: 40px; background: var(--panel); color: var(--text); border: 0; border-radius: 999px;
-    padding: 0 12px; font: inherit; font-size: 16px; -webkit-appearance: none; appearance: none;
+    flex: 1; min-width: 0; height: 42px; color: var(--text); border: 0; border-radius: 999px;
+    background: var(--panel) url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='%239a8bb8'%3E%3Cpath%20d='M15.5%2014h-.79l-.28-.27A6.47%206.47%200%200%200%2016%209.5%206.5%206.5%200%201%200%209.5%2016c1.61%200%203.09-.59%204.23-1.57l.27.28v.79l5%204.99L20.49%2019l-4.99-5zm-6%200C7.01%2014%205%2011.99%205%209.5S7.01%205%209.5%205%2014%207.01%2014%209.5%2011.99%2014%209.5%2014z'/%3E%3C/svg%3E") no-repeat 14px center; background-size: 20px;
+    padding: 0 16px 0 42px; font: inherit; font-size: 16px; -webkit-appearance: none; appearance: none;
   }
+  .search:focus { background-color: var(--panel-2); }
   .search::placeholder { color: var(--muted); }
   .hright { display: flex; align-items: center; gap: 8px; flex: none; }
   .menu-btn { background: var(--panel-2); color: var(--text); border: 0; border-radius: 999px; width: 40px; height: 40px; display: grid; place-items: center; }
@@ -89,7 +89,7 @@
   }
   .tabs button.on { background: var(--panel-2); color: var(--accent); }
   main {
-    flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: auto;
+    flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior-y: auto;
     padding: 0 12px;
     -webkit-overflow-scrolling: touch;
   }
@@ -186,7 +186,41 @@
   li.plrow.dragging .slide { background: var(--panel-2); }
   @media (prefers-reduced-motion: no-preference) {
     li, .add-btn, .controls button, .tabs button { transition: background-color .15s; }
+    /* press feedback */
+    .pill, .add-btn, .menu-btn, .tabs button, .newpl, .fclose, .controls button, .act, #sheet .opt, .handle {
+      transition: transform .14s cubic-bezier(.3,1.5,.5,1), background-color .15s;
+    }
+    .pill:active, .add-btn:active, .menu-btn:active, .tabs button:active, .newpl:active, .fclose:active { transform: scale(.93); }
+    .controls button:active { transform: scale(.86); }
+    .act:active, .handle:active { transform: scale(.82); }
+    #sheet .opt:active { background: var(--panel-2); transform: scale(.98); }
+    li .pick { transition: background-color .12s; }
+    li .pick:active { background: rgba(168, 107, 255, 0.14); border-radius: 12px; }
+    .search { transition: background-color .2s; }
+
+    /* menus (bottom sheets) */
+    #sheet.open { animation: fadeIn .26s ease both; }
+    #sheet.open .panel { animation: sheetUp .5s cubic-bezier(.2, 1.12, .32, 1) both; }
+    #sheet.closing { animation: fadeOut .2s ease both; pointer-events: none; }
+    #sheet.closing .panel { animation: sheetDown .24s cubic-bezier(.5, 0, 1, .6) both; }
+    /* full screen player */
+    #full.open { animation: fullUp .48s cubic-bezier(.2, .9, .25, 1) both; }
+    #full.closing { animation: fullDown .32s cubic-bezier(.5, 0, .9, .45) both; pointer-events: none; }
+    /* toast */
+    #toast.show { animation: toastIn .4s cubic-bezier(.2, 1.3, .4, 1) both; }
+    #toast.closing { animation: toastOut .2s ease both; }
   }
+  /* the sheet's own shadow fills the gap under it while it overshoots upward */
+  #sheet .panel { box-shadow: 0 80px 0 0 var(--panel); }
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes fadeOut { from { opacity: 1; } to { opacity: 0; } }
+  @keyframes sheetUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+  @keyframes sheetDown { from { transform: translateY(0); } to { transform: translateY(100%); } }
+  @keyframes itemIn { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
+  @keyframes fullUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+  @keyframes fullDown { from { transform: translateY(0); } to { transform: translateY(100%); } }
+  @keyframes toastIn { from { opacity: 0; transform: translate(-50%, -18px) scale(.9); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
+  @keyframes toastOut { from { opacity: 1; transform: translate(-50%, 0) scale(1); } to { opacity: 0; transform: translate(-50%, -12px) scale(.95); } }
   button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   /* tap-to-expand now playing area */
@@ -219,7 +253,6 @@
 <body>
 
 <header>
-  <h1>OXLSP</h1>
   <input id="search" class="search" type="search" placeholder="Search" enterkeyhint="search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Search songs">
   <div class="hright">
     <button class="add-btn" id="addBtn" type="button">Add songs</button>
@@ -332,7 +365,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v22';
+  const APP_VERSION = 'v23';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -419,13 +452,25 @@
     return terms.every((x) => t.includes(x));
   }
 
-  let toastTimer;
+  const reduceMotion = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  let toastTimer, toastHideTimer;
   function toast(msg) {
     const el = $('#toast');
     el.textContent = msg;
-    el.classList.remove('hidden');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.add('hidden'), 2800);
+    clearTimeout(toastHideTimer);
+    const wasShowing = !el.classList.contains('hidden') && !el.classList.contains('closing');
+    el.classList.remove('hidden', 'closing');
+    if (!wasShowing) {
+      el.classList.remove('show');
+      void el.offsetWidth;
+      el.classList.add('show');
+    }
+    toastTimer = setTimeout(() => {
+      el.classList.remove('show');
+      el.classList.add('closing');
+      toastHideTimer = setTimeout(() => { el.classList.add('hidden'); el.classList.remove('closing'); }, reduceMotion() ? 0 : 200);
+    }, 2800);
   }
 
   // ---------- rendering ----------
@@ -502,6 +547,21 @@
     renderFull();
   }
 
+  // slide the content in from the side it logically came from: songs, then playlists, then one playlist
+  function animateView(fromKey, toKey) {
+    $('main').scrollTop = 0;
+    if (reduceMotion()) return;
+    const rank = (k) => (k === 'songs' ? 0 : k === 'pl:null' ? 1 : 2);
+    const dir = rank(toKey) >= rank(fromKey) ? 1 : -1;
+    const el = document.querySelector('.scrollin');
+    if (el && el.animate) {
+      el.animate(
+        [{ opacity: 0, transform: 'translateX(' + dir * 36 + 'px)' }, { opacity: 1, transform: 'translateX(0)' }],
+        { duration: 380, easing: 'cubic-bezier(.2, .85, .25, 1)' }
+      );
+    }
+  }
+
   function renderList() {
     const list = $('#list');
     const head = $('#plHead');
@@ -517,8 +577,10 @@
     if (openPl !== null && !playlists.some((p) => p.id === openPl)) openPl = null;
     const key = tab === 'songs' ? 'songs' : 'pl:' + openPl;
     if (key !== scopeKey) {
+      const prevKey = scopeKey;
       scopeKey = key;
       if (query) { query = ''; $('#search').value = ''; }
+      if (prevKey) animateView(prevKey, key);
     }
     const countText = (shown, total, word) => (filtering() ? shown + ' of ' : '') + plural(total, word);
 
@@ -814,7 +876,7 @@
     done.textContent = 'Cancel';
     done.addEventListener('click', closeSheet);
     panel.appendChild(done);
-    $('#sheet').classList.remove('hidden');
+    showSheet();
   }
 
   async function renameSong(s) {
@@ -920,7 +982,7 @@
     });
     if (covers.has(pl.id)) sheetOpt(panel, 'Remove image', () => { closeSheet(); removeCover(pl); }, true);
     sheetCancel(panel, 'Cancel');
-    $('#sheet').classList.remove('hidden');
+    showSheet();
   }
 
   function openPlaylistMenu(pl) {
@@ -934,7 +996,7 @@
     sheetOpt(panel, 'Cover image\u2026', () => { closeSheet(); openCoverMenu(pl); });
     sheetOpt(panel, 'Delete playlist', () => { closeSheet(); deletePlaylist(pl); }, true);
     sheetCancel(panel, 'Cancel');
-    $('#sheet').classList.remove('hidden');
+    showSheet();
   }
 
   // ---------- main menu, export + import ----------
@@ -977,7 +1039,7 @@
     });
     sheetOpt(panel, 'Reset audio (if playback is stuck)', () => { closeSheet(); resetAudioAll(); });
     sheetCancel(panel, 'Cancel');
-    $('#sheet').classList.remove('hidden');
+    showSheet();
   }
 
   async function exportLibrary() {
@@ -1045,7 +1107,7 @@
     save.addEventListener('click', () => { closeSheet(); saveBackup(file); });
     panel.append(h, p, save);
     sheetCancel(panel, 'Cancel');
-    $('#sheet').classList.remove('hidden');
+    showSheet();
   }
 
   async function saveBackup(file) {
@@ -1274,15 +1336,23 @@
   function openFull() {
     if (curId === null) return;
     fullOpen = true;
-    fullEl.classList.remove('hidden');
+    clearTimeout(fullTimer);
+    fullEl.classList.remove('hidden', 'closing', 'open');
+    void fullEl.offsetWidth;
+    fullEl.classList.add('open');
     renderFull();
     paintSeek();
     paintPlayIcon();
     paintToggles();
   }
+  let fullTimer = null;
   function closeFull() {
+    if (fullEl.classList.contains('hidden') || fullEl.classList.contains('closing')) return;
     fullOpen = false;
-    fullEl.classList.add('hidden');
+    fullEl.classList.remove('open');
+    fullEl.classList.add('closing');
+    clearTimeout(fullTimer);
+    fullTimer = setTimeout(() => { fullEl.classList.add('hidden'); fullEl.classList.remove('closing'); }, reduceMotion() ? 0 : 320);
   }
 
   function renderFull() {
@@ -1347,9 +1417,31 @@
   // ---------- add-to-playlist sheet ----------
   function openSheet(songId) {
     renderSheet(songId);
-    $('#sheet').classList.remove('hidden');
+    showSheet();
   }
-  function closeSheet() { $('#sheet').classList.add('hidden'); }
+  let sheetTimer = null;
+  function showSheet() {
+    const sh = $('#sheet');
+    clearTimeout(sheetTimer);
+    sh.classList.remove('hidden', 'closing', 'open');
+    void sh.offsetWidth;
+    sh.classList.add('open');
+    if (!reduceMotion()) {
+      // the menu's rows pop in one after another
+      Array.from($('#sheetPanel').children).forEach((c, i) => {
+        c.style.animation = 'itemIn .42s cubic-bezier(.2, .9, .3, 1) backwards';
+        c.style.animationDelay = (70 + i * 38) + 'ms';
+      });
+    }
+  }
+  function closeSheet() {
+    const sh = $('#sheet');
+    if (sh.classList.contains('hidden') || sh.classList.contains('closing')) return;
+    sh.classList.remove('open');
+    sh.classList.add('closing');
+    clearTimeout(sheetTimer);
+    sheetTimer = setTimeout(() => { sh.classList.add('hidden'); sh.classList.remove('closing'); }, reduceMotion() ? 0 : 240);
+  }
 
   function renderSheet(songId) {
     const s = songById(songId);
@@ -1874,6 +1966,8 @@
     e.target.value = '';
     if (f) importLibrary(f);
   });
+  // lets :active press effects work on iOS
+  document.addEventListener('touchstart', () => {}, { passive: true });
   // no pinch zoom on iOS
   ['gesturestart', 'gesturechange', 'gestureend'].forEach((ev) => document.addEventListener(ev, (e) => e.preventDefault()));
   $('#fileInput').addEventListener('change', (e) => {
