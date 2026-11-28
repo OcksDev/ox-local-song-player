@@ -223,7 +223,7 @@
     #full.closing { animation: fullDown .17s cubic-bezier(.4, 0, 1, 1) both; pointer-events: none; }
     /* toast */
     #toast.show { animation: toastIn .4s cubic-bezier(.2, 1.3, .4, 1) both; }
-    #toast.closing { animation: toastOut .2s ease both; }
+    #toast.closing { animation: toastOut .45s ease both; }
   }
   /* the sheet's own shadow fills the gap under it while it overshoots upward */
   #sheet .panel { box-shadow: 0 80px 0 0 var(--panel); }
@@ -235,13 +235,13 @@
   @keyframes fullUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
   @keyframes fullDown { from { transform: translateY(0); } to { transform: translateY(100%); } }
   @keyframes toastIn { from { opacity: 0; transform: translate(-50%, -18px) scale(.9); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
-  @keyframes toastOut { from { opacity: 1; transform: translate(-50%, 0) scale(1); } to { opacity: 0; transform: translate(-50%, -12px) scale(.95); } }
+  @keyframes toastOut { from { opacity: 1; transform: translate(-50%, 0); } to { opacity: 0; transform: translate(-50%, 0); } }
   button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   /* tap-to-expand now playing area */
   .nowarea { display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 7px 0 8px; }
-  .nowtext { flex: 1; min-width: 0; }
-  .nowarea .chev { width: 24px; height: 24px; fill: var(--muted); flex: none; opacity: 0; }
+  .nowtext { flex: 1; min-width: 0; position: relative; top: -15px; }
+  .nowarea .chev { width: 24px; height: 24px; fill: var(--muted); flex: none; opacity: 0; position: relative; top: -15px; }
   .nowarea.active .chev { opacity: 1; }
 
   /* full screen player + queue */
@@ -381,7 +381,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v32';
+  const APP_VERSION = 'v33';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -730,8 +730,8 @@
     toastTimer = setTimeout(() => {
       el.classList.remove('show');
       el.classList.add('closing');
-      toastHideTimer = setTimeout(() => { el.classList.add('hidden'); el.classList.remove('closing'); }, reduceMotion() ? 0 : 200);
-    }, 2800);
+      toastHideTimer = setTimeout(() => { el.classList.add('hidden'); el.classList.remove('closing'); }, reduceMotion() ? 0 : 450);
+    }, 1700);
   }
 
   // ---------- stats viewers ----------
@@ -1088,7 +1088,8 @@
           meta: plural(validIds(pl).length, 'song'),
           current: pl.id === queuePlId && curId !== null,
           art: covers.get(pl.id) || null,
-          onPick: () => { openPl = pl.id; render(); }
+          onPick: () => { openPl = pl.id; render(); },
+          actions: [mkBtn('act more', '\u22ef', 'Options for ' + pl.name, () => openPlaylistMenu(pl))]
         }));
       }
       return;
@@ -1470,7 +1471,6 @@
     h.textContent = pl.name;
     panel.appendChild(h);
     sheetOpt(panel, 'Play', () => { closeSheet(); playPlaylist(pl); });
-    sheetOpt(panel, 'Sort… (' + sortInfo(plSort(pl)).label + ')', () => { closeSheet(); setTimeout(() => openSortMenu(pl), reduceMotion() ? 0 : 260); });
     sheetOpt(panel, 'Stats', () => { closeSheet(); afterSheet(() => openPlaylistStats(pl)); });
     sheetOpt(panel, 'Rename', () => { closeSheet(); renamePlaylist(pl); });
     sheetOpt(panel, 'Cover image\u2026', () => { closeSheet(); openCoverMenu(pl); });
@@ -2760,8 +2760,9 @@
     if (!swReg) { toast('Updates are not available here'); return; }
     toast('Checking for updates...');
     try { await swReg.update(); setTimeout(() => {
-      const r = (n) => Math.round(n);
-      toast('Checked. view ' + r(window.innerHeight) + ' / screen ' + r(screen.height) + ' / bar bottom ' + r(footerEl.getBoundingClientRect().bottom) + ' / fix ' + (document.documentElement.classList.contains('gapfix') ? 'on' : 'off'));
+      // if a newer version was found it installs and the app refreshes itself; otherwise we are current
+      if (swReg.installing || swReg.waiting) toast('Updating...');
+      else toast('Up to date!');
     }, 1500); } catch { toast('Could not check. Are you offline?'); }
   });
   if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = null; } catch { /* ignore */ } }
