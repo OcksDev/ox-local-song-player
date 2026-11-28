@@ -370,7 +370,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v25';
+  const APP_VERSION = 'v26';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -1174,6 +1174,13 @@
     if (cs) setSessionMeta(cs);
   };
 
+  const imageWorks = (src) => new Promise((res) => {
+    const i = new Image();
+    i.onload = () => res(i.naturalWidth > 0);
+    i.onerror = () => res(false);
+    i.src = src;
+  });
+
   async function storeCover(plId, dataUrl) {
     await dbRun('covers', 'readwrite', (s) => s.put({ id: plId, dataUrl }));
     covers.set(plId, dataUrl);
@@ -1243,6 +1250,51 @@
   const BACKUP_MAGIC = 'OXLSPBK1';
   let ioBusy = false;
 
+  // iOS Safari bug: a Blob sliced out of a picked file and saved to IndexedDB loses its offset after the
+  // app restarts, so every imported song read back the whole backup from the start (= the first song).
+  // Copying the bytes into memory first gives each stored blob its own data.
+  const ownedBlob = async (src, type) => new Blob([await src.arrayBuffer()], { type });
+
+  // 'ok' | 'backup' (holds a whole backup file, see above) | 'unreadable'
+  async function songBlobState(s) {
+    try {
+      const head = new Uint8Array(await s.blob.slice(0, 8).arrayBuffer());
+      if (head.length === 8 && String.fromCharCode(...head) === BACKUP_MAGIC) return 'backup';
+      return 'ok';
+    } catch { return 'unreadable'; }
+  }
+
+  const songRecord = (s, blob) => ({ id: s.id, name: s.name, size: s.size, type: s.type, blob, added: s.added || Date.now() });
+
+  // Songs damaged by that bug still contain the whole backup, so cut each one's own audio back out of it.
+  async function repairSongs() {
+    let fixed = 0, broken = 0;
+    for (const s of songs) {
+      if ((await songBlobState(s)) !== 'backup') continue;
+      try {
+        const lenBytes = new Uint8Array(await s.blob.slice(8, 12).arrayBuffer());
+        const hlen = new DataView(lenBytes.buffer).getUint32(0, true);
+        const header = JSON.parse(await s.blob.slice(12, 12 + hlen).text());
+        let off = 12 + hlen, start = -1;
+        for (const m of (header.songs || [])) {
+          if (m.name === s.name && m.size === s.size) { start = off; break; }
+          off += m.size;
+        }
+        if (start < 0 || start + s.size > s.blob.size) throw new Error('not found');
+        const blob = await ownedBlob(s.blob.slice(start, start + s.size), s.type || 'audio/mpeg');
+        if (blob.size !== s.size) throw new Error('short');
+        await dbRun('songs', 'readwrite', (st) => st.put(songRecord(s, blob)));
+        fixed++;
+      } catch { broken++; }
+    }
+    if (fixed) await loadAll();
+    if (fixed || broken) {
+      let msg = fixed ? 'Repaired ' + plural(fixed, 'song') + ' that played the wrong audio' : '';
+      if (broken) msg += (msg ? '. ' : '') + plural(broken, 'song') + ' still broken. Import your backup again to fix ' + (broken === 1 ? 'it' : 'them');
+      toast(msg);
+    }
+  }
+
   function sheetOpt(panel, text, fn, danger) {
     const b = document.createElement('button');
     b.type = 'button';
@@ -1290,7 +1342,8 @@
       const good = [];
       let unreadable = 0;
       for (const s of songs) {
-        try { await s.blob.slice(0, 1).arrayBuffer(); good.push(s); } catch { unreadable++; }
+        // skip songs that can't be read or still hold a whole backup file instead of their own audio
+        if ((await songBlobState(s)) === 'ok') good.push(s); else unreadable++;
       }
       const goodIds = new Set(good.map((s) => s.id));
       const coverBlobs = [];
@@ -1407,17 +1460,31 @@
       let off = 12 + hlen;
       const known = songs.map((s) => ({ id: s.id, name: s.name, size: s.size }));
       const idMap = new Map();
-      let added = 0, skipped = 0, failed = 0;
+      let added = 0, skipped = 0, failed = 0, fixedDup = 0;
       for (let k = 0; k < list.length; k++) {
         const m = list[k];
         const start = off;
         off += m.size;
         toast('Importing song ' + (k + 1) + ' of ' + list.length + '...');
         const dup = known.find((x) => x.name === m.name && x.size === m.size);
-        if (dup) { idMap.set(m.id, dup.id); skipped++; await mergeStat(dup.id, m); continue; }
+        if (dup) {
+          idMap.set(m.id, dup.id);
+          skipped++;
+          await mergeStat(dup.id, m);
+          // an already-imported song that got damaged gets its audio replaced from this backup
+          const ds = songById(dup.id);
+          if (ds && (await songBlobState(ds)) !== 'ok') {
+            try {
+              const blob = await ownedBlob(file.slice(start, start + m.size), ds.type || m.type || 'audio/mpeg');
+              await dbRun('songs', 'readwrite', (st) => st.put(songRecord(ds, blob)));
+              fixedDup++;
+            } catch { /* leave it */ }
+          }
+          continue;
+        }
         try {
           const type = m.type || 'audio/mpeg';
-          const blob = new Blob([file.slice(start, start + m.size)], { type });
+          const blob = await ownedBlob(file.slice(start, start + m.size), type);
           const id = await dbRun('songs', 'readwrite', (st) => st.add({ name: m.name, size: m.size, type, blob, added: m.added || Date.now() }));
           if (m.title) await dbRun('meta', 'readwrite', (st) => st.put({ id, title: m.title }));
           await mergeStat(id, m);
@@ -1466,9 +1533,10 @@
           plNew++;
         }
         // keep the cover you already have on a merged playlist; otherwise use the imported one
-        if (p.coverSize && !covers.has(plId)) {
+        // ...unless the one you have is broken (e.g. from an earlier bad import)
+        if (p.coverSize && (!covers.has(plId) || !(await imageWorks(covers.get(plId))))) {
           try {
-            const du = await blobToDataUrl(file.slice(cStart, cStart + p.coverSize, p.coverType || 'image/jpeg'));
+            const du = await blobToDataUrl(await ownedBlob(file.slice(cStart, cStart + p.coverSize), p.coverType || 'image/jpeg'));
             await storeCover(plId, du);
             coversAdded++;
           } catch { /* ignore a bad cover */ }
@@ -1477,6 +1545,7 @@
       await loadAll();
       let msg = 'Imported ' + plural(added, 'song');
       if (skipped) msg += ' (' + skipped + ' already there)';
+      if (fixedDup) msg += ', repaired ' + plural(fixedDup, 'song');
       msg += ', ' + plural(plNew, 'new playlist');
       if (plMerged) msg += ', ' + plMerged + ' merged';
       if (coversAdded) msg += ', ' + plural(coversAdded, 'cover');
@@ -2058,7 +2127,8 @@
       const ext = (f.name.split('.').pop() || '').toLowerCase();
       const type = MIME[ext] || f.type || 'audio/mpeg';
       try {
-        const id = await dbRun('songs', 'readwrite', (st) => st.add({ name: f.name, size: f.size, type, blob: new Blob([f], { type }), added: Date.now() }));
+        const blob = await ownedBlob(f, type); // the song's own copy of the bytes, not a link to the picked file
+        const id = await dbRun('songs', 'readwrite', (st) => st.add({ name: f.name, size: f.size, type, blob, added: Date.now() }));
         ids.push(id);
         added++;
       } catch (err) {
@@ -2347,7 +2417,7 @@
     e.classList.remove('hidden');
     e.addEventListener('click', () => location.reload(), { once: true });
   }, 6000);
-  loadAll().then(() => { libraryLoaded = true; }).catch(() => toast('Could not open storage'));
+  loadAll().then(() => { libraryLoaded = true; return repairSongs(); }).catch(() => toast('Could not open storage'));
 })();
 </script>
 </body>
