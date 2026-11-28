@@ -184,6 +184,7 @@
   <div class="empty hidden" id="empty"></div>
   <div class="storage" id="storage"></div>
   <div class="storage" id="gapToggle" style="padding-top:0"></div>
+  <div class="storage" id="audioReset" style="padding-top:0">Audio trouble? Tap here to reset audio</div>
 </main>
 
 <footer>
@@ -220,8 +221,8 @@
 <script>
 (() => {
   const $ = (s) => document.querySelector(s);
-  const audio = $('#audio');
-  const APP_VERSION = 'v10';
+  let audio = $('#audio');
+  const APP_VERSION = 'v11';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -237,6 +238,8 @@
   let repeat = 'off'; // off | all | one
   let tab = 'songs';
   let openPl = null;
+  let recoveredFor = null;
+  let recovering = false;
 
   // ---------- storage (IndexedDB) ----------
   // NOTE: database name stays 'pocket-player' so songs imported before the rename are kept.
@@ -751,15 +754,14 @@
 
   // Silent looping sound that keeps iOS from suspending the app while the screen is off.
   function silentWav() {
-    const rate = 8000, n = rate;
-    const buf = new ArrayBuffer(44 + n);
+    const rate = 44100, bytes = rate * 2; // 1 second, 16-bit mono
+    const buf = new ArrayBuffer(44 + bytes);
     const v = new DataView(buf);
     const w = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
-    w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt ');
+    w(0, 'RIFF'); v.setUint32(4, 36 + bytes, true); w(8, 'WAVE'); w(12, 'fmt ');
     v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-    v.setUint32(24, rate, true); v.setUint32(28, rate, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
-    w(36, 'data'); v.setUint32(40, n, true);
-    new Uint8Array(buf, 44).fill(128);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    w(36, 'data'); v.setUint32(40, bytes, true);
     return new Blob([buf], { type: 'audio/wav' });
   }
   const keep = new Audio();
@@ -788,14 +790,15 @@
   function playById(id) {
     const s = songById(id);
     if (!s) return;
-    startKeep();
+    recoveredFor = null;
     if (!queue.includes(id)) { queue = songs.map((x) => x.id); queueName = 'Library'; queuePlId = null; curId = id; rebuildOrder(); }
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     objectUrl = URL.createObjectURL(s.blob);
     curId = id;
     audio.src = objectUrl;
     audio.loop = repeat === 'one';
-    audio.play().catch(() => toast('Tap play to start'));
+    audio.play().catch((err) => handlePlayError(err, s));
+    startKeep();
     $('#now').textContent = songTitle(s);
     setSessionMeta(s);
     render();
@@ -836,6 +839,62 @@
     if (audio.currentTime > 3) { audio.currentTime = 0; return; }
     const i = order.indexOf(curId);
     playById(order[i <= 0 ? order.length - 1 : i - 1]);
+  }
+
+  // ---------- audio recovery ----------
+  function resetAudioElement() {
+    const old = audio;
+    const fresh = document.createElement('audio');
+    fresh.preload = 'auto';
+    fresh.setAttribute('playsinline', '');
+    audio = fresh;
+    try { old.pause(); old.removeAttribute('src'); old.load(); } catch { /* ignore */ }
+    if (old.parentNode) old.replaceWith(fresh); else document.body.appendChild(fresh);
+    bindAudio(fresh);
+  }
+
+  function handlePlayError(err, s) {
+    const name = (err && err.name) || 'Error';
+    if (name === 'NotAllowedError') { toast('Tap play to start'); return; }
+    if (name === 'AbortError' || curId !== s.id) return;
+    recoverAndPlay(s, name);
+  }
+
+  // Rebuild the audio element and copy the song into memory, in case iOS handed us a stale handle.
+  async function recoverAndPlay(s, why) {
+    if (recovering) return;
+    recovering = true;
+    try {
+      toast('Audio hiccup (' + why + '), retrying...');
+      resetAudioElement();
+      const buf = await s.blob.arrayBuffer();
+      if (curId !== s.id) return;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      objectUrl = URL.createObjectURL(new Blob([buf], { type: s.type || 'audio/mpeg' }));
+      audio.src = objectUrl;
+      audio.loop = repeat === 'one';
+      await audio.play();
+    } catch (e) {
+      toast('Still cannot play: ' + ((e && e.name) || 'unknown error') + '. Tap play to try again.');
+    } finally {
+      recovering = false;
+    }
+  }
+
+  function resetAudioAll() {
+    try { audio.pause(); } catch { /* ignore */ }
+    resetAudioElement();
+    try { keep.pause(); } catch { /* ignore */ }
+    if ('mediaSession' in navigator) {
+      try { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } catch { /* ignore */ }
+    }
+    if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = null; }
+    curId = null;
+    $('#now').textContent = 'Nothing playing';
+    resetSeek();
+    paintPlayIcon();
+    render();
+    toast('Audio reset. Tap a song to play.');
   }
 
   async function removeSong(s) {
@@ -928,15 +987,31 @@
     $('#playIcon').innerHTML = '<path d="' + (audio.paused ? PLAY_PATH : PAUSE_PATH) + '"/>';
     $('#playBtn').setAttribute('aria-label', audio.paused ? 'Play' : 'Pause');
   }
-  audio.addEventListener('play', () => { startKeep(); paintPlayIcon(); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; });
-  audio.addEventListener('pause', () => { scheduleKeepStop(); paintPlayIcon(); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; });
-  audio.addEventListener('timeupdate', paintSeek);
-  audio.addEventListener('loadedmetadata', () => { paintSeek(); updatePosition(); });
-  audio.addEventListener('seeked', updatePosition);
-  audio.addEventListener('ended', () => next(true));
-  audio.addEventListener('error', () => {
-    if (curId !== null) toast('Could not play that file. Try mp3, m4a, wav or flac.');
-  });
+  function bindAudio(el) {
+    const mine = () => el === audio;
+    el.addEventListener('play', () => {
+      if (!mine()) return;
+      startKeep(); paintPlayIcon();
+      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+    });
+    el.addEventListener('pause', () => {
+      if (!mine()) return;
+      scheduleKeepStop(); paintPlayIcon();
+      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
+    });
+    el.addEventListener('timeupdate', () => { if (mine()) paintSeek(); });
+    el.addEventListener('loadedmetadata', () => { if (mine()) { paintSeek(); updatePosition(); } });
+    el.addEventListener('seeked', () => { if (mine()) updatePosition(); });
+    el.addEventListener('ended', () => { if (mine()) next(true); });
+    el.addEventListener('error', () => {
+      if (!mine() || curId === null) return;
+      const s = songById(curId);
+      const code = el.error ? el.error.code : 0;
+      if (s && recoveredFor !== s.id) { recoveredFor = s.id; recoverAndPlay(s, 'media error ' + code); }
+      else toast('Cannot play this file (error ' + code + '). Try mp3, m4a, wav or flac.');
+    });
+  }
+  bindAudio(audio);
 
   // ---------- lock screen / control centre ----------
   function setSessionMeta(s) {
@@ -1026,6 +1101,7 @@
     location.reload();
   });
   paintGapToggle();
+  $('#audioReset').addEventListener('click', resetAudioAll);
   applyGapFix();
   window.addEventListener('resize', () => setTimeout(applyGapFix, 300));
   window.addEventListener('orientationchange', () => setTimeout(applyGapFix, 300));
@@ -1053,7 +1129,16 @@
       toast('Checked. view ' + r(window.innerHeight) + ' / screen ' + r(screen.height) + ' / bar bottom ' + r(footerEl.getBoundingClientRect().bottom) + ' / fix ' + (document.documentElement.classList.contains('gapfix') ? 'on' : 'off'));
     }, 1500); } catch { toast('Could not check. Are you offline?'); }
   });
-  loadAll().catch(() => toast('Could not open storage'));
+  if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = null; } catch { /* ignore */ } }
+  let libraryLoaded = false;
+  setTimeout(() => {
+    if (libraryLoaded) return;
+    const e = $('#empty');
+    e.innerHTML = '<strong>Your library is taking too long to open.</strong><br>iOS sometimes does this right after the app was swiped away. Tap here to retry, or close the app, wait a few seconds and open it again.';
+    e.classList.remove('hidden');
+    e.addEventListener('click', () => location.reload(), { once: true });
+  }, 6000);
+  loadAll().then(() => { libraryLoaded = true; }).catch(() => toast('Could not open storage'));
 })();
 </script>
 </body>
