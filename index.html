@@ -715,7 +715,10 @@
       pendTime.set(curId, (pendTime.get(curId) || 0) + dt);
     }
     listen.lastT = t;
-    const need = isFinite(d) && d > 0 ? Math.min(30, d * 0.5) : 30;
+    // skipped silence doesn't count towards how long the song is
+    const sk = silenceOf(curId);
+    const eff = isFinite(d) && d > 0 ? d - (sk ? sk.inn + sk.tail : 0) : 0;
+    const need = eff > 0 ? Math.min(30, eff * 0.5) : 30;
     if (!listen.counted && listen.heard >= need) {
       listen.counted = true;
       const id = curId;
@@ -723,6 +726,113 @@
         const op = tab === 'playlists' && openPl !== null ? playlists.find((p) => p.id === openPl) : null;
         if (op && plSort(op) !== 'manual' && !document.querySelector('li.plrow.dragging')) renderList();
       });
+    }
+  }
+
+  // ---------- skip silence at the start and end of songs ----------
+  // With the setting on, each song is decoded once in the background (at a low sample rate) to find where the sound
+  // really starts and ends. The result is remembered, so the next play is instant. Skipped time never counts as listening.
+  const SKIP_SIL_KEY = 'oxlsp-skip-silence', SIL_STORE = 'oxlsp-silence';
+  let skipSilence = false;
+  try { skipSilence = localStorage.getItem(SKIP_SIL_KEY) === '1'; } catch { /* ignore */ }
+  const silCache = new Map(); // song id -> { size, inn, tail }: seconds of silence at the start and at the end
+  try {
+    const raw = JSON.parse(localStorage.getItem(SIL_STORE) || '{}');
+    for (const k of Object.keys(raw)) { const a = raw[k]; if (Array.isArray(a) && a.length === 3) silCache.set(Number(k), { size: a[0], inn: a[1], tail: a[2] }); }
+  } catch { /* ignore */ }
+  let silSaveTimer = null;
+  function saveSilence() {
+    clearTimeout(silSaveTimer);
+    silSaveTimer = setTimeout(() => {
+      try {
+        const o = {};
+        for (const [id, e] of silCache) if (!e.temp && songById(id)) o[id] = [e.size, e.inn, e.tail];
+        localStorage.setItem(SIL_STORE, JSON.stringify(o));
+      } catch { /* ignore */ }
+    }, 1500);
+  }
+  function silenceOf(id) {
+    if (!skipSilence || id === null) return null;
+    const e = silCache.get(id), s = songById(id);
+    return e && s && e.size === s.size ? e : null;
+  }
+  const SIL_THRESH = 0.002;               // about -54 dB
+  const SIL_MAX_SECONDS = 12 * 60;        // very long files are left alone (decoding them could run out of memory)
+  const SIL_MAX_BYTES = 80 * 1024 * 1024;
+  let silChain = Promise.resolve();
+  const silPending = new Set();
+  function queueSilence(id, durHint) {
+    const s = songById(id);
+    if (!skipSilence || !s) return;
+    const hit = silCache.get(id);
+    if ((hit && hit.size === s.size) || silPending.has(id)) return;
+    silPending.add(id);
+    silChain = silChain.then(() => analyzeSilence(id, durHint)).catch(() => {}).then(() => { silPending.delete(id); });
+  }
+  async function analyzeSilence(id, durHint) {
+    const s = songById(id);
+    if (!s || !skipSilence) return;
+    const none = { size: s.size, inn: 0, tail: 0 };
+    if (s.size > SIL_MAX_BYTES || durHint > SIL_MAX_SECONDS) { silCache.set(id, none); saveSilence(); return; }
+    const Ctx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!Ctx) { silCache.set(id, { ...none, temp: true }); return; }
+    let ab;
+    try {
+      let ctx;
+      try { ctx = new Ctx(1, 1, 8000); } catch { ctx = new Ctx(1, 1, 44100); }
+      const data = await s.blob.arrayBuffer();
+      ab = await new Promise((res, rej) => { const p = ctx.decodeAudioData(data, res, rej); if (p && p.catch) p.catch(rej); });
+    } catch { silCache.set(id, { ...none, temp: true }); return; } // could not decode: try again next session
+    const rate = ab.sampleRate, n = ab.length;
+    const chans = [];
+    for (let c = 0; c < ab.numberOfChannels; c++) chans.push(ab.getChannelData(c));
+    const block = Math.max(1, Math.round(rate * 0.02)); // 20 ms blocks; sound = two loud blocks in a row
+    const nb = Math.ceil(n / block);
+    const loud = (b) => {
+      const from = b * block, to = Math.min(n, from + block);
+      for (const ch of chans) for (let i = from; i < to; i++) { const v = ch[i]; if (v > SIL_THRESH || v < -SIL_THRESH) return true; }
+      return false;
+    };
+    let first = -1, last = -1;
+    for (let b = 0; b < nb - 1; b++) if (loud(b) && loud(b + 1)) { first = b; break; }
+    if (first >= 0) {
+      last = first + 1;
+      for (let b = nb - 1; b > first; b--) if (loud(b) && loud(b - 1)) { last = b; break; }
+    }
+    const dur = n / rate;
+    let inn = 0, tail = 0;
+    if (first >= 0) {
+      inn = Math.max(0, first * block / rate - 0.05);
+      tail = Math.max(0, dur - Math.min(dur, (last + 1) * block / rate + 0.15));
+      if (inn < 0.3) inn = 0;   // not worth a jump
+      if (tail < 0.6) tail = 0;
+    }
+    silCache.set(id, { size: s.size, inn, tail });
+    saveSilence();
+    if (id === curId) applySilenceStart();
+    prefetchSilence();
+  }
+  // analyse the song that plays next, so it can skip its silence straight away
+  function prefetchSilence() {
+    if (!skipSilence || curId === null) return;
+    const i = order.indexOf(curId);
+    const nid = i >= 0 ? order[i + 1] : undefined;
+    if (nid !== undefined) queueSilence(nid, statOf(nid).dur);
+  }
+  let silenceStartDone = false;   // the start of the current song has already been dealt with
+  function applySilenceStart() {
+    if (silenceStartDone || curId === null || userPaused || onSilence || audio.readyState < 1) return;
+    const e = silenceOf(curId);
+    if (!e) return;
+    silenceStartDone = true;
+    if (e.inn > 0 && audio.currentTime < e.inn - 0.1) silenceSeek(e.inn, false);
+  }
+  // jump over silence; the listening tracker is told so the jumped time can never be counted
+  function silenceSeek(target, loopRestart) {
+    try { audio.currentTime = target; } catch { return; }
+    if (listen.id === curId) {
+      if (loopRestart && listen.counted) { resetListen(curId); listen.sessionCounted = true; }
+      listen.lastT = target;
     }
   }
 
@@ -2337,11 +2447,49 @@
       if (ioBusy) { toast('Please wait, still working...'); return; }
       $('#importInput').click();
     });
-    sheetOpt(panel, 'YouTube API key' + (getYtKey() ? ' (set)' : '') + '…', () => { closeSheet(); setYtKey(); });
+    sheetOpt(panel, 'Settings\u2026', () => { closeSheet(); afterSheet(openSettingsMenu); });
     sheetOpt(panel, 'Reset audio (if playback is stuck)', () => { closeSheet(); resetAudioAll(); });
     sheetOpt(panel, 'Clear all data', () => { closeSheet(); clearAllData(); }, true);
     sheetCancel(panel, 'Cancel');
     showSheet();
+  }
+
+  function openSettingsMenu(redraw) {
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'Settings';
+    panel.appendChild(h);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'opt' + (skipSilence ? ' member' : '');
+    const label = document.createElement('span');
+    label.textContent = 'Skip Start/End Silence';
+    const sub = document.createElement('span');
+    sub.className = 'sub';
+    sub.textContent = skipSilence ? 'On: silence at the start and end of songs is skipped' : 'Off: songs play from start to end';
+    label.appendChild(sub);
+    const tick = document.createElement('span');
+    tick.className = 'tick';
+    tick.textContent = skipSilence ? '\u2713' : '';
+    b.append(label, tick);
+    b.addEventListener('click', () => {
+      skipSilence = !skipSilence;
+      try { localStorage.setItem(SKIP_SIL_KEY, skipSilence ? '1' : '0'); } catch { /* ignore */ }
+      if (skipSilence && curId !== null) {
+        silenceStartDone = true; // the current song is already under way; only its end can be trimmed
+        if (!userPaused && !onSilence) queueSilence(curId, audio.duration);
+        prefetchSilence();
+      }
+      openSettingsMenu(true); // redraw in place with the new state
+    });
+    panel.appendChild(b);
+    sheetOpt(panel, 'YouTube API key' + (getYtKey() ? ' (set)' : '') + '\u2026', () => {
+      closeSheet();
+      afterSheet(() => { setYtKey(); openSettingsMenu(); });
+    });
+    sheetCancel(panel, 'Done');
+    if (!redraw) showSheet();
   }
 
   // Wipes everything in the current save data: songs, playlists, covers, titles and listening stats.
@@ -2355,6 +2503,8 @@
       // stop playback and drop any unsaved listening time so nothing gets written back
       pendTime.clear();
       resetAudioAll();
+      silCache.clear();
+      try { localStorage.removeItem(SIL_STORE); } catch { /* ignore */ }
       listen = { id: null, heard: 0, lastT: 0, counted: false };
       const db = await dbReady;
       const names = ['songs', 'playlists', 'meta', 'covers', 'stats'].filter((n) => db.objectStoreNames.contains(n));
@@ -3461,6 +3611,7 @@
     onSilence = false;
     advanceToken++;
     preEnding = null;
+    silenceStartDone = false;
     resetListen(id);
     clearTimeout(silenceTimer);
     swapping = true;
@@ -3527,6 +3678,7 @@
     if (alarmActive) { pausePos = 0; resumeMusic(); return; }
     const here = userPaused ? pausePos : audio.currentTime;
     if (here > 3) {
+      silenceStartDone = false; // restarting: skip the silent start again
       if (userPaused) { pausePos = 0; paintSeek(); } else audio.currentTime = 0;
       return;
     }
@@ -3982,19 +4134,27 @@
     el.addEventListener('timeupdate', () => {
       if (!mine() || userPaused || onSilence) return;
       paintSeek();
+      applySilenceStart();
       trackListen(el.currentTime, el.duration);
       // Move on while the audio is still running. iOS handles a song change fine mid-playback,
       // but if the audio actually stops while the phone is locked it can leave the next song silent.
       const d = el.duration, t = el.currentTime;
       if (sleepDue()) { sleepFire(false); return; }
+      // with "skip silence" on, the song ends where its sound ends; otherwise 0.5 s before the file ends
+      const sil = silenceOf(curId);
+      const cutEnd = !!(sil && sil.tail > 0 && isFinite(d) && d > 3);
+      const left = cutEnd ? (d - sil.tail) - t : d - t;
+      const margin = cutEnd ? 0 : 0.5;
       // a looping song never "ends", so catch its last moments here for the end-of-song timers
-      if (el.loop && isFinite(d) && d > 3 && d - t <= 0.5 && preEnding !== curId && sleepAtEnd()) { preEnding = curId; sleepFire(true); return; }
-      if (!el.loop && isFinite(d) && d > 3 && d - t <= 0.5 && preEnding !== curId) {
+      if (el.loop && isFinite(d) && d > 3 && left <= margin && preEnding !== curId && sleepAtEnd()) { preEnding = curId; sleepFire(true); return; }
+      // looping without the silence: go back to where the sound starts
+      if (el.loop && cutEnd && left <= 0 && preEnding !== curId && !el.seeking) { silenceSeek(sil.inn, true); return; }
+      if (!el.loop && isFinite(d) && d > 3 && left <= margin && preEnding !== curId) {
         preEnding = curId;
         next(true);
       }
     });
-    el.addEventListener('loadedmetadata', () => { if (mine() && !userPaused && !onSilence) { paintSeek(); updatePosition(); if (curId !== null) recordDuration(curId, el.duration); } });
+    el.addEventListener('loadedmetadata', () => { if (mine() && !userPaused && !onSilence) { paintSeek(); updatePosition(); if (curId !== null) { recordDuration(curId, el.duration); if (skipSilence) { queueSilence(curId, el.duration); prefetchSilence(); } } } });
     el.addEventListener('seeked', () => { if (mine() && !userPaused && !onSilence) { preEnding = null; updatePosition(); } });
     el.addEventListener('ended', () => { if (mine() && !userPaused && !onSilence) advanceFromEnded(); });
     el.addEventListener('error', () => {
