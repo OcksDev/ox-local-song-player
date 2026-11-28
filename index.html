@@ -1558,8 +1558,42 @@
       $('#importInput').click();
     });
     sheetOpt(panel, 'Reset audio (if playback is stuck)', () => { closeSheet(); resetAudioAll(); });
+    sheetOpt(panel, 'Clear all data', () => { closeSheet(); clearAllData(); }, true);
     sheetCancel(panel, 'Cancel');
     showSheet();
+  }
+
+  // Wipes everything in the current save data: songs, playlists, covers, titles and listening stats.
+  async function clearAllData() {
+    if (ioBusy) { toast('Please wait, still working...'); return; }
+    if (!songs.length && !playlists.length && !stats.size) { toast('There is no data to clear'); return; }
+    if (!confirm('Clear ALL data? This permanently deletes every song, playlist, cover and listening stat in OXLSP. Export a backup first if you want to keep anything.')) return;
+    if (!confirm('Last check: really delete everything? This cannot be undone.')) return;
+    ioBusy = true;
+    try {
+      // stop playback and drop any unsaved listening time so nothing gets written back
+      pendTime.clear();
+      resetAudioAll();
+      listen = { id: null, heard: 0, lastT: 0, counted: false };
+      const db = await dbReady;
+      const names = ['songs', 'playlists', 'meta', 'covers', 'stats'].filter((n) => db.objectStoreNames.contains(n));
+      await new Promise((resolve, reject) => {
+        const t = db.transaction(names, 'readwrite');
+        names.forEach((n) => t.objectStore(n).clear());
+        t.oncomplete = () => resolve();
+        t.onerror = () => reject(t.error);
+        t.onabort = () => reject(t.error);
+      });
+      queue = []; order = []; queueName = 'Library'; queuePlId = null;
+      openPl = null; query = ''; scopeKey = ''; tab = 'songs';
+      await loadAll();
+      toast('All data cleared');
+    } catch (e) {
+      toast('Could not clear data: ' + ((e && e.name) || 'unknown error'));
+      try { await loadAll(); } catch { /* ignore */ }
+    } finally {
+      ioBusy = false;
+    }
   }
 
   async function exportLibrary() {
