@@ -227,7 +227,6 @@
   <ul id="list"></ul>
   <div class="empty hidden" id="empty"></div>
   <div class="storage" id="storage"></div>
-  <div class="storage" id="audioReset" style="padding-top:0">Audio trouble? Tap here to reset audio</div>
 </main>
 
 <footer>
@@ -245,7 +244,7 @@
   </div>
   <div class="controls">
     <button class="toggle" id="shuffleBtn" type="button" aria-label="Shuffle: off">
-      <svg viewBox="0 0 24 24"><path d="M16 3h5v5l-2-2-4.6 4.6-1.4-1.4L17.6 4.6 16 3zM3 6h4.5c1 0 1.9.4 2.6 1.1l8 8L20 13.6V18h-4.4l1.8-1.8-8-8C9 7.9 8.8 7.8 8.5 7.8H3V6zm0 10.2h4.5c.3 0 .5-.1.7-.3l1.7-1.7 1.4 1.4-1.7 1.7c-.7.7-1.6 1.1-2.6 1.1H3v-1.8zM16 21l1.6-1.6-3.6-3.6 1.4-1.4 3.6 3.6L21 16v5h-5z"/></svg>
+      <svg viewBox="0 0 24 24"><path d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>
     </button>
     <button id="prevBtn" type="button" aria-label="Previous song">
       <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6V6zm3.5 6L18 18V6l-8.5 6z"/></svg>
@@ -256,8 +255,8 @@
     <button id="nextBtn" type="button" aria-label="Next song">
       <svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2V6zM6 18l8.5-6L6 6v12z"/></svg>
     </button>
-    <button class="toggle" id="repeatBtn" type="button" aria-label="Repeat: off">
-      <svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>
+    <button class="toggle" id="repeatBtn" type="button" aria-label="Loop: off">
+      <svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4zm-4-2V9h-1l-2 1v1h1.5v4H13z"/></svg>
     </button>
   </div>
 </footer>
@@ -282,7 +281,7 @@
     </div>
     <div class="controls">
       <button class="toggle" id="fShuffle" type="button" aria-label="Shuffle: off">
-        <svg viewBox="0 0 24 24"><path d="M16 3h5v5l-2-2-4.6 4.6-1.4-1.4L17.6 4.6 16 3zM3 6h4.5c1 0 1.9.4 2.6 1.1l8 8L20 13.6V18h-4.4l1.8-1.8-8-8C9 7.9 8.8 7.8 8.5 7.8H3V6zm0 10.2h4.5c.3 0 .5-.1.7-.3l1.7-1.7 1.4 1.4-1.7 1.7c-.7.7-1.6 1.1-2.6 1.1H3v-1.8zM16 21l1.6-1.6-3.6-3.6 1.4-1.4 3.6 3.6L21 16v5h-5z"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>
       </button>
       <button id="fPrev" type="button" aria-label="Previous song">
         <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6V6zm3.5 6L18 18V6l-8.5 6z"/></svg>
@@ -293,8 +292,8 @@
       <button id="fNext" type="button" aria-label="Next song">
         <svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2V6zM6 18l8.5-6L6 6v12z"/></svg>
       </button>
-      <button class="toggle" id="fRepeat" type="button" aria-label="Repeat: off">
-        <svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>
+      <button class="toggle" id="fRepeat" type="button" aria-label="Loop: off">
+        <svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4zm-4-2V9h-1l-2 1v1h1.5v4H13z"/></svg>
       </button>
     </div>
   </div>
@@ -313,7 +312,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v18';
+  const APP_VERSION = 'v19';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -326,7 +325,7 @@
   let curId = null;
   let objectUrl = null;
   let shuffle = false;
-  let repeat = 'off'; // off | all | one
+  let loop = false; // true = the current song restarts when it ends, ignoring the queue
   let tab = 'songs';
   let openPl = null;
   let query = '';          // search text for whichever list is showing
@@ -808,6 +807,7 @@
       if (ioBusy) { toast('Please wait, still working...'); return; }
       $('#importInput').click();
     });
+    sheetOpt(panel, 'Reset audio (if playback is stuck)', () => { closeSheet(); resetAudioAll(); });
     sheetCancel(panel, 'Cancel');
     $('#sheet').classList.remove('hidden');
   }
@@ -1099,7 +1099,7 @@
     const up = upcomingIds();
     $('#fCount').textContent = up.length ? plural(up.length, 'song') : '';
     if (!up.length) {
-      empty.textContent = repeat === 'off' ? 'Nothing up next.' : 'Nothing up next. The queue starts over after this song.';
+      empty.textContent = 'Nothing up next.';
       empty.classList.remove('hidden');
     } else {
       empty.classList.add('hidden');
@@ -1309,7 +1309,7 @@
     onSilence = false;
     swapping = true;
     if (!objectUrl) objectUrl = URL.createObjectURL(s.blob);
-    audio.loop = repeat === 'one';
+    audio.loop = loop;
     audio.src = objectUrl;
     const onMeta = () => {
       audio.removeEventListener('loadedmetadata', onMeta);
@@ -1346,7 +1346,7 @@
     clearTimeout(silenceTimer);
     swapping = true;
     audio.src = objectUrl;
-    audio.loop = repeat === 'one';
+    audio.loop = loop;
     audio.play().catch((err) => handlePlayError(err, s)).finally(() => { swapping = false; });
     setPlaybackState('playing');
     armStallWatchdog(id);
@@ -1379,7 +1379,7 @@
     if (!order.length) return;
     let pos = order.indexOf(curId) + 1;
     if (pos >= order.length) {
-      if (fromEnded && repeat === 'off') { pauseMusic(0); return; }
+      if (fromEnded) { pauseMusic(0); return; }
       freshOrder();
       pos = 0;
     }
@@ -1431,7 +1431,7 @@
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       objectUrl = URL.createObjectURL(new Blob([buf], { type: s.type || 'audio/mpeg' }));
       audio.src = objectUrl;
-      audio.loop = repeat === 'one';
+      audio.loop = loop;
       await audio.play();
     } catch (e) {
       toast('Still cannot play: ' + ((e && e.name) || 'unknown error') + '. Tap play to try again.');
@@ -1685,8 +1685,8 @@
       $(id).setAttribute('aria-label', 'Shuffle: ' + (shuffle ? 'on' : 'off'));
     }
     for (const id of ['#repeatBtn', '#fRepeat']) {
-      $(id).classList.toggle('on', repeat !== 'off');
-      $(id).setAttribute('aria-label', 'Repeat: ' + repeat);
+      $(id).classList.toggle('on', loop);
+      $(id).setAttribute('aria-label', 'Loop: ' + (loop ? 'on' : 'off'));
     }
   }
   function toggleShuffle() {
@@ -1696,17 +1696,17 @@
     toast('Shuffle: ' + (shuffle ? 'on' : 'off'));
     renderFull();
   }
-  function cycleRepeat() {
-    repeat = repeat === 'off' ? 'all' : repeat === 'all' ? 'one' : 'off';
-    if (!userPaused) audio.loop = repeat === 'one';
+  function toggleLoop() {
+    loop = !loop;
+    if (!userPaused) audio.loop = loop;
     paintToggles();
-    toast('Repeat: ' + repeat);
+    toast(loop ? 'Loop: on (current song repeats)' : 'Loop: off');
     renderFull();
   }
   $('#shuffleBtn').addEventListener('click', toggleShuffle);
   $('#fShuffle').addEventListener('click', toggleShuffle);
-  $('#repeatBtn').addEventListener('click', cycleRepeat);
-  $('#fRepeat').addEventListener('click', cycleRepeat);
+  $('#repeatBtn').addEventListener('click', toggleLoop);
+  $('#fRepeat').addEventListener('click', toggleLoop);
 
   // ---------- pin the player bar ----------
   const footerEl = document.querySelector('footer');
@@ -1731,7 +1731,6 @@
     }
     syncFooter();
   }
-  $('#audioReset').addEventListener('click', resetAudioAll);
   applyGapFix();
   setTimeout(applyGapFix, 800);
   setTimeout(applyGapFix, 2500);
