@@ -67,8 +67,12 @@
   .art img { width: 100%; height: 100%; object-fit: cover; display: block; -webkit-user-drag: none; }
   .art svg { width: 22px; height: 22px; fill: var(--muted); }
   .art.big { width: 68px; height: 68px; border-radius: 12px; margin-left: 0; }
-  .plhrow { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
-  .plhrow h2 { margin: 0; min-width: 0; }
+  .art.huge { width: min(72vw, 300px); height: min(72vw, 300px); border-radius: 16px; margin: 4px auto 14px; }
+  .plnamerow { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; margin-bottom: 6px; }
+  .plnamerow .more { padding: 8px 0; text-align: center; justify-self: end; width: 44px; }
+  .idx { flex: none; text-align: right; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; padding-right: 2px; }
+  li.plrow.current .idx { color: var(--accent); }
+  li.plrow .idx + .pick { padding-left: 6px; }
   .cover-preview { display: block; width: 140px; height: 140px; border-radius: 14px; object-fit: cover; margin: 0 auto 12px; }
   .sheet-note { color: var(--muted); font-size: 14px; line-height: 1.5; margin: 0 0 8px; }
   .tabs { display: flex; gap: 6px; padding: 0 18px 10px; }
@@ -85,10 +89,13 @@
   }
   .tabs button.on { background: var(--panel-2); color: var(--accent); }
   main {
-    flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
-    padding: 0 12px calc(var(--footer-h, 230px) + 12px);
+    flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: auto;
+    padding: 0 12px;
     -webkit-overflow-scrolling: touch;
   }
+  /* The wrapper is always 1px taller than its scroller, so even a short or empty list can be
+     pulled and snaps back like a native iOS list. The bottom padding keeps the last row clear of the player bar. */
+  .scrollin { min-height: calc(100% + 1px); padding-bottom: calc(var(--footer-h, 230px) + 12px); }
   .count { color: var(--muted); font-size: 13px; padding: 0 6px 8px; min-height: 8px; }
   ul { list-style: none; margin: 0; padding: 0; }
   li { display: flex; align-items: center; border-radius: 12px; margin-bottom: 2px; }
@@ -113,7 +120,7 @@
   }
   .plhead { padding: 0 6px 10px; }
   .plhead .back { background: none; border: 0; color: var(--accent); font: inherit; font-size: 15px; padding: 4px 0 8px; }
-  .plhead h2 { margin: 0 0 12px; font-size: 24px; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+  .plhead h2 { margin: 0; font-size: 24px; letter-spacing: -0.01em; overflow-wrap: anywhere; text-align: center; }
   .plbar { display: flex; gap: 8px; flex-wrap: wrap; }
   .pill { background: var(--panel-2); color: var(--text); border: 0; border-radius: 999px; padding: 9px 16px; font: inherit; font-size: 14px; font-weight: 600; }
   .pill.primary { background: var(--accent); color: var(--accent-ink); }
@@ -151,7 +158,7 @@
   }
   #sheet { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,0.6); display: flex; align-items: flex-end; }
   #sheet .panel {
-    background: var(--panel); width: 100%; border-radius: 22px 22px 0 0; max-height: 75%; overflow-y: auto;
+    background: var(--panel); width: 100%; border-radius: 22px 22px 0 0; max-height: 75%; overflow-y: auto; -webkit-overflow-scrolling: touch;
     padding: 18px 18px calc(env(safe-area-inset-bottom, 0px) + 18px);
   }
   #sheet h3 { margin: 0 0 12px; font-size: 18px; }
@@ -201,9 +208,10 @@
   .ftitle { font-size: 22px; font-weight: 700; text-align: center; overflow-wrap: anywhere; margin: 6px 0 14px; line-height: 1.25; max-height: 3.75em; overflow: hidden; }
   .fplayer .controls { margin-top: 6px; }
   .fscroll {
-    flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
-    padding: 0 12px calc(env(safe-area-inset-bottom, 0px) + 24px); border-top: 1px solid var(--panel-2);
+    flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: auto; -webkit-overflow-scrolling: touch;
+    padding: 0 12px; border-top: 1px solid var(--panel-2);
   }
+  .fin { min-height: calc(100% + 1px); padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 24px); }
   .fqhead { display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; font-weight: 600; letter-spacing: 0.04em; padding: 14px 6px 8px; }
   .fempty { color: var(--muted); font-size: 14px; line-height: 1.5; padding: 10px 6px; }
 </style>
@@ -230,11 +238,13 @@
 </nav>
 
 <main>
-  <div class="plhead hidden" id="plHead"></div>
-  <div class="count" id="count"></div>
-  <ul id="list"></ul>
-  <div class="empty hidden" id="empty"></div>
-  <div class="storage" id="storage"></div>
+  <div class="scrollin">
+    <div class="plhead hidden" id="plHead"></div>
+    <div class="count" id="count"></div>
+    <ul id="list"></ul>
+    <div class="empty hidden" id="empty"></div>
+    <div class="storage" id="storage"></div>
+  </div>
 </main>
 
 <footer>
@@ -306,9 +316,11 @@
     </div>
   </div>
   <div class="fscroll" id="fScroll">
-    <div class="fqhead"><span>Up next</span><span id="fCount"></span></div>
-    <ul id="fList"></ul>
-    <div class="fempty hidden" id="fEmpty"></div>
+    <div class="fin">
+      <div class="fqhead"><span>Up next</span><span id="fCount"></span></div>
+      <ul id="fList"></ul>
+      <div class="fempty hidden" id="fEmpty"></div>
+    </div>
   </div>
 </div>
 
@@ -320,7 +332,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v20';
+  const APP_VERSION = 'v22';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -569,23 +581,21 @@
     const back = mkBtn('back', '\u2039 Playlists', null, () => { openPl = null; render(); });
     const h = document.createElement('h2');
     h.textContent = pl.name;
-    const bar = document.createElement('div');
-    bar.className = 'plbar';
-    bar.append(
-      mkBtn('pill primary', 'Play', 'Play playlist', () => playPlaylist(pl)),
-      mkBtn('pill', 'Rename', null, () => renamePlaylist(pl)),
-      mkBtn('pill', 'Cover', 'Playlist cover image', () => openCoverMenu(pl)),
-      mkBtn('pill', 'Delete', null, () => deletePlaylist(pl))
+    const nameRow = document.createElement('div');
+    nameRow.className = 'plnamerow';
+    nameRow.append(
+      document.createElement('span'),
+      h,
+      mkBtn('act more', '\u22ef', 'Playlist options', () => openPlaylistMenu(pl))
     );
-    const titleRow = document.createElement('div');
-    titleRow.className = 'plhrow';
+    head.appendChild(back);
     if (covers.has(pl.id)) {
-      const big = mkArt(covers.get(pl.id), true);
+      const big = mkArt(covers.get(pl.id), false);
+      big.classList.add('huge');
       big.addEventListener('click', () => openCoverMenu(pl));
-      titleRow.appendChild(big);
+      head.appendChild(big);
     }
-    titleRow.appendChild(h);
-    head.append(back, titleRow, bar);
+    head.appendChild(nameRow);
     if (!ids.length) {
       empty.innerHTML = '<strong>This playlist is empty.</strong><br>Go to <strong>Songs</strong> and tap the <strong>+</strong> next to a song to add it here.';
       empty.classList.remove('hidden');
@@ -593,10 +603,12 @@
       empty.innerHTML = '<strong>No songs match.</strong><br>Try a different search.';
       empty.classList.remove('hidden');
     }
-    shownIds.forEach((id) => list.appendChild(mkPlaylistRow(pl, id, shownIds)));
+    const pos = new Map(ids.map((x, i) => [x, i + 1]));
+    const numCh = String(ids.length).length + 1;
+    shownIds.forEach((id) => list.appendChild(mkPlaylistRow(pl, id, shownIds, pos.get(id), numCh)));
   }
 
-  function mkPlaylistRow(pl, id, queueIds) {
+  function mkPlaylistRow(pl, id, queueIds, num, numCh) {
     const s = songById(id);
     const li = document.createElement('li');
     li.className = 'plrow' + (id === curId ? ' current' : '');
@@ -619,7 +631,11 @@
     pick.appendChild(t);
     pick.addEventListener('click', () => startQueue(queueIds, pl.name, pl.id, id));
     const more = mkBtn('act more', '\u22ef', 'More options for ' + songTitle(s), () => openSongMenu(id));
-    slide.append(handle, pick, more);
+    const idx = document.createElement('span');
+    idx.className = 'idx';
+    idx.textContent = num + '.';
+    idx.style.minWidth = numCh + 'ch';
+    slide.append(handle, idx, pick, more);
     li.append(bg, slide);
     li.addEventListener('click', (e) => { if (li._wasDrag) { e.stopPropagation(); e.preventDefault(); li._wasDrag = false; } }, true);
     attachSwipe(li, slide, () => removeFromPlaylist(pl, id));
@@ -903,6 +919,20 @@
       $('#coverInput').click();
     });
     if (covers.has(pl.id)) sheetOpt(panel, 'Remove image', () => { closeSheet(); removeCover(pl); }, true);
+    sheetCancel(panel, 'Cancel');
+    $('#sheet').classList.remove('hidden');
+  }
+
+  function openPlaylistMenu(pl) {
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = pl.name;
+    panel.appendChild(h);
+    sheetOpt(panel, 'Play', () => { closeSheet(); playPlaylist(pl); });
+    sheetOpt(panel, 'Rename', () => { closeSheet(); renamePlaylist(pl); });
+    sheetOpt(panel, 'Cover image\u2026', () => { closeSheet(); openCoverMenu(pl); });
+    sheetOpt(panel, 'Delete playlist', () => { closeSheet(); deletePlaylist(pl); }, true);
     sheetCancel(panel, 'Cancel');
     $('#sheet').classList.remove('hidden');
   }
