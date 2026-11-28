@@ -277,6 +277,23 @@
   @keyframes toastOut { from { opacity: 1; transform: translate(-50%, 0); } to { opacity: 0; transform: translate(-50%, 0); } }
   button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+  /* compact song rows: pinch in on a song list to compact it, spread out to bring the subtitles back.
+     Only song rows (li[data-sid]) change; the list of playlists stays as it is. */
+  li[data-sid] .meta { max-height: 18px; overflow: hidden; }
+  main.compact li[data-sid] .pick { padding-top: 7px; padding-bottom: 7px; gap: 0; }
+  main.compact li[data-sid] .title { font-size: 14px; }
+  main.compact li[data-sid] .meta { max-height: 0; opacity: 0; }
+  main.compact li[data-sid] .idx { font-size: 12px; }
+  main.compact li[data-sid] .handle { padding-top: 5px; padding-bottom: 5px; }
+  main.compact li[data-sid] .act.plus, main.compact li[data-sid] .act.more { padding-top: 3px; padding-bottom: 3px; }
+  @media (prefers-reduced-motion: no-preference) {
+    li[data-sid] .pick { transition: padding .3s cubic-bezier(.2, .8, .3, 1), gap .3s cubic-bezier(.2, .8, .3, 1), background-color .12s; }
+    li[data-sid] .title, li[data-sid] .idx { transition: font-size .3s cubic-bezier(.2, .8, .3, 1), color .15s; }
+    li[data-sid] .meta { transition: max-height .3s cubic-bezier(.2, .8, .3, 1), opacity .22s ease; }
+    li[data-sid] .handle { transition: padding .3s cubic-bezier(.2, .8, .3, 1), transform .14s cubic-bezier(.3,1.5,.5,1); }
+    li[data-sid] .act.plus, li[data-sid] .act.more { transition: padding .3s cubic-bezier(.2, .8, .3, 1), transform .14s cubic-bezier(.3,1.5,.5,1); }
+  }
+
   /* tap-to-expand now playing area */
   .nowarea { display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 7px 0 8px; }
   .nowtext { flex: 1; min-width: 0; position: relative; top: -15px; }
@@ -334,7 +351,7 @@
 
 <div class="pinhead hidden" id="pinHead"></div>
 
-<main>
+<main class="compact">
   <div class="scrollin">
     <div class="plhead hidden" id="plHead"></div>
     <div class="count" id="count"></div>
@@ -449,7 +466,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v51';
+  const APP_VERSION = 'v52';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -482,6 +499,8 @@
   let scopeKey = '';       // which list the search text belongs to
   let recoveredFor = null;
   let recovering = false;
+  let listCompact = true;  // song lists start compact (pinched in); spreading two fingers shows subtitles again
+  let pinchActive = false; // two fingers are on the list, so row swipes and long presses stand down
 
   // ---------- storage (IndexedDB) ----------
   // NOTE: database name stays 'pocket-player' so songs imported before the rename are kept.
@@ -849,6 +868,7 @@
       cancel();
       timer = setTimeout(() => {
         timer = null;
+        if (pinchActive) return;
         swallowClick = true; // the release that follows must not count as a tap
         try { if (navigator.vibrate) navigator.vibrate(12); } catch { /* ignore */ }
         enterSelect(id);
@@ -1620,6 +1640,11 @@
       slide.style.transition = 'none';
     });
     li.addEventListener('pointermove', (e) => {
+      if (pinchActive) {
+        // a pinch is not a swipe: put the row back and never remove it
+        if (active) { active = false; slide.style.transition = 'transform .18s ease'; slide.style.transform = ''; }
+        return;
+      }
       if (!active || e.pointerId !== pid) return;
       const mx = e.clientX - sx, my = e.clientY - sy;
       if (!locked) {
@@ -3409,6 +3434,59 @@
       }
     }, { passive: true });
   })();
+  // ---------- pinch to compact / expand song rows ----------
+  // Pinch in: hide subtitles, smaller text, shorter rows. Spread out: back to normal.
+  // Works in the Songs tab and inside a playlist. The row under your fingers stays in place while the rows resize.
+  function setCompact(on, cy) {
+    if (on === listCompact) return;
+    const main = $('main');
+    let anchor = null, top0 = 0;
+    for (const r of main.querySelectorAll('#list li[data-sid]')) {
+      const b = r.getBoundingClientRect();
+      if (b.bottom >= cy) { anchor = r; top0 = b.top; break; }
+    }
+    listCompact = on;
+    main.classList.toggle('compact', on);
+    try { if (navigator.vibrate) navigator.vibrate(8); } catch { /* ignore */ }
+    if (!anchor) return;
+    const end = performance.now() + (reduceMotion() ? 0 : 380);
+    const keep = () => {
+      if (!anchor.isConnected) return;
+      main.scrollTop += anchor.getBoundingClientRect().top - top0;
+      if (performance.now() < end) requestAnimationFrame(keep);
+    };
+    keep();
+  }
+  (() => {
+    const main = $('main');
+    let d0 = 0, done = false;
+    const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const songView = () => tab === 'songs' || openPl !== null;
+    main.addEventListener('touchstart', (e) => {
+      if (e.touches.length < 2) return;
+      pinchActive = true;
+      if (e.touches.length === 2) { d0 = dist(e.touches); done = false; }
+    }, { passive: true });
+    main.addEventListener('touchmove', (e) => {
+      if (!pinchActive || e.touches.length < 2) return;
+      e.preventDefault(); // no scrolling while pinching
+      if (done || !d0 || !songView()) return;
+      const r = dist(e.touches) / d0;
+      if (r < 0.8 || r > 1.25) {
+        done = true; // one change per pinch
+        setCompact(r < 0.8, (e.touches[0].clientY + e.touches[1].clientY) / 2);
+      }
+    }, { passive: false });
+    const end = (e) => {
+      if (pinchActive && e.touches.length === 0) {
+        pinchActive = false;
+        swallowClick = true; // lifting the fingers must not count as a tap on a song
+      }
+    };
+    main.addEventListener('touchend', end, { passive: true });
+    main.addEventListener('touchcancel', end, { passive: true });
+  })();
+
   // ---------- button animations ----------
   function popIcon(svg, kind) {
     if (!svg || !svg.animate || reduceMotion()) return;
