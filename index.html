@@ -73,6 +73,11 @@
   .idx { flex: none; text-align: right; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; padding-right: 2px; }
   li.plrow.current .idx { color: var(--accent); }
   li.plrow .idx + .pick { padding-left: 6px; }
+  .sortrow { display: flex; justify-content: center; margin: 2px 0 4px; }
+  .sortbtn { background: var(--panel); color: var(--muted); border: 0; border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 13px; font-weight: 600; }
+  .sortbtn b { color: var(--accent); font-weight: 600; }
+  #sheet .opt .sub { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+  #sheet .sheet-sec { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin: 12px 10px 4px; }
   .cover-preview { display: block; width: 140px; height: 140px; border-radius: 14px; object-fit: cover; margin: 0 auto 12px; }
   .sheet-note { color: var(--muted); font-size: 14px; line-height: 1.5; margin: 0 0 8px; }
   .tabs { display: flex; gap: 6px; padding: 0 18px 10px; }
@@ -365,7 +370,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v24';
+  const APP_VERSION = 'v25';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -382,6 +387,7 @@
   let tab = 'songs';
   let openPl = null;
   let covers = new Map();  // playlist id -> cover image as a data URL
+  let stats = new Map();   // song id -> { id, plays, lastPlayed, firstPlayed, dur }
   let query = '';          // search text for whichever list is showing
   let scopeKey = '';       // which list the search text belongs to
   let recoveredFor = null;
@@ -390,13 +396,15 @@
   // ---------- storage (IndexedDB) ----------
   // NOTE: database name stays 'pocket-player' so songs imported before the rename are kept.
   const dbReady = new Promise((resolve, reject) => {
-    const req = indexedDB.open('pocket-player', 4);
+    const req = indexedDB.open('pocket-player', 5);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains('songs')) db.createObjectStore('songs', { keyPath: 'id', autoIncrement: true });
       if (!db.objectStoreNames.contains('playlists')) db.createObjectStore('playlists', { keyPath: 'id', autoIncrement: true });
       if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('covers')) db.createObjectStore('covers', { keyPath: 'id' });
+      // listening stats per song (plays, lastPlayed, dur), kept apart so the audio blob is never rewritten
+      if (!db.objectStoreNames.contains('stats')) db.createObjectStore('stats', { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -420,6 +428,8 @@
     const metas = await dbRun('meta', 'readonly', (s) => s.getAll());
     const titles = new Map(metas.map((m) => [m.id, m.title]));
     songs.forEach((s) => { if (titles.has(s.id)) s.title = titles.get(s.id); });
+    const st = await dbRun('stats', 'readonly', (s) => s.getAll());
+    stats = new Map(st.map((x) => [x.id, x]));
     songs.sort((a, b) => songTitle(a).localeCompare(songTitle(b), undefined, { numeric: true, sensitivity: 'base' }));
     playlists = await dbRun('playlists', 'readonly', (s) => s.getAll());
     const cv = await dbRun('covers', 'readonly', (s) => s.getAll());
@@ -429,6 +439,219 @@
   }
 
   const savePlaylist = (pl) => dbRun('playlists', 'readwrite', (s) => s.put(pl));
+
+  // ---------- listening stats ----------
+  const statOf = (id) => stats.get(id) || { id, plays: 0, lastPlayed: 0, firstPlayed: 0, dur: 0 };
+  async function putStat(st) {
+    stats.set(st.id, st);
+    try { await dbRun('stats', 'readwrite', (s) => s.put(st)); } catch { /* ignore */ }
+  }
+  // Importing a backup: keep the bigger numbers, so re-importing your own backup never double-counts.
+  async function mergeStat(id, m) {
+    const plays = Number(m.plays) || 0, last = Number(m.lastPlayed) || 0, first = Number(m.firstPlayed) || 0, dur = Number(m.dur) || 0;
+    if (!plays && !last && !first && !dur) return;
+    const cur = statOf(id);
+    const firsts = [cur.firstPlayed, first].filter((x) => x > 0);
+    await putStat({
+      id,
+      plays: Math.max(cur.plays || 0, plays),
+      lastPlayed: Math.max(cur.lastPlayed || 0, last),
+      firstPlayed: firsts.length ? Math.min(...firsts) : 0,
+      dur: cur.dur || dur
+    });
+  }
+  async function recordListen(id) {
+    const st = { ...statOf(id) };
+    const now = Date.now();
+    st.plays = (st.plays || 0) + 1;
+    st.lastPlayed = now;
+    if (!st.firstPlayed) st.firstPlayed = now;
+    await putStat(st);
+  }
+  function recordDuration(id, d) {
+    if (!isFinite(d) || d <= 0) return;
+    const st = statOf(id);
+    if (Math.abs((st.dur || 0) - d) < 0.5) return;
+    putStat({ ...st, dur: d });
+  }
+
+  // A play counts as a "listen" once you've actually heard 30 seconds of it (or half, for short songs).
+  // Seeking ahead doesn't count as listening. Each loop of a looped song is a new listen.
+  let listen = { id: null, heard: 0, lastT: 0, counted: false };
+  function resetListen(id) { listen = { id, heard: 0, lastT: 0, counted: false }; }
+  function trackListen(t, d) {
+    if (curId === null) return;
+    if (listen.id !== curId) resetListen(curId);
+    const dt = t - listen.lastT;
+    // a big jump back to the start (loop restart) begins a fresh listen
+    if (loop && dt < -2 && t < 2 && listen.counted) { resetListen(curId); listen.lastT = t; return; }
+    if (dt > 0 && dt < 1.5) listen.heard += dt;
+    listen.lastT = t;
+    const need = isFinite(d) && d > 0 ? Math.min(30, d * 0.5) : 30;
+    if (!listen.counted && listen.heard >= need) {
+      listen.counted = true;
+      const id = curId;
+      recordListen(id).then(() => {
+        const op = tab === 'playlists' && openPl !== null ? playlists.find((p) => p.id === openPl) : null;
+        if (op && plSort(op) !== 'manual' && !document.querySelector('li.plrow.dragging')) renderList();
+      });
+    }
+  }
+
+  // ---------- playlist sorting ----------
+  // Each playlist remembers its own sort. 'manual' keeps the order you set with the drag handles.
+  const SORTS = [
+    { key: 'manual', label: 'Manual', sub: 'Your own order (drag to rearrange)' },
+    { key: 'az', label: 'A–Z', sec: 'Name' },
+    { key: 'za', label: 'Z–A' },
+    { key: 'addedNew', label: 'Recently added at the top', sec: 'Added to playlist' },
+    { key: 'addedOld', label: 'Recently added at the bottom' },
+    { key: 'mostPlayed', label: 'Most listens first', sec: 'Listens' },
+    { key: 'leastPlayed', label: 'Least listens first' },
+    { key: 'recent', label: 'Recently listened to', sub: 'Last heard at the top' },
+    { key: 'obscure', label: 'Obscure', sub: 'Not heard in the longest time at the top' },
+    { key: 'neverFirst', label: 'Never listened first', sub: 'Unheard songs at the top' },
+    { key: 'libNew', label: 'Newest in library first', sec: 'Other' },
+    { key: 'longest', label: 'Longest first' },
+    { key: 'shortest', label: 'Shortest first' },
+    { key: 'random', label: 'Random', sub: 'A fixed random order you can reshuffle' }
+  ];
+  const sortInfo = (k) => SORTS.find((x) => x.key === k) || SORTS[0];
+  const plSort = (pl) => (pl.sort && SORTS.some((x) => x.key === pl.sort) ? pl.sort : 'manual');
+  const addedMap = (pl) => (pl.addedAt && typeof pl.addedAt === 'object' ? pl.addedAt : (pl.addedAt = {}));
+  function markAdded(pl, ids) {
+    const m = addedMap(pl), now = Date.now();
+    ids.forEach((id, i) => { m[id] = now + i; }); // +i keeps a batch in the order it was added
+  }
+  // small seeded hash so 'random' stays put until you reshuffle
+  function hashMix(seed, id) {
+    let h = (seed ^ (id * 2654435761)) >>> 0;
+    h = Math.imul(h ^ (h >>> 16), 2246822507) >>> 0;
+    h = Math.imul(h ^ (h >>> 13), 3266489909) >>> 0;
+    return (h ^ (h >>> 16)) >>> 0;
+  }
+
+  // valid song ids in display (and play) order
+  function plIds(pl) {
+    const ids = validIds(pl);
+    const mode = plSort(pl);
+    if (mode === 'manual') return ids;
+    const pos = new Map(ids.map((id, i) => [id, i]));
+    const added = addedMap(pl);
+    // songs added before add-times were tracked fall back to their position in the playlist
+    const addT = (id) => added[id] || pos.get(id) + 1;
+    const name = (id) => songTitle(songById(id));
+    const byName = (a, b) => name(a).localeCompare(name(b), undefined, { numeric: true, sensitivity: 'base' });
+    const st = (id) => statOf(id);
+    const tie = (a, b) => byName(a, b) || pos.get(a) - pos.get(b);
+    const cmp = {
+      az: byName,
+      za: (a, b) => byName(b, a),
+      addedNew: (a, b) => addT(b) - addT(a),
+      addedOld: (a, b) => addT(a) - addT(b),
+      mostPlayed: (a, b) => (st(b).plays || 0) - (st(a).plays || 0) || (st(b).lastPlayed || 0) - (st(a).lastPlayed || 0),
+      leastPlayed: (a, b) => (st(a).plays || 0) - (st(b).plays || 0) || (st(a).lastPlayed || 0) - (st(b).lastPlayed || 0),
+      recent: (a, b) => (st(b).lastPlayed || 0) - (st(a).lastPlayed || 0),
+      obscure: (a, b) => (st(a).lastPlayed || 0) - (st(b).lastPlayed || 0),
+      neverFirst: (a, b) => ((st(a).plays || 0) > 0) - ((st(b).plays || 0) > 0) || (st(a).lastPlayed || 0) - (st(b).lastPlayed || 0),
+      libNew: (a, b) => ((songById(b).added || 0) - (songById(a).added || 0)),
+      // songs whose length isn't known yet (never played) go to the bottom
+      longest: (a, b) => (st(b).dur || -1) - (st(a).dur || -1),
+      shortest: (a, b) => (st(a).dur || Infinity) - (st(b).dur || Infinity) || 0,
+      random: (a, b) => hashMix(pl.sortSeed || 1, a) - hashMix(pl.sortSeed || 1, b)
+    }[mode];
+    return ids.slice().sort((a, b) => {
+      const r = cmp(a, b);
+      return (Number.isNaN(r) || !r) ? tie(a, b) : r;
+    });
+  }
+
+  const ago = (t) => {
+    const s = Math.max(0, (Date.now() - t) / 1000);
+    if (s < 60) return 'just now';
+    if (s < 3600) return Math.floor(s / 60) + 'm ago';
+    if (s < 86400) return Math.floor(s / 3600) + 'h ago';
+    if (s < 86400 * 30) return Math.floor(s / 86400) + 'd ago';
+    if (s < 86400 * 365) return Math.floor(s / (86400 * 30)) + 'mo ago';
+    return Math.floor(s / (86400 * 365)) + 'y ago';
+  };
+  // a small hint under each song showing the number the sort is based on
+  function sortMeta(pl, id) {
+    const st = statOf(id);
+    switch (plSort(pl)) {
+      case 'addedNew': case 'addedOld': { const t = addedMap(pl)[id]; return t ? 'Added ' + ago(t) : 'Added a while ago'; }
+      case 'mostPlayed': case 'leastPlayed': return plural(st.plays || 0, 'listen');
+      case 'recent': case 'obscure': case 'neverFirst': return st.lastPlayed ? 'Heard ' + ago(st.lastPlayed) + ' · ' + plural(st.plays || 0, 'listen') : 'Never listened';
+      case 'libNew': { const s = songById(id); return s && s.added ? 'In library since ' + ago(s.added) : ''; }
+      case 'longest': case 'shortest': return st.dur ? fmtTime(st.dur) : 'Length unknown (play it once)';
+      default: return '';
+    }
+  }
+
+  async function setPlaylistSort(pl, key) {
+    pl.sort = key;
+    if (key === 'random' && !pl.sortSeed) pl.sortSeed = (Math.random() * 4294967295) >>> 0 || 1;
+    await savePlaylist(pl);
+    refreshQueue(pl);
+    render();
+    toast('Sorted: ' + sortInfo(key).label);
+  }
+
+  function openSortMenu(pl) {
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'Sort "' + pl.name + '"';
+    panel.appendChild(h);
+    const cur = plSort(pl);
+    for (const o of SORTS) {
+      if (o.sec) {
+        const sec = document.createElement('div');
+        sec.className = 'sheet-sec';
+        sec.textContent = o.sec;
+        panel.appendChild(sec);
+      }
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'opt' + (o.key === cur ? ' member' : '');
+      const label = document.createElement('span');
+      label.textContent = o.label;
+      if (o.sub) { const s = document.createElement('span'); s.className = 'sub'; s.textContent = o.sub; label.appendChild(s); }
+      const tick = document.createElement('span'); tick.className = 'tick'; tick.textContent = o.key === cur ? '✓' : '';
+      b.append(label, tick);
+      b.addEventListener('click', () => { closeSheet(); if (o.key !== cur) setPlaylistSort(pl, o.key); });
+      panel.appendChild(b);
+    }
+    if (cur !== 'manual') {
+      const sec = document.createElement('div');
+      sec.className = 'sheet-sec';
+      sec.textContent = 'Actions';
+      panel.appendChild(sec);
+      if (cur === 'random') {
+        sheetOpt(panel, 'Reshuffle', async () => {
+          closeSheet();
+          pl.sortSeed = (Math.random() * 4294967295) >>> 0 || 1;
+          await savePlaylist(pl);
+          refreshQueue(pl);
+          render();
+          toast('Reshuffled');
+        });
+      }
+      sheetOpt(panel, 'Keep this order as Manual', async () => {
+        closeSheet();
+        const ids = plIds(pl);
+        const gone = pl.songIds.filter((id) => !ids.includes(id));
+        pl.songIds = [...ids, ...gone];
+        pl.sort = 'manual';
+        await savePlaylist(pl);
+        refreshQueue(pl);
+        render();
+        toast('Saved as your manual order');
+      });
+    }
+    sheetCancel(panel, 'Cancel');
+    showSheet();
+  }
 
   // ---------- helpers ----------
   const cleanName = (n) => n.replace(/\.[^.]+$/, '');
@@ -636,7 +859,7 @@
     }
 
     const pl = playlists.find((p) => p.id === openPl);
-    const ids = validIds(pl);
+    const ids = plIds(pl);
     const shownIds = ids.filter((id) => matchesQuery(songTitle(songById(id))));
     count.textContent = countText(shownIds.length, ids.length, 'song');
     head.classList.remove('hidden');
@@ -658,6 +881,17 @@
       head.appendChild(big);
     }
     head.appendChild(nameRow);
+    const sortRow = document.createElement('div');
+    sortRow.className = 'sortrow';
+    const sb = document.createElement('button');
+    sb.type = 'button';
+    sb.className = 'sortbtn';
+    sb.setAttribute('aria-label', 'Sort: ' + sortInfo(plSort(pl)).label + '. Change sort');
+    sb.innerHTML = 'Sort: <b></b> ▾';
+    sb.querySelector('b').textContent = sortInfo(plSort(pl)).label;
+    sb.addEventListener('click', () => openSortMenu(pl));
+    sortRow.appendChild(sb);
+    head.appendChild(sortRow);
     if (!ids.length) {
       empty.innerHTML = '<strong>This playlist is empty.</strong><br>Go to <strong>Songs</strong> and tap the <strong>+</strong> next to a song to add it here.';
       empty.classList.remove('hidden');
@@ -691,6 +925,8 @@
     t.className = 'title';
     t.textContent = songTitle(s);
     pick.appendChild(t);
+    const metaText = sortMeta(pl, id);
+    if (metaText) { const m = document.createElement('span'); m.className = 'meta'; m.textContent = metaText; pick.appendChild(m); }
     pick.addEventListener('click', () => startQueue(queueIds, pl.name, pl.id, id));
     const more = mkBtn('act more', '\u22ef', 'More options for ' + songTitle(s), () => openSongMenu(id));
     const idx = document.createElement('span');
@@ -705,6 +941,12 @@
       // row positions no longer match the playlist order, so reordering waits until the search is cleared
       handle.style.opacity = '0.3';
       handle.addEventListener('click', () => toast('Clear the search to reorder'));
+      return li;
+    }
+    if (plSort(pl) !== 'manual') {
+      // a sorted list decides its own order; dragging only works in Manual
+      handle.style.opacity = '0.3';
+      handle.addEventListener('click', () => toast('Sorted by ' + sortInfo(plSort(pl)).label + '. Switch to Manual to reorder'));
       return li;
     }
     attachDrag(li, handle, {
@@ -987,6 +1229,7 @@
     h.textContent = pl.name;
     panel.appendChild(h);
     sheetOpt(panel, 'Play', () => { closeSheet(); playPlaylist(pl); });
+    sheetOpt(panel, 'Sort… (' + sortInfo(plSort(pl)).label + ')', () => { closeSheet(); setTimeout(() => openSortMenu(pl), reduceMotion() ? 0 : 260); });
     sheetOpt(panel, 'Rename', () => { closeSheet(); renamePlaylist(pl); });
     sheetOpt(panel, 'Cover image\u2026', () => { closeSheet(); openCoverMenu(pl); });
     sheetOpt(panel, 'Delete playlist', () => { closeSheet(); deletePlaylist(pl); }, true);
@@ -1052,7 +1295,15 @@
       const goodIds = new Set(good.map((s) => s.id));
       const coverBlobs = [];
       const plHeaders = playlists.map((p) => {
-        const entry = { name: p.name, songIds: p.songIds.filter((id) => goodIds.has(id)) };
+        const kept = p.songIds.filter((id) => goodIds.has(id));
+        const am = addedMap(p);
+        const entry = {
+          name: p.name,
+          songIds: kept,
+          addedAt: kept.map((id) => am[id] || null), // lines up with songIds
+          sort: plSort(p),
+          sortSeed: p.sortSeed || null
+        };
         const du = covers.get(p.id);
         if (du) {
           try {
@@ -1066,9 +1317,15 @@
       });
       const header = {
         app: 'OXLSP',
-        version: 1,
+        version: 2,
         exported: new Date().toISOString(),
-        songs: good.map((s) => ({ id: s.id, name: s.name, title: s.title || null, type: s.type || s.blob.type || 'audio/mpeg', size: s.blob.size, added: s.added || null })),
+        songs: good.map((s) => {
+          const st = statOf(s.id);
+          return {
+            id: s.id, name: s.name, title: s.title || null, type: s.type || s.blob.type || 'audio/mpeg', size: s.blob.size, added: s.added || null,
+            plays: st.plays || 0, lastPlayed: st.lastPlayed || null, firstPlayed: st.firstPlayed || null, dur: st.dur || null
+          };
+        }),
         playlists: plHeaders
       };
       const hbytes = new TextEncoder().encode(JSON.stringify(header));
@@ -1157,12 +1414,13 @@
         off += m.size;
         toast('Importing song ' + (k + 1) + ' of ' + list.length + '...');
         const dup = known.find((x) => x.name === m.name && x.size === m.size);
-        if (dup) { idMap.set(m.id, dup.id); skipped++; continue; }
+        if (dup) { idMap.set(m.id, dup.id); skipped++; await mergeStat(dup.id, m); continue; }
         try {
           const type = m.type || 'audio/mpeg';
           const blob = new Blob([file.slice(start, start + m.size)], { type });
           const id = await dbRun('songs', 'readwrite', (st) => st.add({ name: m.name, size: m.size, type, blob, added: m.added || Date.now() }));
           if (m.title) await dbRun('meta', 'readwrite', (st) => st.put({ id, title: m.title }));
+          await mergeStat(id, m);
           idMap.set(m.id, id);
           known.push({ id, name: m.name, size: m.size });
           added++;
@@ -1173,7 +1431,16 @@
       let plNew = 0, plMerged = 0;
       let coversAdded = 0;
       for (const p of (Array.isArray(header.playlists) ? header.playlists : [])) {
-        const ids = (p.songIds || []).map((i) => idMap.get(i)).filter((i) => i !== undefined);
+        const src = p.songIds || [];
+        const ids = [];
+        const impAdded = {};
+        src.forEach((i, k) => {
+          const id = idMap.get(i);
+          if (id === undefined) return;
+          ids.push(id);
+          const t = Array.isArray(p.addedAt) ? p.addedAt[k] : null;
+          if (typeof t === 'number' && t > 0) impAdded[id] = t;
+        });
         const cStart = off;
         if (p.coverSize) off += p.coverSize;
         const existing = byName.get(p.name);
@@ -1183,13 +1450,18 @@
           const fresh = ids.filter((id) => !existing.songIds.includes(id));
           if (fresh.length) {
             existing.songIds = [...existing.songIds, ...fresh];
+            const am = addedMap(existing);
+            const now = Date.now();
+            fresh.forEach((id, k) => { am[id] = impAdded[id] || now + k; });
             await savePlaylist(existing);
             refreshQueue(existing);
           }
           plMerged++;
         } else {
-          const id = await dbRun('playlists', 'readwrite', (s) => s.add({ name: p.name, songIds: ids }));
-          byName.set(p.name, { id, name: p.name, songIds: ids });
+          const rec = { name: p.name, songIds: ids, addedAt: impAdded, sort: SORTS.some((x) => x.key === p.sort) ? p.sort : 'manual' };
+          if (typeof p.sortSeed === 'number' && p.sortSeed > 0) rec.sortSeed = p.sortSeed;
+          const id = await dbRun('playlists', 'readwrite', (s) => s.add(rec));
+          byName.set(p.name, { id, ...rec });
           plId = id;
           plNew++;
         }
@@ -1254,12 +1526,13 @@
   }
 
   function refreshQueue(pl) {
-    if (queuePlId === pl.id) { queue = validIds(pl); rebuildOrder(); }
+    if (queuePlId === pl.id) { queue = plIds(pl); rebuildOrder(); }
   }
 
   async function toggleMember(pl, songId) {
     const has = pl.songIds.includes(songId);
     pl.songIds = has ? pl.songIds.filter((x) => x !== songId) : [...pl.songIds, songId];
+    if (has) delete addedMap(pl)[songId]; else markAdded(pl, [songId]);
     await savePlaylist(pl);
     refreshQueue(pl);
   }
@@ -1276,7 +1549,7 @@
   }
 
   function playPlaylist(pl) {
-    const ids = validIds(pl);
+    const ids = plIds(pl);
     if (!ids.length) { toast('Add some songs to this playlist first'); return; }
     const start = shuffle ? ids[Math.floor(Math.random() * ids.length)] : ids[0];
     startQueue(ids, pl.name, pl.id, start);
@@ -1421,11 +1694,12 @@
     sh.classList.remove('hidden', 'closing', 'open');
     void sh.offsetWidth;
     sh.classList.add('open');
+    $('#sheetPanel').scrollTop = 0; // each menu opens at its top
     if (!reduceMotion()) {
       // the menu's rows pop in one after another
       Array.from($('#sheetPanel').children).forEach((c, i) => {
         c.style.animation = 'itemIn .42s cubic-bezier(.2, .9, .3, 1) backwards';
-        c.style.animationDelay = (70 + i * 38) + 'ms';
+        c.style.animationDelay = (70 + Math.min(i, 10) * 38) + 'ms'; // capped so long menus (like Sort) don't lag
       });
     }
   }
@@ -1629,6 +1903,7 @@
     onSilence = false;
     advanceToken++;
     preEnding = null;
+    resetListen(id);
     clearTimeout(silenceTimer);
     swapping = true;
     audio.src = objectUrl;
@@ -1761,9 +2036,12 @@
     rebuildOrder();
     await dbRun('songs', 'readwrite', (st) => st.delete(s.id));
     try { await dbRun('meta', 'readwrite', (st) => st.delete(s.id)); } catch { /* ignore */ }
+    try { await dbRun('stats', 'readwrite', (st) => st.delete(s.id)); } catch { /* ignore */ }
+    stats.delete(s.id);
     for (const pl of playlists) {
       if (pl.songIds.includes(s.id)) {
         pl.songIds = pl.songIds.filter((id) => id !== s.id);
+        delete addedMap(pl)[s.id];
         await savePlaylist(pl);
       }
     }
@@ -1794,6 +2072,7 @@
       const fresh = [...new Set(ids)].filter((id) => !pl.songIds.includes(id));
       if (fresh.length) {
         pl.songIds = [...pl.songIds, ...fresh];
+        markAdded(pl, fresh);
         await savePlaylist(pl);
         refreshQueue(pl);
         render();
@@ -1884,6 +2163,7 @@
     el.addEventListener('timeupdate', () => {
       if (!mine() || userPaused || onSilence) return;
       paintSeek();
+      trackListen(el.currentTime, el.duration);
       // Move on while the audio is still running. iOS handles a song change fine mid-playback,
       // but if the audio actually stops while the phone is locked it can leave the next song silent.
       const d = el.duration, t = el.currentTime;
@@ -1892,7 +2172,7 @@
         next(true);
       }
     });
-    el.addEventListener('loadedmetadata', () => { if (mine() && !userPaused && !onSilence) { paintSeek(); updatePosition(); } });
+    el.addEventListener('loadedmetadata', () => { if (mine() && !userPaused && !onSilence) { paintSeek(); updatePosition(); if (curId !== null) recordDuration(curId, el.duration); } });
     el.addEventListener('seeked', () => { if (mine() && !userPaused && !onSilence) { preEnding = null; updatePosition(); } });
     el.addEventListener('ended', () => { if (mine() && !userPaused && !onSilence) advanceFromEnded(); });
     el.addEventListener('error', () => {
