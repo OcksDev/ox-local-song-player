@@ -244,10 +244,6 @@
   .nowarea .chev { width: 24px; height: 24px; fill: var(--muted); flex: none; opacity: 0; position: relative; top: -15px; }
   .nowarea.active .chev { opacity: 1; }
 
-  /* frequency visualizers */
-  #viz { position: absolute; left: 18px; bottom: 100%; width: calc(100% - 36px); height: 220px; pointer-events: none; }
-  #fViz { position: absolute; left: 0; bottom: 0; width: 100%; height: calc(320px + env(safe-area-inset-bottom, 0px)); pointer-events: none; z-index: 3; }
-
   /* full screen player + queue */
   #full { position: absolute; inset: 0; z-index: 15; background: var(--ink); display: flex; flex-direction: column; }
   .fhead { display: flex; align-items: center; gap: 8px; padding: calc(env(safe-area-inset-top, 0px) + 10px) 10px 0; flex: none; }
@@ -301,7 +297,6 @@
 </main>
 
 <footer>
-  <canvas id="viz" aria-hidden="true"></canvas>
   <div class="nowarea" id="nowArea" role="button" tabindex="0" aria-label="Open full screen player">
     <div class="nowtext">
       <div class="now" id="now">Nothing playing</div>
@@ -376,7 +371,6 @@
       <div class="fempty hidden" id="fEmpty"></div>
     </div>
   </div>
-  <canvas id="fViz" aria-hidden="true"></canvas>
 </div>
 
 <div id="sheet" class="hidden"><div class="panel" id="sheetPanel"></div></div>
@@ -387,7 +381,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v38';
+  const APP_VERSION = 'v39';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -1569,7 +1563,6 @@
       if (ioBusy) { toast('Please wait, still working...'); return; }
       $('#importInput').click();
     });
-    sheetOpt(panel, 'Music visualizer: ' + (vizOn ? 'On' : 'Off'), () => { closeSheet(); setViz(!vizOn); });
     sheetOpt(panel, 'Reset audio (if playback is stuck)', () => { closeSheet(); resetAudioAll(); });
     sheetOpt(panel, 'Clear all data', () => { closeSheet(); clearAllData(); }, true);
     sheetCancel(panel, 'Cancel');
@@ -2482,207 +2475,15 @@
     });
   }
 
-  // ---------- frequency visualizer ----------
-  // The bars are computed ahead of time from a quiet, decoded copy of each song and then simply followed along
-  // with the playback position. Nothing is routed through the live audio output, so playback, seeking and the
-  // lock screen controls are never touched by it.
-  let vizOn = true;
-  try { vizOn = localStorage.getItem('oxlsp-visualizer') !== '0'; } catch { /* ignore */ }
+  // remove the setting the old visualizer kept on this device
+  try { localStorage.removeItem('oxlsp-visualizer'); } catch { /* ignore */ }
 
-  const BARS = 28;
-  const vizLevels = new Float32Array(BARS);
-  const vizAvg = new Float32Array(BARS);  // each bar's own recent average, used to spot hits
-  const vizLong = new Float32Array(BARS); // slower average, used to even out the left and right sides
-
-  const FFT_N = 1024, VIZ_SR = 22050, HOP = 735; // 22 kHz mono, 30 analysis frames per second
-  const bandCache = new Map();   // song id -> { fps, frames, data } (null = could not be analysed)
-  const analyzing = new Set();
-  const bandEdges = [];
-  for (let i = 0; i <= BARS; i++) bandEdges.push(Math.floor(12 * Math.pow(464 / 12, i / BARS))); // about 260 Hz to 10 kHz
-
-  function fftInPlace(re, im) {
-    const n = re.length;
-    for (let i = 1, j = 0; i < n; i++) {
-      let bit = n >> 1;
-      for (; j & bit; bit >>= 1) j ^= bit;
-      j ^= bit;
-      if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
-    }
-    for (let len = 2; len <= n; len <<= 1) {
-      const ang = -2 * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang), half = len >> 1;
-      for (let i = 0; i < n; i += len) {
-        let cr = 1, ci = 0;
-        for (let k = 0; k < half; k++) {
-          const a = i + k, b = a + half;
-          const vr = re[b] * cr - im[b] * ci, vi = re[b] * ci + im[b] * cr;
-          re[b] = re[a] - vr; im[b] = im[a] - vi;
-          re[a] += vr; im[a] += vi;
-          const nr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = nr;
-        }
-      }
-    }
-  }
-
-  async function analyzeSong(s) {
-    if (!vizOn || !s || bandCache.has(s.id) || analyzing.has(s.id)) return;
-    if (!s.blob || s.blob.size > 45e6) { bandCache.set(s.id, null); return; } // very large files are skipped to spare memory
-    analyzing.add(s.id);
-    try {
-      const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-      if (!OAC) throw new Error('unsupported');
-      const raw = await s.blob.arrayBuffer();
-      const ctx = new OAC(1, VIZ_SR, VIZ_SR);
-      const ab = await new Promise((res, rej) => { const pr = ctx.decodeAudioData(raw, res, rej); if (pr && pr.catch) pr.catch(rej); });
-      const len = ab.length, ch = ab.numberOfChannels;
-      const mono = new Float32Array(len);
-      for (let c = 0; c < ch; c++) { const d = ab.getChannelData(c); for (let i = 0; i < len; i++) mono[i] += d[i] / ch; }
-      const frames = Math.max(0, Math.floor((len - FFT_N) / HOP));
-      const stride = BARS + 1; // the bars, then one low-end (bass) value used for beat detection
-      const out = new Uint8Array(frames * stride);
-      const win = new Float64Array(FFT_N);
-      for (let i = 0; i < FFT_N; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (FFT_N - 1));
-      const re = new Float64Array(FFT_N), im = new Float64Array(FFT_N);
-      const byteOf = (k) => {
-        const mag = Math.sqrt(re[k] * re[k] + im[k] * im[k]) / FFT_N;
-        const x = (20 * Math.log10(mag + 1e-9) + 100) / 70; // same scale a live analyser would give
-        return x <= 0 ? 0 : x >= 1 ? 255 : x * 255;
-      };
-      for (let f = 0; f < frames; f++) {
-        const off = f * HOP;
-        for (let i = 0; i < FFT_N; i++) { re[i] = mono[off + i] * win[i]; im[i] = 0; }
-        fftInPlace(re, im);
-        const base = f * stride;
-        for (let i = 0; i < BARS; i++) {
-          let sum = 0, n = 0;
-          const a = bandEdges[i], b = Math.max(a + 1, bandEdges[i + 1]);
-          for (let k = a; k < b; k++) { sum += byteOf(k); n++; }
-          out[base + i] = n ? sum / n : 0;
-        }
-        let bs = 0;
-        for (let k = 2; k <= 14; k++) bs += byteOf(k); // roughly 40 to 300 Hz
-        out[base + BARS] = bs / 13;
-        if (f % 150 === 149) await new Promise((r) => setTimeout(r, 0)); // stay responsive while working
-      }
-      bandCache.set(s.id, { fps: VIZ_SR / HOP, frames, data: out });
-      while (bandCache.size > 4) { const k = bandCache.keys().next().value; if (k === curId) break; bandCache.delete(k); }
-    } catch {
-      bandCache.set(s.id, null);
-    } finally {
-      analyzing.delete(s.id);
-      vizKick();
-    }
-  }
-
-  let vizRaf = 0;
-  function setViz(on) {
-    vizOn = on;
-    try { localStorage.setItem('oxlsp-visualizer', on ? '1' : '0'); } catch { /* ignore */ }
-    if (on) { vizKick(); toast('Visualizer on'); }
-    else { vizLevels.fill(0); drawViz(); toast('Visualizer off'); }
-  }
-  function vizKick() { if (vizOn && !vizRaf && !document.hidden) vizRaf = requestAnimationFrame(vizFrame); }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) vizKick(); });
-
-  function drawBars(cv, strong) {
-    if (!cv.clientWidth) return;
-    const dpr = window.devicePixelRatio || 1;
-    const w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);
-    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
-    const g = cv.getContext('2d');
-    g.clearRect(0, 0, w, h);
-    if (!vizOn) return;
-    const slot = w / BARS, bw = Math.max(2, slot * 0.62);
-    const alpha = strong ? 0.8 : 0.92;
-    for (let i = 0; i < BARS; i++) {
-      // a level of 1 fills a quarter of the canvas, so loud hits keep growing instead of hitting a ceiling
-      const bh = vizLevels[i] * h * 0.25;
-      if (bh < 1) continue;
-      const x = i * slot + (slot - bw) / 2, r = Math.min(bw / 2, bh / 2);
-      // each bar gets its own gradient from its base to its tip, so tips always show the light end
-      const grad = g.createLinearGradient(0, h, 0, h - bh);
-      grad.addColorStop(0, 'rgba(168, 107, 255, ' + alpha + ')');
-      grad.addColorStop(1, 'rgba(226, 200, 255, ' + alpha + ')');
-      g.fillStyle = grad;
-      g.beginPath();
-      if (g.roundRect) g.roundRect(x, h - bh, bw, bh, [r, r, 0, 0]); else g.rect(x, h - bh, bw, bh);
-      g.fill();
-    }
-  }
-  function drawViz() {
-    if (fullOpen) drawBars($('#fViz'), true); else drawBars($('#viz'), false);
-    if (!fullOpen) { const f = $('#fViz'); if (f.width) f.getContext('2d').clearRect(0, 0, f.width, f.height); }
-    else { const f = $('#viz'); if (f.width) f.getContext('2d').clearRect(0, 0, f.width, f.height); }
-  }
-
-  let beatAvg = 0, kick = 0, lastBeat = 0, warm = 0, lastT = 0, vizTick = 0;
-  function vizFrame() {
-    vizRaf = 0;
-    if (!vizOn || document.hidden) return;
-    const playing = curId !== null && !userPaused && !audio.paused && !onSilence;
-    // make sure the current song (and the one after it) have been analysed
-    if (curId !== null && vizTick++ % 20 === 0) {
-      if (!bandCache.has(curId)) analyzeSong(songById(curId));
-      else if (bandCache.get(curId)) { const nx = upcomingIds()[0]; if (nx !== undefined && !bandCache.has(nx)) analyzeSong(songById(nx)); }
-    }
-    const info = curId !== null ? bandCache.get(curId) : null;
-    const got = !!(playing && info && info.frames > 0);
-    const t = audio.currentTime || 0;
-    // when sound starts or the position jumps (new song, scrubbing), learn the levels first so it is not read as a hit
-    if (!got) warm = 15;
-    else {
-      if (Math.abs(t - lastT) > 0.35) warm = Math.max(warm, 8);
-      else if (warm > 0) warm--;
-    }
-    lastT = t;
-    let base = 0;
-    if (got) {
-      const idx = Math.min(info.frames - 1, Math.max(0, Math.floor((t + 0.03) * info.fps)));
-      base = idx * (BARS + 1);
-      // beat detection: a sudden jump in low-end energy (kick drum, bass hit) over its recent average
-      const bass = info.data[base + BARS] / 255;
-      const now = performance.now();
-      if (warm > 0) beatAvg = bass;
-      else if (bass > beatAvg * 1.2 + 0.04 && now - lastBeat > 110) {
-        kick = Math.min(1.5, kick + 0.55 + (bass - beatAvg) * 2.5);
-        lastBeat = now;
-      }
-      if (warm === 0) beatAvg = beatAvg * 0.9 + bass * 0.1;
-    }
-    kick *= 0.8;
-    let any = false;
-    for (let i = 0; i < BARS; i++) {
-      let v = 0;
-      if (got) {
-        v = info.data[base + i] / 255;
-        v = Math.max(0, v - 0.12) / 0.88;          // ignore the quiet noise floor
-        v = Math.pow(v, 1.7);                       // quiet things stay small, loud things stand out
-        // rhythm: how far this bar just jumped above its own recent average (a drum hit, a snare, a hat)
-        if (warm > 0) { vizAvg[i] = v; vizLong[i] = vizLong[i] * 0.7 + v * 0.3; }
-        const onset = warm > 0 ? 0 : Math.max(0, v - vizAvg[i]);
-        vizAvg[i] = vizAvg[i] * 0.93 + v * 0.07;
-        vizLong[i] = vizLong[i] * 0.995 + v * 0.005;
-        // balance: bars that run hotter than the rest over the last few seconds (usually the left ones) are eased down
-        let m = 0;
-        for (let j = 0; j < BARS; j++) m += vizLong[j];
-        m /= BARS;
-        const gain = Math.min(1.7, Math.max(0.55, Math.pow((m + 0.02) / (vizLong[i] + 0.02), 0.5))) * (0.9 + 0.2 * (i / (BARS - 1)));
-        v = (v * 0.6 + onset * 2.4) * gain;         // steady sound stays calm, hits spike
-        v *= 1 + kick * 0.9;                        // a detected beat lifts every bar together
-      } else {
-        vizAvg[i] *= 0.9;
-      }
-      vizLevels[i] = v > vizLevels[i] ? v : vizLevels[i] * 0.82; // instant rise, quick fall so each hit reads separately
-      if (vizLevels[i] < 0.01) vizLevels[i] = 0; else any = true;
-    }
-    drawViz();
-    if (playing || any) vizRaf = requestAnimationFrame(vizFrame);
-  }
-
-  // swipe up on the now-playing area to open the full screen player; swipe down on its title area to close it
+  // swipe up anywhere on the bottom bar (title, play and skip buttons, the rest of it) to open the full screen player;
+  // swipe down on the title or the controls in the full screen player to close it. The seek slider is left alone for scrubbing.
   function onSwipe(el, dir, fn) {
     let sx = 0, sy = 0, st = 0, on = false;
     el.addEventListener('touchstart', (e) => {
-      on = e.touches.length === 1;
+      on = e.touches.length === 1 && !e.target.closest('input[type=range]');
       if (!on) return;
       sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = e.timeStamp;
     }, { passive: true });
@@ -2695,9 +2496,9 @@
       if (dy > 40 && dy > Math.abs(dx) * 1.3 && e.timeStamp - st < 900) fn();
     }, { passive: true });
   }
-  onSwipe($('#nowArea'), -1, openFull);
+  onSwipe(document.querySelector('footer'), -1, openFull);
   onSwipe(document.querySelector('.fhead'), 1, closeFull);
-  onSwipe($('#fTitle'), 1, closeFull);
+  onSwipe(document.querySelector('.fplayer'), 1, closeFull);
 
   // ---------- audio events ----------
   const PLAY_PATH = 'M8 5v14l11-7L8 5z';
@@ -2723,7 +2524,6 @@
       if (!mine()) return;
       paintPlayIcon();
       setPlaybackState(userPaused ? 'paused' : 'playing');
-      vizKick();
     });
     el.addEventListener('pause', () => {
       if (!mine() || swapping || el.ended) return;
@@ -2747,7 +2547,7 @@
         next(true);
       }
     });
-    el.addEventListener('loadedmetadata', () => { if (mine() && !userPaused && !onSilence) { vizKick(); paintSeek(); updatePosition(); if (curId !== null) recordDuration(curId, el.duration); } });
+    el.addEventListener('loadedmetadata', () => { if (mine() && !userPaused && !onSilence) { paintSeek(); updatePosition(); if (curId !== null) recordDuration(curId, el.duration); } });
     el.addEventListener('seeked', () => { if (mine() && !userPaused && !onSilence) { preEnding = null; updatePosition(); } });
     el.addEventListener('ended', () => { if (mine() && !userPaused && !onSilence) advanceFromEnded(); });
     el.addEventListener('error', () => {
