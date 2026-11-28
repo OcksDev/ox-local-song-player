@@ -380,7 +380,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v30';
+  const APP_VERSION = 'v31';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -396,6 +396,13 @@
   let loop = false; // true = the current song restarts when it ends, ignoring the queue
   let tab = 'songs';
   let openPl = null;
+  // the playlist you opened most recently, kept on this device so a swipe can jump straight back into it
+  let lastPl = null;
+  try { const v = parseInt(localStorage.getItem('oxlsp-last-playlist'), 10); if (Number.isFinite(v)) lastPl = v; } catch { /* ignore */ }
+  function rememberPl(id) {
+    lastPl = id;
+    try { if (id === null) localStorage.removeItem('oxlsp-last-playlist'); else localStorage.setItem('oxlsp-last-playlist', String(id)); } catch { /* ignore */ }
+  }
   let covers = new Map();  // playlist id -> cover image as a data URL
   let stats = new Map();   // song id -> { id, plays, lastPlayed, firstPlayed, dur }
   let query = '';          // search text for whichever list is showing
@@ -1025,6 +1032,7 @@
 
     // the search text belongs to one list; switching lists starts a fresh search
     if (openPl !== null && !playlists.some((p) => p.id === openPl)) openPl = null;
+    if (openPl !== null && openPl !== lastPl) rememberPl(openPl);
     const key = tab === 'songs' ? 'songs' : 'pl:' + openPl;
     if (key !== scopeKey) {
       const prevKey = scopeKey;
@@ -1582,7 +1590,7 @@
         t.onabort = () => reject(t.error);
       });
       queue = []; order = []; queueName = 'Library'; queuePlId = null;
-      openPl = null; query = ''; scopeKey = ''; tab = 'songs';
+      openPl = null; rememberPl(null); query = ''; scopeKey = ''; tab = 'songs';
       await loadAll();
       toast('All data cleared');
     } catch (e) {
@@ -2587,7 +2595,7 @@
   $('#tabSongs').addEventListener('click', () => { tab = 'songs'; render(); });
   $('#tabPlaylists').addEventListener('click', () => { tab = 'playlists'; openPl = null; render(); });
   // swipe left on the song list to reach playlists; swipe right to go back (out of a playlist, then to songs).
-    // Inside a playlist a left swipe is left alone, since on a row it removes the song.
+    // In the list of playlists a left swipe enters the last-opened one. Inside a playlist a left swipe is left alone, since on a row it removes the song.
   (() => {
     const main = $('main');
     let sx = 0, sy = 0, st = 0, tracking = false;
@@ -2604,6 +2612,11 @@
       const dx = t.clientX - sx, dy = t.clientY - sy;
       if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5 || e.timeStamp - st > 800) return;
       if (tab === 'songs' && dx < 0) { tab = 'playlists'; openPl = null; render(); }
+      else if (tab === 'playlists' && openPl === null && dx < 0) {
+        // enter the last playlist you were in, or the first one in the list if you have not opened any yet
+        const target = playlists.find((p) => p.id === lastPl) || playlists[0];
+        if (target) { openPl = target.id; render(); }
+      }
       else if (tab === 'playlists' && dx > 0) {
         if (openPl !== null) openPl = null; // inside a playlist: back out to the list of playlists
         else tab = 'songs';
