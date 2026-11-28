@@ -53,7 +53,14 @@
     font-weight: 600;
     font-family: inherit;
   }
-  .hright { display: flex; align-items: center; gap: 8px; }
+  header { gap: 10px; }
+  header h1 { flex: none; }
+  .search {
+    flex: 1; min-width: 0; height: 40px; background: var(--panel); color: var(--text); border: 0; border-radius: 999px;
+    padding: 0 12px; font: inherit; font-size: 16px; -webkit-appearance: none; appearance: none;
+  }
+  .search::placeholder { color: var(--muted); }
+  .hright { display: flex; align-items: center; gap: 8px; flex: none; }
   .menu-btn { background: var(--panel-2); color: var(--text); border: 0; border-radius: 999px; width: 40px; height: 40px; display: grid; place-items: center; }
   .menu-btn svg { width: 22px; height: 22px; fill: currentColor; }
   .sheet-note { color: var(--muted); font-size: 14px; line-height: 1.5; margin: 0 0 8px; }
@@ -198,6 +205,7 @@
 
 <header>
   <h1>OXLSP</h1>
+  <input id="search" class="search" type="search" placeholder="Search" enterkeyhint="search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Search songs">
   <div class="hright">
     <button class="add-btn" id="addBtn" type="button">Add songs</button>
     <button class="menu-btn" id="menuBtn" type="button" aria-label="Menu">
@@ -305,7 +313,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   let audio = $('#audio');
-  const APP_VERSION = 'v17';
+  const APP_VERSION = 'v18';
   const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg' };
 
   let swReg = null;
@@ -321,6 +329,8 @@
   let repeat = 'off'; // off | all | one
   let tab = 'songs';
   let openPl = null;
+  let query = '';          // search text for whichever list is showing
+  let scopeKey = '';       // which list the search text belongs to
   let recoveredFor = null;
   let recovering = false;
 
@@ -376,6 +386,15 @@
   const songById = (id) => songs.find((s) => s.id === id);
   const validIds = (pl) => pl.songIds.filter((id) => songById(id));
   const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  const norm = (t) => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const filtering = () => query.trim() !== '';
+  // every word typed must appear somewhere in the text, in any order
+  function matchesQuery(text) {
+    const terms = norm(query).split(/\s+/).filter(Boolean);
+    if (!terms.length) return true;
+    const t = norm(text);
+    return terms.every((x) => t.includes(x));
+  }
 
   let toastTimer;
   function toast(msg) {
@@ -415,7 +434,8 @@
   function render() {
     $('#tabSongs').classList.toggle('on', tab === 'songs');
     $('#tabPlaylists').classList.toggle('on', tab === 'playlists');
-    $('#addBtn').textContent = (tab === 'playlists' && openPl !== null) ? 'Add to playlist' : 'Add songs';
+    $('#addBtn').setAttribute('aria-label', (tab === 'playlists' && openPl !== null) ? 'Add songs to this playlist' : 'Add songs');
+    $('#search').setAttribute('aria-label', tab === 'songs' ? 'Search songs' : openPl === null ? 'Search playlists' : 'Search this playlist');
     updateNowLabel();
     renderList();
     updateStorage();
@@ -433,18 +453,31 @@
     empty.classList.add('hidden');
     count.textContent = '';
 
+    // the search text belongs to one list; switching lists starts a fresh search
+    if (openPl !== null && !playlists.some((p) => p.id === openPl)) openPl = null;
+    const key = tab === 'songs' ? 'songs' : 'pl:' + openPl;
+    if (key !== scopeKey) {
+      scopeKey = key;
+      if (query) { query = ''; $('#search').value = ''; }
+    }
+    const countText = (shown, total, word) => (filtering() ? shown + ' of ' : '') + plural(total, word);
+
     if (tab === 'songs') {
-      count.textContent = songs.length ? plural(songs.length, 'song') : '';
+      const shown = songs.filter((s) => matchesQuery(songTitle(s)));
+      count.textContent = songs.length ? countText(shown.length, songs.length, 'song') : '';
       if (!songs.length) {
         empty.innerHTML = '<strong>No songs yet.</strong><br>Tap <strong>Add songs</strong> and pick audio files from the Files app. Select as many as you like at once. They are copied into the player, so they keep working with no internet.';
         empty.classList.remove('hidden');
+      } else if (!shown.length) {
+        empty.innerHTML = '<strong>No songs match.</strong><br>Try a different search.';
+        empty.classList.remove('hidden');
       }
-      for (const s of songs) {
+      for (const s of shown) {
         list.appendChild(mkRow({
           title: songTitle(s),
           meta: fmtSize(s.size),
           current: s.id === curId,
-          onPick: () => startQueue(songs.map((x) => x.id), 'Library', null, s.id),
+          onPick: () => startQueue(shown.map((x) => x.id), filtering() ? 'Search results' : 'Library', null, s.id),
           actions: [
             mkBtn('act plus', '+', 'Add ' + songTitle(s) + ' to a playlist', () => openSheet(s.id)),
             mkBtn('act more', '\u22ef', 'More options for ' + songTitle(s), () => openSongMenu(s.id))
@@ -454,10 +487,9 @@
       return;
     }
 
-    if (openPl !== null && !playlists.some((p) => p.id === openPl)) openPl = null;
-
     if (openPl === null) {
-      count.textContent = playlists.length ? plural(playlists.length, 'playlist') : '';
+      const shownPl = playlists.filter((p) => matchesQuery(p.name));
+      count.textContent = playlists.length ? countText(shownPl.length, playlists.length, 'playlist') : '';
       const li = document.createElement('li');
       li.style.display = 'block';
       li.appendChild(mkBtn('newpl', '+ New playlist', null, () => { newPlaylist(); }));
@@ -465,8 +497,11 @@
       if (!playlists.length) {
         empty.innerHTML = '<strong>No playlists yet.</strong><br>Make one here, then go to <strong>Songs</strong> and tap the <strong>+</strong> next to a song to add it.';
         empty.classList.remove('hidden');
+      } else if (!shownPl.length) {
+        empty.innerHTML = '<strong>No playlists match.</strong><br>Try a different search.';
+        empty.classList.remove('hidden');
       }
-      for (const pl of playlists) {
+      for (const pl of shownPl) {
         list.appendChild(mkRow({
           title: pl.name,
           meta: plural(validIds(pl).length, 'song'),
@@ -479,7 +514,8 @@
 
     const pl = playlists.find((p) => p.id === openPl);
     const ids = validIds(pl);
-    count.textContent = plural(ids.length, 'song');
+    const shownIds = ids.filter((id) => matchesQuery(songTitle(songById(id))));
+    count.textContent = countText(shownIds.length, ids.length, 'song');
     head.classList.remove('hidden');
     const back = mkBtn('back', '\u2039 Playlists', null, () => { openPl = null; render(); });
     const h = document.createElement('h2');
@@ -495,11 +531,14 @@
     if (!ids.length) {
       empty.innerHTML = '<strong>This playlist is empty.</strong><br>Go to <strong>Songs</strong> and tap the <strong>+</strong> next to a song to add it here.';
       empty.classList.remove('hidden');
+    } else if (!shownIds.length) {
+      empty.innerHTML = '<strong>No songs match.</strong><br>Try a different search.';
+      empty.classList.remove('hidden');
     }
-    ids.forEach((id) => list.appendChild(mkPlaylistRow(pl, id)));
+    shownIds.forEach((id) => list.appendChild(mkPlaylistRow(pl, id, shownIds)));
   }
 
-  function mkPlaylistRow(pl, id) {
+  function mkPlaylistRow(pl, id, queueIds) {
     const s = songById(id);
     const li = document.createElement('li');
     li.className = 'plrow' + (id === curId ? ' current' : '');
@@ -520,12 +559,18 @@
     t.className = 'title';
     t.textContent = songTitle(s);
     pick.appendChild(t);
-    pick.addEventListener('click', () => startQueue(validIds(pl), pl.name, pl.id, id));
+    pick.addEventListener('click', () => startQueue(queueIds, pl.name, pl.id, id));
     const more = mkBtn('act more', '\u22ef', 'More options for ' + songTitle(s), () => openSongMenu(id));
     slide.append(handle, pick, more);
     li.append(bg, slide);
     li.addEventListener('click', (e) => { if (li._wasDrag) { e.stopPropagation(); e.preventDefault(); li._wasDrag = false; } }, true);
     attachSwipe(li, slide, () => removeFromPlaylist(pl, id));
+    if (filtering()) {
+      // row positions no longer match the playlist order, so reordering waits until the search is cleared
+      handle.style.opacity = '0.3';
+      handle.addEventListener('click', () => toast('Clear the search to reorder'));
+      return li;
+    }
     attachDrag(li, handle, {
       list: $('#list'),
       scroller: $('main'),
@@ -1615,6 +1660,8 @@
   // ---------- buttons ----------
   $('#addBtn').addEventListener('click', () => $('#fileInput').click());
   $('#menuBtn').addEventListener('click', openMainMenu);
+  $('#search').addEventListener('input', (e) => { query = e.target.value; renderList(); });
+  $('#search').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
   $('#importInput').addEventListener('change', (e) => {
     const f = e.target.files && e.target.files[0];
     e.target.value = '';
