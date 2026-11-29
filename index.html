@@ -4427,7 +4427,15 @@
   // audio element is swapped (swapping its source can stall the page for a moment on iOS), so the tap feels instant.
   // Pausing also mutes the element straight away, so the sound stops at once instead of when the swap finishes.
   let pauseGen = 0; // bumped on every pause / resume, so a swap that was waiting for its frame knows it was overtaken
-  const afterFrame = (fn) => { if (audioUnlocked) requestAnimationFrame(() => setTimeout(fn, 0)); else fn(); };
+  // Hidden pages (screen locked, app in the background) get no animation frames, so there the swap runs at once;
+  // a short timer is also a safety net in case a frame never comes.
+  const afterFrame = (fn) => {
+    if (!audioUnlocked || document.hidden) { fn(); return; }
+    let done = false;
+    const run = () => { if (done) return; done = true; fn(); };
+    requestAnimationFrame(() => setTimeout(run, 0));
+    setTimeout(run, 120);
+  };
 
   function pauseMusic(posOverride) {
     if (curId === null || userPaused) return;
