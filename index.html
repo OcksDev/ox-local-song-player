@@ -71,7 +71,8 @@
   /* back button | title | options. Both side columns are the same width so the title stays centred. */
   .plnamerow { display: grid; grid-template-columns: 72px minmax(0, 1fr) 72px; align-items: center; margin-bottom: 6px; }
   .plnamerow .back { justify-self: start; padding: 8px 0; white-space: nowrap; }
-  .ytsub { display: block; margin: -2px auto 6px; padding: 4px 10px; background: none; border: 0; font: inherit; font-size: 12px; color: var(--muted); }
+  .plnamerow.hasyt { margin-bottom: 0; }
+  .ytsub { display: block; margin: -8px auto 6px; padding: 2px 10px; line-height: 1.2; background: none; border: 0; font: inherit; font-size: 12px; color: var(--muted); }
   .ytsub b { color: var(--accent); font-weight: 600; }
   .plnamerow .more { padding: 8px 0; text-align: center; justify-self: end; width: 44px; }
   .idx { flex: none; text-align: right; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; padding-right: 2px; }
@@ -240,6 +241,7 @@
     padding: 10px 16px; border-radius: 12px; font-size: 14px; max-width: 88%; text-align: center;
     border: 2px solid var(--accent); cursor: pointer;
   }
+  #toast.big { font-size: 20px; font-weight: 700; padding: 18px 28px; border-radius: 18px; max-width: 90%; }
   #sheet { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,0.6); display: flex; align-items: flex-end; }
   #sheet .panel {
     background: var(--panel); width: 100%; border-radius: 22px 22px 0 0; max-height: 75%; overflow-y: auto; -webkit-overflow-scrolling: touch;
@@ -1500,9 +1502,9 @@
   // options: progress (updates in place), instant (skips the queue and replaces what's showing, for buttons that
   // can be pressed rapidly), onShow (runs when the toast actually appears)
   function toast(msg, opts) {
-    const progress = !!(opts && opts.progress), onShow = opts && opts.onShow;
-    if (opts && opts.instant) { showToast({ msg, progress: false, closing: false }); return; }
-    if (!toastCur) { showToast({ msg, progress, closing: false, onShow }); return; }
+    const progress = !!(opts && opts.progress), onShow = opts && opts.onShow, big = !!(opts && opts.big);
+    if (opts && opts.instant) { showToast({ msg, progress: false, closing: false, big }); return; }
+    if (!toastCur) { showToast({ msg, progress, closing: false, onShow, big }); return; }
     const last = toastQueue[toastQueue.length - 1];
     // progress messages (e.g. "Importing song 3 of 50...") update in place instead of piling up
     if (progress && toastCur.progress && !toastCur.closing && !toastQueue.length) {
@@ -1517,13 +1519,14 @@
     if (last && last.msg === msg) return;
     // too many waiting (spam): drop the one on screen so the next one goes through straight away
     if (toastQueue.length > 2) endToast();
-    toastQueue.push({ msg, progress, closing: false, onShow });
+    toastQueue.push({ msg, progress, closing: false, onShow, big });
   }
   function showToast(item) {
     const el = $('#toast');
     clearTimeout(toastHideTimer); // a toast that was fading out must not hide this one
     toastCur = item;
     el.textContent = item.msg;
+    el.classList.toggle('big', !!item.big);
     el.classList.remove('hidden', 'closing', 'show');
     void el.offsetWidth;
     el.classList.add('show');
@@ -1579,7 +1582,7 @@
       el.classList.remove('show');
       el.classList.add('closing');
       toastHideTimer = setTimeout(endToast, reduceMotion() ? 0 : 450);
-    }, 1700);
+    }, toastCur && toastCur.big ? 4200 : 1700);
   }
   function endToast() {
     const el = $('#toast');
@@ -2005,7 +2008,7 @@
     const h = document.createElement('h2');
     h.textContent = pl.name;
     const nameRow = document.createElement('div');
-    nameRow.className = 'plnamerow';
+    nameRow.className = 'plnamerow' + (pl.youtube ? ' hasyt' : '');
     back.setAttribute('aria-label', 'Back to playlists');
     nameRow.append(
       back,
@@ -2452,7 +2455,7 @@
     try {
       const seen = localStorage.getItem('oxlsp-seen-version');
       localStorage.setItem('oxlsp-seen-version', appVersion);
-      if (seen && seen !== appVersion) toast('Updated to ' + versionOf(appVersion), { onShow: updateBurst });
+      if (seen && seen !== appVersion) toast('Updated to ' + versionOf(appVersion), { onShow: updateBurst, big: true });
     } catch { /* ignore */ }
   }
   fetch('./sw.js', { cache: 'no-cache' })
@@ -2702,8 +2705,6 @@
       $('#importInput').click();
     });
     sheetOpt(panel, 'Settings\u2026', () => { closeSheet(); afterSheet(openSettingsMenu); });
-    sheetOpt(panel, 'Reset audio (if playback is stuck)', () => { closeSheet(); resetAudioAll(); });
-    sheetOpt(panel, 'Clear all data', () => { closeSheet(); clearAllData(); }, true);
     sheetCancel(panel, 'Cancel');
     showSheet();
   }
@@ -2965,6 +2966,7 @@
       closeSheet();
       afterSheet(() => { setYtKey(); openSettingsMenu(); });
     });
+    sheetOpt(panel, 'Clear all data', () => { closeSheet(); clearAllData(); }, true);
     sheetCancel(panel, 'Done');
     if (!redraw) showSheet();
   }
