@@ -216,7 +216,18 @@
   .now { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 20px; }
   .seek-row { display: flex; align-items: center; gap: 10px; margin: 6px 0 2px; }
   .time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 38px; }
-  .time.right { text-align: right; }
+  .time.right { text-align: right; cursor: pointer; }
+  .seek-row { position: relative; }
+  /* time bubble that floats above the playhead while you hold it */
+  .seekbubble { position: absolute; bottom: calc(100% + 4px); left: 0; z-index: 3; pointer-events: none; white-space: nowrap;
+    background: var(--accent); color: var(--accent-ink); font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums;
+    padding: 4px 10px; border-radius: 10px; opacity: 0; transform: translateX(-50%) translateY(6px) scale(.6); transform-origin: 50% 100%;
+    transition: opacity .14s ease, transform .24s cubic-bezier(.3, 1.6, .5, 1); }
+  .seekbubble.on { opacity: 1; transform: translateX(-50%) scale(1); }
+  /* a row flashes when you ask where the playing song is */
+  @keyframes rowFlash { 0% { background: rgba(168, 107, 255, .4); } 100% { background: transparent; } }
+  li.flash { animation: rowFlash 1.3s ease-out; border-radius: 10px; }
+  .count.jump { cursor: pointer; }
   input[type=range] {
     -webkit-appearance: none; appearance: none; flex: 1; height: 4px; border-radius: 2px;
     background: linear-gradient(to right, var(--accent) var(--pct, 0%), var(--panel-2) var(--pct, 0%));
@@ -4531,6 +4542,28 @@
   ];
   const seek = seekUIs[0].el;
   let scrubbing = false;
+  // the right-hand time can show what is left instead of the length (tap it to switch; remembered)
+  let showRemain = false;
+  try { showRemain = localStorage.getItem('oxlsp-remaining') === '1'; } catch { /* ignore */ }
+  const durText = (t, dur) => (showRemain && dur ? '-' + fmtTime(Math.max(0, dur - t)) : fmtTime(dur));
+  // time bubble above the playhead while it is held
+  for (const u of seekUIs) {
+    u.bubble = document.createElement('div');
+    u.bubble.className = 'seekbubble';
+    u.bubble.setAttribute('aria-hidden', 'true');
+    u.el.parentNode.appendChild(u.bubble);
+    u.dur.setAttribute('role', 'button');
+    u.dur.setAttribute('tabindex', '0');
+    u.dur.setAttribute('aria-label', 'Show time remaining or total length');
+  }
+  const placeBubble = (u) => {
+    const dur = userPaused ? pauseDur : audio.duration;
+    const frac = (Number(u.el.value) || 0) / 1000;
+    const half = u.bubble.offsetWidth / 2, rw = u.el.parentNode.clientWidth;
+    const x = u.el.offsetLeft + 8 + (u.el.offsetWidth - 16) * frac; // the thumb is 16px wide
+    u.bubble.style.left = Math.max(half, Math.min(rw - half, x)) + 'px';
+    u.bubble.textContent = fmtTime(dur ? frac * dur : 0);
+  };
   // Restarting the song: wind-up, a fast whip back to the start with a glowing thumb, then a springy landing
   let seekTweenGen = 0, seekTweening = false;
   function clearRewindFx() {
@@ -4601,7 +4634,8 @@
       u.el.style.setProperty('--pct', pct + '%');
       if (!scrubbing) u.el.value = dur ? (t / dur) * 1000 : 0;
       u.cur.textContent = fmtTime(t);
-      u.dur.textContent = fmtTime(dur);
+      u.dur.textContent = durText(t, dur);
+      if (u.bubble.classList.contains('on')) placeBubble(u);
       u.el.setAttribute('aria-valuetext', fmtTime(t) + ' of ' + fmtTime(dur));
     }
   }
@@ -4615,8 +4649,23 @@
     }
   }
   // the thumb grows while you hold it and springs back when you let go
-  const releaseThumbs = () => { for (const u of seekUIs) u.el.classList.remove('hold'); };
-  for (const u of seekUIs) u.el.addEventListener('pointerdown', () => u.el.classList.add('hold'));
+  const releaseThumbs = () => { for (const u of seekUIs) { u.el.classList.remove('hold'); u.bubble.classList.remove('on'); } };
+  for (const u of seekUIs) {
+    u.el.addEventListener('pointerdown', () => {
+      u.el.classList.add('hold');
+      haptic('light');
+      placeBubble(u);
+      u.bubble.classList.add('on');
+    });
+    const flip = () => {
+      showRemain = !showRemain;
+      try { localStorage.setItem('oxlsp-remaining', showRemain ? '1' : '0'); } catch { /* ignore */ }
+      haptic('light');
+      paintSeek();
+    };
+    u.dur.addEventListener('click', flip);
+    u.dur.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } });
+  }
   window.addEventListener('pointerup', releaseThumbs);
   window.addEventListener('pointercancel', releaseThumbs);
   for (const u of seekUIs) {
@@ -4626,7 +4675,9 @@
       if (dur) {
         u.el.style.setProperty('--pct', (u.el.value / 10) + '%');
         u.cur.textContent = fmtTime((u.el.value / 1000) * dur);
+        u.dur.textContent = durText((u.el.value / 1000) * dur, dur);
       }
+      placeBubble(u);
     });
     u.el.addEventListener('change', () => {
       const dur = userPaused ? pauseDur : audio.duration;
@@ -4636,6 +4687,7 @@
       }
       scrubbing = false;
       u.el.classList.remove('hold');
+      u.bubble.classList.remove('on');
       paintSeek();
     });
   }
@@ -5033,6 +5085,31 @@
     toast(loop ? 'Loop: on (current song repeats)' : 'Loop: off', { instant: true });
     renderFull();
   }
+  // tap the song count above a list to jump to the song that is playing
+  const countEl = $('#count');
+  countEl.classList.add('jump');
+  countEl.addEventListener('click', () => {
+    if (curId === null) { toast('Nothing is playing', { instant: true }); return; }
+    const li = Array.from(document.querySelectorAll('#list li[data-sid]')).find((x) => x.dataset.sid === String(curId));
+    if (!li) { toast('The playing song is not in this list', { instant: true }); return; }
+    li.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' });
+    li.classList.remove('flash'); void li.offsetWidth; li.classList.add('flash');
+    haptic('light');
+    setTimeout(() => li.classList.remove('flash'), 1400);
+  });
+  // shuffle and loop buttons give a little pop when pressed
+  function popToggle(id, kind) {
+    $(id).addEventListener('click', () => {
+      const svg = $(id).querySelector('svg');
+      if (!svg || !svg.animate || reduceMotion()) return;
+      svg.animate(kind === 'loop'
+        ? [{ transform: 'rotate(0) scale(1)' }, { transform: 'rotate(200deg) scale(1.3)', offset: .55 }, { transform: 'rotate(360deg) scale(.95)', offset: .8 }, { transform: 'rotate(360deg) scale(1)' }]
+        : [{ transform: 'scale(1) rotate(0)' }, { transform: 'scale(1.35) rotate(-14deg)', offset: .35 }, { transform: 'scale(.9) rotate(8deg)', offset: .65 }, { transform: 'scale(1) rotate(0)' }],
+      { duration: 420, easing: 'cubic-bezier(.3, 1, .4, 1)' });
+    });
+  }
+  popToggle('#shuffleBtn', 'shuffle'); popToggle('#fShuffle', 'shuffle');
+  popToggle('#repeatBtn', 'loop'); popToggle('#fRepeat', 'loop');
   $('#selClose').addEventListener('click', exitSelect);
   $('#selAll').addEventListener('click', toggleSelectAll);
   $('#selActions').addEventListener('click', openSelActions);
