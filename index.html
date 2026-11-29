@@ -421,7 +421,7 @@
   @keyframes wConf { from { opacity: 1; transform: translate(0, 0) rotate(0); } to { opacity: 0; transform: translate(var(--x), var(--y)) rotate(var(--r)); } }
   button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-  /* compact song rows: pinch in on a song list to compact it, spread out to bring the subtitles back.
+  /* compact song rows: pinch in or use the button left of Sort to compact a song list; spread out to bring the subtitles back.
      Only song rows (li:is([data-sid], [data-yt])) change; the list of playlists stays as it is. */
   li:is([data-sid], [data-yt]) .meta { max-height: 18px; overflow: hidden; }
   main.compact li:is([data-sid], [data-yt]) .pick { padding-top: 7px; padding-bottom: 7px; gap: 0; }
@@ -430,6 +430,14 @@
   main.compact li:is([data-sid], [data-yt]) .idx { font-size: 12px; }
   main.compact li:is([data-sid], [data-yt]) .handle { padding-top: 5px; padding-bottom: 5px; }
   main.compact li:is([data-sid], [data-yt]) .act.plus, main.compact li:is([data-sid], [data-yt]) .act.more { padding-top: 3px; padding-bottom: 3px; }
+  /* every part of a compact row is centred in the row's full height, whatever its own height is */
+  main.compact li:is([data-sid], [data-yt]) { align-items: stretch; }
+  main.compact li:is([data-sid], [data-yt]) .slide { align-items: stretch; }
+  main.compact li:is([data-sid], [data-yt]) .pick { justify-content: center; }
+  main.compact li:is([data-sid], [data-yt]) .idx { display: flex; align-items: center; justify-content: flex-end; line-height: 1.2; }
+  main.compact li:is([data-sid], [data-yt]) .title { line-height: 1.2; }
+  main.compact li:is([data-sid], [data-yt]) .act { display: flex; align-items: center; justify-content: center; }
+  main.compact li:is([data-sid], [data-yt]) .art, main.compact li:is([data-sid], [data-yt]) .chk { align-self: center; }
   @media (prefers-reduced-motion: no-preference) {
     li:is([data-sid], [data-yt]) .pick { transition: padding .3s cubic-bezier(.2, .8, .3, 1), gap .3s cubic-bezier(.2, .8, .3, 1), background-color .12s; }
     li:is([data-sid], [data-yt]) .title, li:is([data-sid], [data-yt]) .idx { transition: font-size .3s cubic-bezier(.2, .8, .3, 1), color .15s; }
@@ -495,7 +503,7 @@
 
 <div class="pinhead hidden" id="pinHead"></div>
 
-<main class="compact">
+<main>
   <div class="scrollin">
     <div class="plhead hidden" id="plHead"></div>
     <div class="count" id="count"></div>
@@ -643,7 +651,7 @@
   let scopeKey = '';       // which list the search text belongs to
   let recoveredFor = null;
   let recovering = false;
-  let listCompact = true;  // song lists start compact (pinched in); spreading two fingers shows subtitles again
+  let listCompact = false; // song lists start expanded; pinching in (or the button left of Sort) compacts them
   let pinchActive = false; // two fingers are on the list, so row swipes and long presses stand down
 
   // ---------- storage (IndexedDB) ----------
@@ -801,11 +809,11 @@
   // ---------- skip silence at the start and end of songs ----------
   // With the setting on, each song is decoded once in the background (at a low sample rate) to find where the sound
   // really starts and ends. The result is remembered, so the next play is instant. Skipped time never counts as listening.
-  const SKIP_SIL_KEY = 'oxlsp-skip-silence', SIL_STORE = 'oxlsp-silence-v2';
+  const SKIP_SIL_KEY = 'oxlsp-skip-silence', SIL_STORE = 'oxlsp-silence-v3';
   let skipSilence = false;
   try { skipSilence = localStorage.getItem(SKIP_SIL_KEY) === '1'; } catch { /* ignore */ }
   const silCache = new Map(); // song id -> { size, inn, tail }: seconds of silence at the start and at the end
-  try { localStorage.removeItem('oxlsp-silence'); } catch { /* ignore */ } // results from the older, tighter start detection
+  try { localStorage.removeItem('oxlsp-silence'); localStorage.removeItem('oxlsp-silence-v2'); } catch { /* ignore */ } // results from the older, tighter start detection
   try {
     const raw = JSON.parse(localStorage.getItem(SIL_STORE) || '{}');
     for (const k of Object.keys(raw)) { const a = raw[k]; if (Array.isArray(a) && a.length === 3) silCache.set(Number(k), { size: a[0], inn: a[1], tail: a[2] }); }
@@ -872,7 +880,7 @@
     const dur = n / rate;
     let inn = 0, tail = 0;
     if (first >= 0) {
-      inn = Math.max(0, first * block / rate - 0.1); // step back a little so the first note isn't clipped
+      inn = Math.max(0, first * block / rate - 0.2); // step back a little so the first note isn't clipped
       tail = Math.max(0, dur - Math.min(dur, (last + 1) * block / rate + 0.15));
       if (inn < 0.3) inn = 0;   // not worth a jump
       if (tail < 0.6) tail = 0;
@@ -1288,6 +1296,24 @@
     toast('Deleted ' + plural(ids.length, 'song'));
   }
 
+  // icon button left of Sort: switches between compact and expanded song rows. The icon shows what a tap will switch to.
+  const ICON_DENSE = '<svg viewBox="0 0 24 24"><path d="M4 5h16v2H4zM4 9h16v2H4zM4 13h16v2H4zM4 17h16v2H4z"/></svg>';
+  const ICON_SPACED = '<svg viewBox="0 0 24 24"><path d="M4 4h16v2.4H4zM4 8h10v2H4zM4 14h16v2.4H4zM4 18h10v2H4z"/></svg>';
+  function paintCompactBtn(b) {
+    b.innerHTML = listCompact ? ICON_SPACED : ICON_DENSE;
+    b.setAttribute('aria-label', listCompact ? 'Expanded view' : 'Compact view');
+  }
+  function mkCompactBtn() {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'sortbtn reshuf cmpbtn';
+    paintCompactBtn(b);
+    b.addEventListener('click', () => {
+      const r = $('main').getBoundingClientRect();
+      setCompact(!listCompact, r.top + r.height / 2);
+    });
+    return b;
+  }
   function mkReshuffleBtn(fn) {
     const b = document.createElement('button');
     b.type = 'button';
@@ -1756,6 +1782,7 @@
         pin.classList.remove('hidden');
         const sortRow = document.createElement('div');
         sortRow.className = 'sortrow';
+        sortRow.appendChild(mkCompactBtn()); // left of Sort
         const sb = document.createElement('button');
         sb.type = 'button';
         sb.className = 'sortbtn';
@@ -1857,6 +1884,7 @@
     sb.innerHTML = 'Sort: <b></b> ▾';
     sb.querySelector('b').textContent = sortInfo(plSort(pl)).label;
     sb.addEventListener('click', () => openSortMenu(pl));
+    sortRow.appendChild(mkCompactBtn()); // left of Sort
     if (pl.youtube && !selMode) sortRow.appendChild(mkYtRefreshBtn(pl)); // left of Sort
     sortRow.appendChild(sb);
     if (plSort(pl) === 'random') sortRow.appendChild(mkReshuffleBtn(() => reshufflePlaylist(pl)));
@@ -4581,6 +4609,7 @@
     }
     listCompact = on;
     main.classList.toggle('compact', on);
+    document.querySelectorAll('.cmpbtn').forEach(paintCompactBtn);
     try { if (navigator.vibrate) navigator.vibrate(8); } catch { /* ignore */ }
     if (!anchor) return;
     const end = performance.now() + (reduceMotion() ? 0 : 380);
