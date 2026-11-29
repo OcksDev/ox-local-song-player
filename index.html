@@ -20,6 +20,7 @@
     --muted: #9a8bb8;
     --accent: #a86bff;
     --accent-ink: #0a0612;
+    --accent-rgb: 168, 107, 255; /* the accent as r, g, b for see-through glows; themes change it too */
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   }
   /* touch-action: manipulation turns off double-tap zoom everywhere (rows that set their own touch-action keep it) */
@@ -87,7 +88,7 @@
   .chk svg { width: 15px; height: 15px; fill: var(--accent-ink); opacity: 0; }
   .chk.on { background: var(--accent); border-color: var(--accent); }
   .chk.on svg { opacity: 1; }
-  li.sel, li.plrow.sel { background: rgba(168, 107, 255, 0.14); }
+  li.sel, li.plrow.sel { background: rgba(var(--accent-rgb), 0.14); }
   li.plrow.sel .slide, li.plrow.selmode .slide { background: transparent; }
   li.plrow.sel .idx + .pick, li .chk + .pick { padding-left: 6px; }
   #alarmOverlay { position: absolute; inset: 0; z-index: 25; background: var(--ink); display: flex; align-items: center; justify-content: center; text-align: center;
@@ -95,7 +96,7 @@
   .alarm-inner { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; }
   .alarm-title { font-size: 34px; font-weight: 800; letter-spacing: -0.02em; }
   .alarm-sub { color: var(--muted); font-size: 16px; margin-bottom: 18px; }
-  .alarm-stop { width: min(72vw, 280px); height: min(72vw, 280px); border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-ink); font: inherit; font-size: 30px; font-weight: 800; box-shadow: 0 0 0 14px rgba(168, 107, 255, 0.18); }
+  .alarm-stop { width: min(72vw, 280px); height: min(72vw, 280px); border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-ink); font: inherit; font-size: 30px; font-weight: 800; box-shadow: 0 0 0 14px rgba(var(--accent-rgb), 0.18); }
   .alarm-resume { margin-top: 26px; padding: 14px 28px; font-size: 17px; }
   @media (prefers-reduced-motion: no-preference) {
     #alarmOverlay:not(.hidden) .alarm-stop { animation: alarmPulse 1.4s ease-in-out infinite; }
@@ -225,7 +226,7 @@
     transition: opacity .14s ease, transform .24s cubic-bezier(.3, 1.6, .5, 1); }
   .seekbubble.on { opacity: 1; transform: translateX(-50%) scale(1); }
   /* a row flashes when you ask where the playing song is */
-  @keyframes rowFlash { 0% { background: rgba(168, 107, 255, .4); } 100% { background: transparent; } }
+  @keyframes rowFlash { 0% { background: rgba(var(--accent-rgb), .4); } 100% { background: transparent; } }
   li.flash { animation: rowFlash 1.3s ease-out; border-radius: 10px; }
   .count.jump { cursor: pointer; }
   input[type=range] {
@@ -295,7 +296,7 @@
     .act:active, .handle:active { transform: scale(.82); }
     #sheet .opt:active { background: var(--panel-2); transform: scale(.98); }
     li .pick { transition: background-color .12s; }
-    li .pick:active { background: rgba(168, 107, 255, 0.14); border-radius: 12px; }
+    li .pick:active { background: rgba(var(--accent-rgb), 0.14); border-radius: 12px; }
     .search { transition: background-color .2s; }
 
     /* menus (bottom sheets) */
@@ -314,7 +315,7 @@
      smoothly even while the phone is busy pausing other apps' audio. */
   @media (prefers-reduced-motion: no-preference) {
     footer.rise { box-shadow: 0 90px 0 0 var(--panel); will-change: transform; animation: footerRise .75s cubic-bezier(.2, 1.2, .3, 1) backwards; }
-    footer.rise::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: 0 -6px 38px 0 rgba(168, 107, 255, .7); animation: fGlow .9s ease-out both; }
+    footer.rise::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: 0 -6px 38px 0 rgba(var(--accent-rgb), .7); animation: fGlow .9s ease-out both; }
     footer.rise .nowarea { animation: fPop .5s cubic-bezier(.2, 1.4, .4, 1) .14s backwards; }
     footer.rise .seek-row { transform-origin: left center; animation: fSeek .5s cubic-bezier(.2, .9, .3, 1) .22s backwards; }
     footer.rise .controls button { animation: fBtn .55s cubic-bezier(.2, 1.7, .4, 1) backwards; }
@@ -358,7 +359,7 @@
     animation: updBurst var(--life) var(--d) cubic-bezier(.1, .75, .25, 1) both; }
   .upd-stars b { display: block; width: 100%; height: 100%; will-change: transform, opacity;
     animation: updFall var(--life) var(--d) cubic-bezier(.45, 0, .9, .55) both, updPop .45s var(--d) cubic-bezier(.2, 1.6, .4, 1) both, updFade var(--life) var(--d) linear both; }
-  .upd-stars svg { display: block; width: 100%; height: 100%; fill: var(--c); filter: drop-shadow(0 0 5px rgba(168, 107, 255, .9));
+  .upd-stars svg { display: block; width: 100%; height: 100%; fill: var(--c); filter: drop-shadow(0 0 5px rgba(var(--accent-rgb), .9));
     animation: updSpin var(--life) var(--d) linear both; }
   /* Wrapped: full-screen story slides */
   #wrapped { position: fixed; inset: 0; z-index: 40; color: #fff; background: #12062a; overflow: hidden; user-select: none; -webkit-user-select: none; }
@@ -559,6 +560,14 @@
   .fin { min-height: calc(100% + 1px); padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 24px); }
   .fqhead { display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; font-weight: 600; letter-spacing: 0.04em; padding: 14px 6px 8px; }
   .fempty { color: var(--muted); font-size: 14px; line-height: 1.5; padding: 10px 6px; }
+  /* seasonal themes: a few faint emoji drift over the app; taps go straight through them */
+  .drift { position: fixed; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; }
+  .drift span { position: absolute; top: 0; opacity: .32; will-change: transform; animation-name: driftFall, driftSway; animation-timing-function: linear, ease-in-out;
+    animation-iteration-count: infinite, infinite; animation-direction: normal, alternate; }
+  .drift.rise span { animation-name: driftRise, driftSway; }
+  @keyframes driftFall { from { translate: 0 -40px; } to { translate: 0 calc(100vh + 40px); } }
+  @keyframes driftRise { from { translate: 0 calc(100vh + 40px); } to { translate: 0 -40px; } }
+  @keyframes driftSway { from { transform: translateX(-14px) rotate(-12deg); } to { transform: translateX(14px) rotate(12deg); } }
 </style>
 </head>
 <body>
@@ -1554,7 +1563,7 @@
     box.setAttribute('aria-hidden', 'true');
     box.style.setProperty('--cx', cx + 'px');
     box.style.setProperty('--cy', cy + 'px');
-    const cols = ['#a86bff', '#c59bff', '#8a4dff', '#d9b8ff', '#b57bff', '#9a5cff'];
+    const cols = themeStars(); // purple, or the colours of the holiday theme
     const reach = Math.min(window.innerWidth, window.innerHeight);
     for (let i = 0; i < 26; i++) {
       const st = document.createElement('i');
@@ -2359,7 +2368,7 @@
       if (row._flashed || !row.animate || reduceMotion()) return;
       row._flashed = true;
       const glow = document.createElement('div');
-      glow.style.cssText = 'position:absolute;inset:0;background:rgba(168,107,255,0.13);pointer-events:none;z-index:1';
+      glow.style.cssText = 'position:absolute;inset:0;background:rgba(var(--accent-rgb),0.13);pointer-events:none;z-index:1';
       row.appendChild(glow);
       glow.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 800, easing: 'ease-in-out', fill: 'forwards' }).onfinish = () => glow.remove();
     };
@@ -2963,6 +2972,11 @@
       openSettingsMenu(true); // redraw in place with the new state
     });
     panel.appendChild(b);
+    const tb = sheetOpt(panel, 'Theme', () => openThemeMenu());
+    const tsub = document.createElement('span');
+    tsub.className = 'sub';
+    tsub.textContent = themeLabel();
+    tb.firstChild.appendChild(tsub);
     sheetOpt(panel, 'YouTube API key' + (getYtKey() ? ' (set)' : '') + '\u2026', () => {
       closeSheet();
       afterSheet(() => { setYtKey(); openSettingsMenu(); });
@@ -5049,8 +5063,8 @@
   function ring(btn, strong) {
     if (!btn || !btn.animate || reduceMotion()) return;
     btn.animate([
-      { boxShadow: '0 0 0 0 rgba(168, 107, 255, ' + (strong ? '.6' : '.35') + ')' },
-      { boxShadow: '0 0 0 ' + (strong ? 16 : 12) + 'px rgba(168, 107, 255, 0)' }
+      { boxShadow: '0 0 0 0 rgba(' + accentRgb() + ', ' + (strong ? '.6' : '.35') + ')' },
+      { boxShadow: '0 0 0 ' + (strong ? 16 : 12) + 'px rgba(' + accentRgb() + ', 0)' }
     ], { duration: strong ? 520 : 420, easing: 'ease-out' });
   }
   function juice(btnId, kind) {
@@ -5199,6 +5213,186 @@
     e.classList.remove('hidden');
     e.addEventListener('click', () => location.reload(), { once: true });
   }, 6000);
+  // ---------- seasonal themes ----------
+  // On a holiday the app changes its colours and lets a few themed pieces drift down the screen.
+  // Settings > Theme can keep the automatic behaviour, turn seasonal themes off, or force one theme any day.
+  const THEME_KEY = 'oxlsp-theme';            // 'auto' (default), 'off', or a theme id to force
+  const BASE_THEME = { name: 'OXLSP Purple', ink: '#000000', panel: '#130b20', panel2: '#26143f', text: '#f1eafc', muted: '#9a8bb8', accent: '#a86bff', accentInk: '#0a0612',
+    stars: ['#a86bff', '#c59bff', '#8a4dff', '#d9b8ff', '#b57bff', '#9a5cff'] };
+  // Each theme: when it runs, its colours, the pieces that drift on screen (fall or rise), and a hello on the day.
+  const THEMES = [
+    { id: 'newyear', name: "New Year's", when: 'Dec 31 – Jan 1', hello: 'Happy New Year! 🎉',
+      ink: '#000000', panel: '#15120a', panel2: '#2d2610', text: '#fbf6e9', muted: '#b3a982', accent: '#f2c94c', accentInk: '#1a1400',
+      stars: ['#f2c94c', '#ffe08a', '#fff4c7', '#d9a92c', '#ffffff', '#f5d26b'], bits: ['🎉', '✨', '🎊', '✨'], drift: 'fall' },
+    { id: 'valentine', name: "Valentine's Day", when: 'Feb 14', hello: "Happy Valentine's Day! 💖",
+      ink: '#0a0207', panel: '#210a17', panel2: '#3e142c', text: '#fdeef5', muted: '#c497ac', accent: '#ff5c95', accentInk: '#1a0010',
+      stars: ['#ff5c95', '#ff8fb6', '#ffc2d8', '#e8336f', '#ffd9e7', '#ff7aa8'], bits: ['💖', '❤️', '💕', '💗'], drift: 'rise' },
+    { id: 'stpatrick', name: "St. Patrick's Day", when: 'Mar 17', hello: "Happy St. Patrick's Day! ☘️",
+      ink: '#010805', panel: '#08200f', panel2: '#10391d', text: '#eefcf1', muted: '#8fb89a', accent: '#34d870', accentInk: '#001a08',
+      stars: ['#34d870', '#7ce89f', '#b6f5c9', '#1fae52', '#f2c94c', '#5fe08b'], bits: ['🍀', '☘️', '🍀', '🪙'], drift: 'fall' },
+    { id: 'easter', name: 'Easter', when: 'Easter Sunday', hello: 'Happy Easter! 🐣',
+      ink: '#06050b', panel: '#171421', panel2: '#2c2742', text: '#f7f4ff', muted: '#aaa4c6', accent: '#ffa3d1', accentInk: '#2a0a1c',
+      stars: ['#ffa3d1', '#ffe28a', '#9fe6c6', '#b9a6ff', '#a8d8ff', '#ffc4a3'], bits: ['🥚', '🐣', '🌷', '🐇'], drift: 'fall' },
+    { id: 'july4', name: 'Independence Day', when: 'Jul 4', hello: 'Happy 4th of July! 🎆',
+      ink: '#02040c', panel: '#0b1430', panel2: '#172552', text: '#f2f5ff', muted: '#97a3c9', accent: '#ff4a5f', accentInk: '#ffffff',
+      stars: ['#ff4a5f', '#ffffff', '#4a7dff', '#ff8a96', '#a9c2ff', '#ffffff'], bits: ['🎆', '⭐', '🎇', '✨'], drift: 'fall' },
+    { id: 'halloween', name: 'Halloween', when: 'Oct 31', hello: 'Happy Halloween! 🎃',
+      ink: '#060308', panel: '#1b0f14', panel2: '#351a20', text: '#fff1e6', muted: '#b89c8b', accent: '#ff7a1a', accentInk: '#1a0800',
+      stars: ['#ff7a1a', '#ffa34d', '#8a4dff', '#ffc27a', '#b57bff', '#ff8f3a'], bits: ['🎃', '🦇', '👻', '🦇'], drift: 'rise' },
+    { id: 'thanksgiving', name: 'Thanksgiving', when: '4th Thursday of Nov', hello: 'Happy Thanksgiving! 🦃',
+      ink: '#0b0603', panel: '#1f130a', panel2: '#3a2413', text: '#fbefe2', muted: '#b9a18b', accent: '#e8892b', accentInk: '#1a0b00',
+      stars: ['#e8892b', '#f2b45c', '#c4561f', '#f7d28a', '#a8431a', '#ffb347'], bits: ['🍂', '🍁', '🍂', '🌽'], drift: 'fall' },
+    { id: 'christmas', name: 'Christmas', when: 'Dec 24 – 25', hello: 'Merry Christmas! 🎄',
+      ink: '#020806', panel: '#0d1f16', panel2: '#183626', text: '#f2fbf5', muted: '#94b4a3', accent: '#f0414f', accentInk: '#ffffff',
+      stars: ['#f0414f', '#ffffff', '#3ccf7a', '#f2c94c', '#ff8a93', '#c9f2d8'], bits: ['❄️', '❄️', '🎄', '❄️'], drift: 'fall' }
+  ];
+  const themeById = (id) => THEMES.find((t) => t.id === id) || null;
+  // Western Easter Sunday (anonymous Gregorian algorithm)
+  function easterOf(y) {
+    const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
+    const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+    const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+    const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
+    return [month, day];
+  }
+  // which holiday (if any) today is, on this device's clock
+  function holidayOn(dt) {
+    const y = dt.getFullYear(), mo = dt.getMonth() + 1, d = dt.getDate();
+    if ((mo === 12 && d === 31) || (mo === 1 && d === 1)) return 'newyear';
+    if (mo === 2 && d === 14) return 'valentine';
+    if (mo === 3 && d === 17) return 'stpatrick';
+    const [em, ed] = easterOf(y);
+    if (mo === em && d === ed) return 'easter';
+    if (mo === 7 && d === 4) return 'july4';
+    if (mo === 10 && d === 31) return 'halloween';
+    if (mo === 11 && dt.getDay() === 4 && d >= 22 && d <= 28) return 'thanksgiving'; // the 4th Thursday always lands on the 22nd-28th
+    if (mo === 12 && (d === 24 || d === 25)) return 'christmas';
+    return null;
+  }
+  let themePref = 'auto';
+  try { const v = localStorage.getItem(THEME_KEY); if (v === 'off' || v === 'auto' || themeById(v)) themePref = v; } catch { /* ignore */ }
+  let activeTheme = null;     // the seasonal theme being shown, or null for the usual purple
+  const hexRgb = (h) => { const n = parseInt(h.slice(1), 16); return ((n >> 16) & 255) + ', ' + ((n >> 8) & 255) + ', ' + (n & 255); };
+  const accentRgb = () => hexRgb((activeTheme || BASE_THEME).accent);
+  const themeStars = () => (activeTheme || BASE_THEME).stars;
+  function pickTheme() {
+    if (themePref === 'off') return null;
+    if (themePref !== 'auto') return themeById(themePref);
+    return themeById(holidayOn(new Date()));
+  }
+  function applyTheme(force) {
+    const t = pickTheme();
+    if (!force && t === activeTheme) return;
+    activeTheme = t;
+    const p = t || BASE_THEME, r = document.documentElement.style;
+    r.setProperty('--ink', p.ink);
+    r.setProperty('--panel', p.panel);
+    r.setProperty('--panel-2', p.panel2);
+    r.setProperty('--text', p.text);
+    r.setProperty('--muted', p.muted);
+    r.setProperty('--accent', p.accent);
+    r.setProperty('--accent-ink', p.accentInk);
+    r.setProperty('--accent-rgb', hexRgb(p.accent));
+    document.documentElement.dataset.theme = t ? t.id : '';
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', p.ink);
+    paintDrift();
+  }
+  // the drifting pieces: a handful of slow, faint emoji behind nothing important (taps go straight through)
+  let driftEl = null;
+  function paintDrift() {
+    if (driftEl) { driftEl.remove(); driftEl = null; }
+    const t = activeTheme;
+    if (!t || reduceMotion()) return;
+    driftEl = document.createElement('div');
+    driftEl.className = 'drift ' + t.drift;
+    driftEl.setAttribute('aria-hidden', 'true');
+    const n = 9;
+    for (let i = 0; i < n; i++) {
+      const s = document.createElement('span');
+      s.textContent = t.bits[i % t.bits.length];
+      // spread across the width, with every piece at its own speed, size, sway and starting point
+      s.style.left = Math.round(((i + 0.2 + Math.random() * 0.6) / n) * 100) + '%';
+      s.style.fontSize = Math.round(14 + Math.random() * 10) + 'px';
+      const dur = 14 + Math.random() * 12;
+      s.style.animationDuration = dur.toFixed(1) + 's, ' + (3 + Math.random() * 3).toFixed(1) + 's';
+      s.style.animationDelay = (-Math.random() * dur).toFixed(1) + 's, ' + (-Math.random() * 3).toFixed(1) + 's';
+      driftEl.appendChild(s);
+    }
+    document.body.appendChild(driftEl);
+  }
+  // say hello once on the day a holiday theme turns on by itself
+  function greetTheme() {
+    if (themePref !== 'auto' || !activeTheme) return;
+    const day = new Date().toDateString() + '|' + activeTheme.id;
+    try {
+      if (localStorage.getItem('oxlsp-theme-greeted') === day) return;
+      localStorage.setItem('oxlsp-theme-greeted', day);
+    } catch { /* ignore */ }
+    toast(activeTheme.hello);
+  }
+  applyTheme(true);
+  setTimeout(greetTheme, 1200);
+  // pick up midnight (and coming back to the app on a new day) without a reload
+  let themeDay = new Date().toDateString();
+  const themeCheck = () => {
+    const d = new Date().toDateString();
+    if (d === themeDay) return;
+    themeDay = d;
+    applyTheme(false);
+    greetTheme();
+  };
+  setInterval(themeCheck, 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) themeCheck(); });
+  if (window.matchMedia) { try { matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', paintDrift); } catch { /* ignore */ } }
+
+  function themeLabel() {
+    if (themePref === 'off') return 'Seasonal themes off';
+    if (themePref !== 'auto') return themeById(themePref).name + ' (forced)';
+    return activeTheme ? 'Automatic – ' + activeTheme.name + ' today' : 'Automatic';
+  }
+  function openThemeMenu() {
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'Theme';
+    panel.appendChild(h);
+    const row = (value, name, subText) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      const on = themePref === value;
+      b.className = 'opt' + (on ? ' member' : '');
+      const label = document.createElement('span');
+      label.textContent = name;
+      const sub = document.createElement('span');
+      sub.className = 'sub';
+      sub.textContent = subText;
+      label.appendChild(sub);
+      const tick = document.createElement('span');
+      tick.className = 'tick';
+      tick.textContent = on ? '✓' : '';
+      b.append(label, tick);
+      b.addEventListener('click', () => {
+        themePref = value;
+        try { localStorage.setItem(THEME_KEY, value); } catch { /* ignore */ }
+        haptic('light');
+        applyTheme(true);
+        openThemeMenu(); // redraw in place, already in the new colours
+      });
+      panel.appendChild(b);
+    };
+    const today = themeById(holidayOn(new Date()));
+    row('auto', 'Automatic', today ? 'Default: ' + today.name + ' theme today, purple other days' : 'Default: holiday themes turn on by themselves on their days');
+    row('off', 'Seasonal themes off', 'Always the usual purple');
+    for (const t of THEMES) row(t.id, t.name, 'Force this theme every day · normally ' + t.when);
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'pill done';
+    back.textContent = 'Done';
+    back.addEventListener('click', () => openSettingsMenu(true));
+    panel.appendChild(back);
+  }
+
   loadAll().then(() => { libraryLoaded = true; return repairSongs(); }).catch(() => toast('Could not open storage'));
 })();
 </script>
