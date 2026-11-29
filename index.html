@@ -4445,6 +4445,7 @@
 
   function pauseMusic(posOverride) {
     if (curId === null || userPaused) return;
+    fxMedia();
     pausePos = posOverride !== undefined ? posOverride : (audio.currentTime || 0);
     clearTimeout(stallTimer);
     if (!onSilence && audio.duration && isFinite(audio.duration)) pauseDur = audio.duration;
@@ -4472,6 +4473,7 @@
   function resumeMusic() {
     const s = curId !== null ? songById(curId) : null;
     if (!s) { stopAlarm(true); return; }
+    fxMedia();
     stopAlarm(false); // play, pause or the on-screen button all resume the song and end the alarm
     clearTimeout(silenceTimer);
     const pos = pausePos;
@@ -4506,6 +4508,7 @@
   function playById(id, dir = 0) {
     const s = songById(id);
     if (!s) return;
+    fxMedia();
     const wasIdle = document.querySelector('footer').classList.contains('idle');
     const oldTitle = $('#now').textContent;
     if (wasIdle) haptic('double'); // a song starting from nothing
@@ -4588,6 +4591,7 @@
     if (alarmActive) { pausePos = 0; resumeMusic(); return; }
     const here = userPaused ? pausePos : audio.currentTime;
     if (here > 3) {
+      fxMedia();
       silenceStartDone = false; // restarting: skip the silent start again
       const rdur = userPaused ? pauseDur : audio.duration;
       if (userPaused) pausePos = 0; else audio.currentTime = 0;
@@ -5297,6 +5301,7 @@
     if (curId === null) return;
     const dur = userPaused ? pauseDur : audio.duration;
     if (!dur || !isFinite(dur)) return;
+    fxMedia();
     const t = Math.max(0, Math.min(dur - 0.5, (userPaused ? pausePos : audio.currentTime) + delta));
     if (userPaused) pausePos = t; else { audio.currentTime = t; updatePosition(); }
     paintSeek();
@@ -5828,7 +5833,7 @@
       const pop = () => {
         const left = side++ % 2 === 0, x0 = left ? -6 : S.W + 6, y0 = S.foot - 4;
         for (let i = 0; i < 38; i++) {
-          const a = rand(0.95, 1.4), v = rand(380, Math.min(860, S.H * 1.1));
+          const a = rand(0.95, 1.4), peak = rand(0.5, 1) * S.foot, v = Math.sqrt(2 * 900 * peak) / Math.sin(a); // aim for a peak height, so it rises well up the screen
           bits.push({ x: x0, y: y0, vx: (left ? 1 : -1) * Math.cos(a) * v, vy: -Math.sin(a) * v, w: rand(4, 7), h: rand(2.5, 4),
             rot: rand(0, 6.3), vr: rand(-7, 7), ph: rand(0, 6.3), vp: rand(5, 11), col: pick(cols) });
         }
@@ -6044,10 +6049,9 @@
       const cols = ['#ff4a5f', '#ffffff', '#4a7dff', '#ff8a96', '#a9c2ff'];
       let next = 0.6;
       const burst = (x, y) => {
-        const kind = pick(['peony', 'peony', 'ring', 'star']), c1 = pick(cols), c2 = pick(cols);
+        const kind = pick(['peony', 'peony', 'star']), c1 = pick(cols), c2 = pick(cols);
         const add = (vx, vy, col) => sparks.push({ x, y, vx, vy, age: 0, max: rand(1.1, 1.7), col, tw: Math.random() < 0.4 });
         if (kind === 'peony') for (let i = 0; i < 54; i++) { const a = rand(0, 6.3), v = rand(40, 130); add(Math.cos(a) * v, Math.sin(a) * v, i % 2 ? c1 : c2); }
-        else if (kind === 'ring') { const tilt = rand(0.4, 1); for (let i = 0; i < 40; i++) { const a = (i / 40) * 6.283; add(Math.cos(a) * 115, Math.sin(a) * 115 * tilt, c1); } }
         else { // a five-pointed star outline
           const pts = [];
           for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 0.45 : 1; pts.push([Math.cos(a) * r, Math.sin(a) * r]); }
@@ -6057,11 +6061,15 @@
           }
         }
       };
-      return { frame(c, dt) {
+      const launch = () => {
+        const y = S.foot, top = rand(0.12, 0.42) * S.foot;
+        rockets.push({ x: rand(0.15, 0.85) * S.W, y, vx: rand(-18, 18), vy: -Math.sqrt(2 * 320 * Math.max(60, y - top)) });
+      };
+      return { media() { if (rockets.length < 10) launch(); }, // every play, pause, skip or song change sends one up
+        frame(c, dt) {
         if ((next -= dt) <= 0) {
-          const y = S.foot, top = rand(0.12, 0.42) * S.foot;
-          rockets.push({ x: rand(0.15, 0.85) * S.W, y, vx: rand(-18, 18), vy: -Math.sqrt(2 * 320 * Math.max(60, y - top)) });
-          next = rand(1.1, 2.6);
+          launch();
+          next = rand(0.73, 1.73); // 50% more often than before
         }
         c.globalCompositeOperation = 'lighter';
         for (let i = rockets.length - 1; i >= 0; i--) {
@@ -6187,8 +6195,8 @@
       let nextGust = 1.2;
       return { frame(c, dt) {
         if ((nextGust -= dt) <= 0) {
-          const n = Math.round(rand(8, 13));
-          for (let i = 0; i < n; i++) leaves.push({ st: 'fly', x: -rand(10, 160), y: rand(0.05, 0.6) * S.foot, vx: rand(240, 420), vy: rand(-30, 30),
+          const n = Math.round(rand(14, 22)); // more leaves to cover the whole screen
+          for (let i = 0; i < n; i++) leaves.push({ st: 'fly', x: -rand(10, 160), y: rand(0.03, 0.95) * S.foot, vx: rand(240, 420), vy: rand(-30, 30),
             rot: rand(0, 6.3), vr: rand(-5, 5), ph: rand(0, 6.3), vp: rand(4, 9), s: rand(14, 22), col: pick(cols), age: 0 });
           for (const l of leaves) if (l.st === 'rest' && Math.random() < 0.7) { l.st = 'fly'; l.vx = rand(110, 220); l.vy = -rand(60, 150); l.vr = rand(-6, 6); }
           nextGust = rand(6, 9);
@@ -6210,7 +6218,7 @@
           icon(c, P_LEAF, l.x, l.y, l.s, l.rot, l.st === 'fly' ? Math.cos(l.ph) : 1, l.st === 'fly' ? 1 : 0.55);
         }
         // keep the pile small: the oldest leaves blow away first
-        if (resting > 18) { const old = leaves.find((l) => l.st === 'rest'); if (old) { old.st = 'fly'; old.vx = rand(80, 160); old.vy = -rand(40, 90); } }
+        if (resting > 24) { const old = leaves.find((l) => l.st === 'rest'); if (old) { old.st = 'fly'; old.vx = rand(80, 160); old.vy = -rand(40, 90); } }
         c.globalAlpha = 1;
       } };
     },
@@ -6293,6 +6301,8 @@
     const hd = document.querySelector('header');
     S.top = hd ? Math.max(0, (parseFloat(getComputedStyle(hd).paddingTop) || 14) - 14) : 0; // the notch / status bar
   }
+  // media actions (play, pause, skip, song changes...) can poke the scene; only some scenes react
+  function fxMedia() { try { if (fx && fx.media && !fullOpen && !document.hidden) fx.media(); } catch { /* ignore */ } }
   function startFx() {
     if (fxRaf) { cancelAnimationFrame(fxRaf); fxRaf = 0; }
     fx = null;
