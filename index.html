@@ -994,7 +994,7 @@
     { key: 'recent', label: 'Recently listened to', sub: 'Last heard at the top' },
     { key: 'obscure', label: 'Obscure', sub: 'Not heard in the longest time at the top' },
     { key: 'neverFirst', label: 'Never listened first', sub: 'Unheard songs at the top' },
-    { key: 'stinkers', label: 'Potential Stinkers', sec: 'Skips', sub: 'Most skipped songs at the top' },
+    { key: 'stinkers', label: 'Potential Stinkers', sub: 'Most skipped songs at the top' },
     { key: 'libNew', label: 'Newest in library first', sec: 'Other' },
     { key: 'longest', label: 'Longest first' },
     { key: 'shortest', label: 'Shortest first' },
@@ -1122,31 +1122,18 @@
       b.addEventListener('click', () => { closeSheet(); if (o.key !== cur) setPlaylistSort(pl, o.key); });
       panel.appendChild(b);
     }
-    if (cur !== 'manual') {
+    if (cur === 'random') {
       const sec = document.createElement('div');
       sec.className = 'sheet-sec';
       sec.textContent = 'Actions';
       panel.appendChild(sec);
-      if (cur === 'random') {
-        sheetOpt(panel, 'Reshuffle', async () => {
-          closeSheet();
-          pl.sortSeed = (Math.random() * 4294967295) >>> 0 || 1;
-          await savePlaylist(pl);
-          refreshQueue(pl);
-          render();
-          toast('Reshuffled', { instant: true });
-        });
-      }
-      sheetOpt(panel, 'Keep this order as Manual', async () => {
+      sheetOpt(panel, 'Reshuffle', async () => {
         closeSheet();
-        const ids = plIds(pl);
-        const gone = pl.songIds.filter((id) => !ids.includes(id));
-        pl.songIds = [...ids, ...gone];
-        pl.sort = 'manual';
+        pl.sortSeed = (Math.random() * 4294967295) >>> 0 || 1;
         await savePlaylist(pl);
         refreshQueue(pl);
         render();
-        toast('Saved as your manual order');
+        toast('Reshuffled', { instant: true });
       });
     }
     sheetCancel(panel, 'Cancel');
