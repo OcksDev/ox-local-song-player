@@ -332,9 +332,12 @@
   .upd-ring { position: fixed; z-index: 29; border-radius: 50%; background: var(--accent); pointer-events: none; transform: scale(0); opacity: 0; }
   @media (prefers-reduced-motion: no-preference) { .upd-ring { animation: updRing .8s cubic-bezier(.2, .75, .3, 1) both; } }
   .upd-stars { position: fixed; inset: 0; z-index: 31; pointer-events: none; overflow: hidden; }
-  .upd-stars i { position: absolute; left: var(--cx); top: var(--cy); width: var(--s); height: var(--s); opacity: 0; will-change: transform, opacity;
-    animation: updStar var(--life) var(--d) both; }
-  .upd-stars svg { display: block; width: 100%; height: 100%; fill: var(--c); filter: drop-shadow(0 0 5px rgba(168, 107, 255, .9)); }
+  .upd-stars i { position: absolute; left: var(--cx); top: var(--cy); width: var(--s); height: var(--s); will-change: transform;
+    animation: updBurst var(--life) var(--d) cubic-bezier(.1, .75, .25, 1) both; }
+  .upd-stars b { display: block; width: 100%; height: 100%; will-change: transform, opacity;
+    animation: updFall var(--life) var(--d) cubic-bezier(.45, 0, .9, .55) both, updPop .45s var(--d) cubic-bezier(.2, 1.6, .4, 1) both, updFade var(--life) var(--d) linear both; }
+  .upd-stars svg { display: block; width: 100%; height: 100%; fill: var(--c); filter: drop-shadow(0 0 5px rgba(168, 107, 255, .9));
+    animation: updSpin var(--life) var(--d) linear both; }
   /* Wrapped: full-screen story slides */
   #wrapped { position: fixed; inset: 0; z-index: 40; color: #fff; background: #12062a; overflow: hidden; user-select: none; -webkit-user-select: none; }
   .wstage, .wslide { position: absolute; inset: 0; }
@@ -427,13 +430,11 @@
     35% { opacity: .5; }
     100% { transform: scale(1); opacity: 0; }
   }
-  @keyframes updStar {
-    0% { opacity: 0; transform: translate(-50%, -50%) scale(0) rotate(0deg); animation-timing-function: cubic-bezier(.1, .8, .3, 1); }
-    8% { opacity: 1; }
-    30% { opacity: 1; transform: translate(calc(-50% + var(--x)), calc(-50% + var(--y))) scale(1.15) rotate(var(--r)); animation-timing-function: ease-out; }
-    70% { opacity: 1; }
-    100% { opacity: 0; transform: translate(calc(-50% + var(--x) * 1.12), calc(-50% + var(--y) * 1.12 + 24px)) scale(.7) rotate(calc(var(--r) * 1.4)); }
-  }
+  @keyframes updBurst { from { transform: translate(-50%, -50%); } to { transform: translate(calc(-50% + var(--x)), calc(-50% + var(--y))); } }
+  @keyframes updFall { from { transform: translateY(0); } to { transform: translateY(var(--g)); } }
+  @keyframes updPop { from { scale: 0; } to { scale: 1; } }
+  @keyframes updFade { 0% { opacity: 0; } 6% { opacity: 1; } 62% { opacity: 1; } 100% { opacity: 0; } }
+  @keyframes updSpin { from { transform: rotate(0deg); } to { transform: rotate(var(--r)); } }
   @keyframes wRise { from { opacity: 0; transform: translateY(28px) scale(.94); } to { opacity: 1; transform: none; } }
   @keyframes wOpen { from { opacity: 0; transform: scale(1.06); } to { opacity: 1; transform: none; } }
   @keyframes wClose { from { opacity: 1; transform: none; } to { opacity: 0; transform: scale(.96); } }
@@ -1216,7 +1217,7 @@
         timer = null;
         if (pinchActive) return;
         swallowClick = true; // the release that follows must not count as a tap
-        try { if (navigator.vibrate) navigator.vibrate(12); } catch { /* ignore */ }
+        haptic('medium');
         enterSelect(id);
       }, 480);
     });
@@ -1461,6 +1462,28 @@
   }
 
   const reduceMotion = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  // Haptic feedback. Android has the vibration API; iOS has none, but flipping a hidden switch checkbox gives a light tap.
+  const hapticLabel = (() => {
+    try {
+      const l = document.createElement('label');
+      l.setAttribute('aria-hidden', 'true');
+      l.style.cssText = 'position:fixed;left:-100px;top:-100px;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden';
+      const i = document.createElement('input');
+      i.type = 'checkbox';
+      i.setAttribute('switch', '');
+      i.tabIndex = -1;
+      l.appendChild(i);
+      document.body.appendChild(l);
+      return l;
+    } catch { return null; }
+  })();
+  function haptic(kind) { // 'light' (a tick), 'medium', or 'double'
+    try { if (navigator.vibrate) { navigator.vibrate(kind === 'double' ? [12, 60, 12] : kind === 'medium' ? 14 : 8); return; } } catch { /* ignore */ }
+    if (!hapticLabel) return;
+    const tap = () => { try { hapticLabel.click(); } catch { /* ignore */ } };
+    tap();
+    if (kind === 'double') setTimeout(tap, 80);
+  }
   // Toasts are shown one at a time. Extra ones wait in a queue. Tapping the open toast closes it at once.
   let toastTimer, toastHideTimer;
   let toastCur = null;        // { msg, progress, closing } while one is on screen
@@ -1511,7 +1534,8 @@
     document.body.appendChild(ring);
     ring.addEventListener('animationend', () => ring.remove());
     setTimeout(() => ring.remove(), 1600);
-    // purple stars fly out from the message, hang around for a second or two, then fade
+    // Purple stars burst out of the message and then fall. Each motion is one smooth curve over the star's whole life
+    // (a burst that eases out, a fall that speeds up) on nested elements, so nothing stops and restarts.
     const box = document.createElement('div');
     box.className = 'upd-stars';
     box.setAttribute('aria-hidden', 'true');
@@ -1519,21 +1543,23 @@
     box.style.setProperty('--cy', cy + 'px');
     const cols = ['#a86bff', '#c59bff', '#8a4dff', '#d9b8ff', '#b57bff', '#9a5cff'];
     const reach = Math.min(window.innerWidth, window.innerHeight);
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 26; i++) {
       const st = document.createElement('i');
-      const a = Math.random() * Math.PI * 2, r = reach * (0.18 + Math.random() * 0.4);
-      st.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 2l2.9 6.6 7.1.6-5.4 4.7 1.7 7-6.3-3.8-6.3 3.8 1.7-7L2 9.2l7.1-.6z"/></svg>';
-      st.style.setProperty('--x', Math.round(Math.cos(a) * r) + 'px');
-      st.style.setProperty('--y', Math.round(Math.sin(a) * r) + 'px');
-      st.style.setProperty('--r', Math.round(Math.random() * 300 - 150) + 'deg');
+      const a = Math.random() * Math.PI * 2, r = reach * (0.2 + Math.random() * 0.45);
+      const x = Math.cos(a) * r, y = Math.max(-(cy - 24), Math.sin(a) * r * 0.8); // keep them on screen at the top
+      st.innerHTML = '<b><svg viewBox="0 0 24 24"><path d="M12 2l2.9 6.6 7.1.6-5.4 4.7 1.7 7-6.3-3.8-6.3 3.8 1.7-7L2 9.2l7.1-.6z"/></svg></b>';
+      st.style.setProperty('--x', Math.round(x) + 'px');
+      st.style.setProperty('--y', Math.round(y) + 'px');
+      st.style.setProperty('--g', Math.round(window.innerHeight * (0.45 + Math.random() * 0.5)) + 'px');
+      st.style.setProperty('--r', Math.round((Math.random() < 0.5 ? -1 : 1) * (200 + Math.random() * 360)) + 'deg');
       st.style.setProperty('--s', Math.round(12 + Math.random() * 16) + 'px');
       st.style.setProperty('--c', cols[i % cols.length]);
-      st.style.setProperty('--d', Math.round(Math.random() * 160) + 'ms');
-      st.style.setProperty('--life', (1.7 + Math.random() * 0.6).toFixed(2) + 's');
+      st.style.setProperty('--d', Math.round(Math.random() * 140) + 'ms');
+      st.style.setProperty('--life', (1.9 + Math.random() * 0.7).toFixed(2) + 's');
       box.appendChild(st);
     }
     document.body.appendChild(box);
-    setTimeout(() => box.remove(), 2800);
+    setTimeout(() => box.remove(), 3000);
   }
   function holdToast() {
     const el = $('#toast');
@@ -3794,9 +3820,11 @@
   $('#nowArea').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openFull(); } });
   $('#fClose').addEventListener('click', closeFull);
   $('#fMore').addEventListener('click', () => { if (curId !== null) openSongMenu(curId); });
-  $('#fPlay').addEventListener('click', () => togglePlay());
-  $('#fNext').addEventListener('click', () => next(false));
-  $('#fPrev').addEventListener('click', () => prev());
+  // starting from nothing is felt in playById; here: play (firmer) and pause (lighter) while a song is loaded, and skips
+  const playPress = () => { if (curId !== null) haptic(userPaused ? 'medium' : 'light'); togglePlay(); };
+  $('#fPlay').addEventListener('click', playPress);
+  $('#fNext').addEventListener('click', () => { haptic('light'); next(false); });
+  $('#fPrev').addEventListener('click', () => { haptic('light'); prev(); });
 
   // ---------- add-to-playlist sheet ----------
   function openSheet(songId) {
@@ -4035,6 +4063,7 @@
     if (!s) return;
     const wasIdle = document.querySelector('footer').classList.contains('idle');
     const oldTitle = $('#now').textContent;
+    if (wasIdle) haptic('double'); // a song starting from nothing
     stopAlarm(false); // skipping ends the alarm and plays
     recoveredFor = null;
     if (!queue.includes(id)) { queue = songs.map((x) => x.id); queueName = 'Library'; queuePlId = null; curId = id; rebuildOrder(); }
@@ -4744,7 +4773,7 @@
     if (pls) { plCompact = on; main.classList.toggle('plcompact', on); }
     else { listCompact = on; main.classList.toggle('compact', on); }
     document.querySelectorAll('.cmpbtn').forEach(paintCompactBtn);
-    try { if (navigator.vibrate) navigator.vibrate(8); } catch { /* ignore */ }
+    haptic('light');
     if (!anchor) return;
     const end = performance.now() + (reduceMotion() ? 0 : 380);
     const keep = () => {
@@ -4830,9 +4859,9 @@
     const el = document.querySelector(sel);
     if (el) el.addEventListener('click', closeFull);
   });
-  $('#playBtn').addEventListener('click', togglePlay);
-  $('#nextBtn').addEventListener('click', () => next(false));
-  $('#prevBtn').addEventListener('click', prev);
+  $('#playBtn').addEventListener('click', playPress);
+  $('#nextBtn').addEventListener('click', () => { haptic('light'); next(false); });
+  $('#prevBtn').addEventListener('click', () => { haptic('light'); prev(); });
   function paintToggles() {
     for (const id of ['#shuffleBtn', '#fShuffle']) {
       $(id).classList.toggle('on', shuffle);
@@ -4863,7 +4892,7 @@
   $('#selAll').addEventListener('click', toggleSelectAll);
   $('#selActions').addEventListener('click', openSelActions);
   // no pop-up when clearing a song that is actually playing
-  for (const id of ['#stopBtn', '#fStop']) $(id).addEventListener('click', () => resetAudioAll(curId !== null));
+  for (const id of ['#stopBtn', '#fStop']) $(id).addEventListener('click', () => { if (curId !== null) haptic('double'); resetAudioAll(curId !== null); });
   for (const id of ['#outBtn', '#fOut']) $(id).addEventListener('click', pickAudioOutput);
   $('#shuffleBtn').addEventListener('click', toggleShuffle);
   $('#fShuffle').addEventListener('click', toggleShuffle);
