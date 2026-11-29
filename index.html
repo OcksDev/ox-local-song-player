@@ -218,7 +218,9 @@
     outline: none;
   }
   input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--text);
-    transform: scale(var(--ts, 1)); }
+    transform: scale(var(--ts, 1)); transition: transform .22s cubic-bezier(.3, 1.7, .5, 1); }
+  input[type=range].hold { --ts: 1.6; }
+  input[type=range].rw::-webkit-slider-thumb { transition: none; }
   .controls { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
   .controls button { background: none; border: 0; color: var(--text); width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; }
   .controls button svg { width: 24px; height: 24px; fill: currentColor; }
@@ -4510,6 +4512,7 @@
   function clearRewindFx() {
     for (const u of seekUIs) {
       u.el.style.removeProperty('--ts');
+      u.el.classList.remove('rw');
       u.cur.style.transform = '';
       u.cur.style.transformOrigin = '';
     }
@@ -4523,7 +4526,7 @@
     const t0 = performance.now();
     let landed = false;
     seekTweening = true;
-    for (const u of seekUIs) { u.cur.style.transformOrigin = 'left center'; }
+    for (const u of seekUIs) { u.el.classList.add('rw'); u.cur.style.transformOrigin = 'left center'; }
     const fx = (ts, cs) => {
       for (const u of seekUIs) {
         u.el.style.setProperty('--ts', ts.toFixed(3));
@@ -4586,6 +4589,11 @@
       u.dur.textContent = '0:00';
     }
   }
+  // the thumb grows while you hold it and springs back when you let go
+  const releaseThumbs = () => { for (const u of seekUIs) u.el.classList.remove('hold'); };
+  for (const u of seekUIs) u.el.addEventListener('pointerdown', () => u.el.classList.add('hold'));
+  window.addEventListener('pointerup', releaseThumbs);
+  window.addEventListener('pointercancel', releaseThumbs);
   for (const u of seekUIs) {
     u.el.addEventListener('input', () => {
       scrubbing = true;
@@ -4833,6 +4841,12 @@
     const hold = () => {
       if (!anchor || !anchor.isConnected) return;
       const y = yOf(), d = y - lastY;
+      const st = main.scrollTop;
+      if (st < -0.5 || st > main.scrollHeight - main.clientHeight + 0.5) {
+        // elastic overscroll: writing the scroll position here would fight the bounce, so leave it alone
+        lastY = y; lastS = st;
+        return;
+      }
       if (Math.abs(d) > 0.25) {
         let base = main.scrollTop;
         // the browser already nudged the scroll position back when the list got shorter at the very bottom
