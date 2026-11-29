@@ -327,6 +327,9 @@
     footer .controls button.play.pulse { position: relative; animation: playBounce .7s cubic-bezier(.2, 1.8, .4, 1); }
     footer .controls button.play.pulse::after { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--accent); pointer-events: none; animation: fRing .8s ease-out .12s both; }
   }
+  /* the circle that grows out of the "Updated to ..." message */
+  .upd-ring { position: fixed; z-index: 29; border-radius: 50%; background: var(--accent); pointer-events: none; transform: scale(0); opacity: 0; }
+  @media (prefers-reduced-motion: no-preference) { .upd-ring { animation: updRing .8s both; } }
   /* Wrapped: full-screen story slides */
   #wrapped { position: fixed; inset: 0; z-index: 40; color: #fff; background: #12062a; overflow: hidden; user-select: none; -webkit-user-select: none; }
   .wstage, .wslide { position: absolute; inset: 0; }
@@ -414,6 +417,11 @@
   @keyframes nowOutU { from { opacity: 1; transform: none; } 70% { opacity: 0; } to { opacity: 0; transform: translateY(-14px); } }
   @keyframes seekBump { from { opacity: .3; transform: scaleX(.92); } to { opacity: 1; transform: none; } }
   @keyframes playBounce { from { transform: scale(.35); } to { transform: none; } }
+  @keyframes updRing {
+    0% { transform: scale(0); opacity: 1; animation-timing-function: cubic-bezier(.2, .75, .3, 1); }
+    55% { transform: scale(1); opacity: 1; animation-timing-function: ease-in; }
+    100% { transform: scale(1); opacity: 0; }
+  }
   @keyframes wRise { from { opacity: 0; transform: translateY(28px) scale(.94); } to { opacity: 1; transform: none; } }
   @keyframes wOpen { from { opacity: 0; transform: scale(1.06); } to { opacity: 1; transform: none; } }
   @keyframes wClose { from { opacity: 1; transform: none; } to { opacity: 0; transform: scale(.96); } }
@@ -1067,7 +1075,7 @@
           await savePlaylist(pl);
           refreshQueue(pl);
           render();
-          toast('Reshuffled');
+          toast('Reshuffled', { instant: true });
         });
       }
       sheetOpt(panel, 'Keep this order as Manual', async () => {
@@ -1328,12 +1336,12 @@
     await savePlaylist(pl);
     refreshQueue(pl);
     render();
-    toast('Reshuffled');
+    toast('Reshuffled', { instant: true });
   }
   function reshuffleLibrary() {
     libSeed = (Math.random() * 4294967295) >>> 0 || 1;
     render();
-    toast('Reshuffled');
+    toast('Reshuffled', { instant: true });
   }
 
   function setLibSort(key) {
@@ -1408,9 +1416,12 @@
   let toastTimer, toastHideTimer;
   let toastCur = null;        // { msg, progress, closing } while one is on screen
   const toastQueue = [];
+  // options: progress (updates in place), instant (skips the queue and replaces what's showing, for buttons that
+  // can be pressed rapidly), onShow (runs when the toast actually appears)
   function toast(msg, opts) {
-    const progress = !!(opts && opts.progress);
-    if (!toastCur) { showToast({ msg, progress, closing: false }); return; }
+    const progress = !!(opts && opts.progress), onShow = opts && opts.onShow;
+    if (opts && opts.instant) { showToast({ msg, progress: false, closing: false }); return; }
+    if (!toastCur) { showToast({ msg, progress, closing: false, onShow }); return; }
     const last = toastQueue[toastQueue.length - 1];
     // progress messages (e.g. "Importing song 3 of 50...") update in place instead of piling up
     if (progress && toastCur.progress && !toastCur.closing && !toastQueue.length) {
@@ -1423,16 +1434,34 @@
     // the same message again: keep the open one up a bit longer, or skip a duplicate in the queue
     if (!toastQueue.length && !toastCur.closing && toastCur.msg === msg) { holdToast(); return; }
     if (last && last.msg === msg) return;
-    toastQueue.push({ msg, progress, closing: false });
+    // too many waiting (spam): drop the one on screen so the next one goes through straight away
+    if (toastQueue.length > 2) endToast();
+    toastQueue.push({ msg, progress, closing: false, onShow });
   }
   function showToast(item) {
     const el = $('#toast');
+    clearTimeout(toastHideTimer); // a toast that was fading out must not hide this one
     toastCur = item;
     el.textContent = item.msg;
     el.classList.remove('hidden', 'closing', 'show');
     void el.offsetWidth;
     el.classList.add('show');
     holdToast();
+    if (item.onShow) item.onShow();
+  }
+  // a circle grows out of the toast, behind it but over everything else, then fades away
+  function updateBurst() {
+    if (reduceMotion()) return;
+    const t = $('#toast');
+    const cx = window.innerWidth / 2, cy = t.offsetTop + t.offsetHeight / 2;
+    const R = Math.hypot(Math.max(cx, window.innerWidth - cx), Math.max(cy, window.innerHeight - cy));
+    const ring = document.createElement('div');
+    ring.className = 'upd-ring';
+    ring.setAttribute('aria-hidden', 'true');
+    ring.style.cssText = 'left:' + (cx - R) + 'px;top:' + (cy - R) + 'px;width:' + (2 * R) + 'px;height:' + (2 * R) + 'px';
+    document.body.appendChild(ring);
+    ring.addEventListener('animationend', () => ring.remove());
+    setTimeout(() => ring.remove(), 1600);
   }
   function holdToast() {
     const el = $('#toast');
@@ -2297,7 +2326,7 @@
     try {
       const seen = localStorage.getItem('oxlsp-seen-version');
       localStorage.setItem('oxlsp-seen-version', appVersion);
-      if (seen && seen !== appVersion) toast('Updated to ' + versionOf(appVersion));
+      if (seen && seen !== appVersion) toast('Updated to ' + versionOf(appVersion), { onShow: updateBurst });
     } catch { /* ignore */ }
   }
   fetch('./sw.js', { cache: 'no-cache' })
@@ -3942,6 +3971,7 @@
     advanceToken++;
     preEnding = null;
     silenceStartDone = false;
+    seekTweenGen++; seekTweening = false; // a new song cancels any rewind glide
     resetListen(id);
     clearTimeout(silenceTimer);
     swapping = true;
@@ -4009,7 +4039,10 @@
     const here = userPaused ? pausePos : audio.currentTime;
     if (here > 3) {
       silenceStartDone = false; // restarting: skip the silent start again
-      if (userPaused) { pausePos = 0; paintSeek(); } else audio.currentTime = 0;
+      const rdur = userPaused ? pauseDur : audio.duration;
+      if (userPaused) pausePos = 0; else audio.currentTime = 0;
+      animateRewind(here, rdur);
+      if (userPaused) paintSeek(); // does nothing while the glide runs, shows 0:00 if there is none
       return;
     }
     const i = order.indexOf(curId);
@@ -4362,7 +4395,30 @@
   ];
   const seek = seekUIs[0].el;
   let scrubbing = false;
+  // Restarting the song: the playhead glides back to the start instead of jumping
+  let seekTweenGen = 0, seekTweening = false;
+  function animateRewind(fromT, dur) {
+    if (reduceMotion() || !dur || !(fromT > 0.3)) return;
+    const my = ++seekTweenGen;
+    const t0 = performance.now(), ms = Math.min(520, 240 + (fromT / dur) * 360);
+    seekTweening = true;
+    const step = (now) => {
+      if (my !== seekTweenGen) return;
+      const k = Math.min(1, (now - t0) / ms);
+      const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+      const left = 1 - e;
+      for (const u of seekUIs) {
+        u.el.style.setProperty('--pct', (fromT / dur) * 100 * left + '%');
+        if (!scrubbing) u.el.value = (fromT / dur) * 1000 * left;
+        u.cur.textContent = fmtTime(fromT * left);
+      }
+      if (k < 1 && !scrubbing) requestAnimationFrame(step);
+      else { seekTweening = false; paintSeek(); }
+    };
+    requestAnimationFrame(step);
+  }
   function paintSeek() {
+    if (seekTweening) return;
     const dur = userPaused ? pauseDur : audio.duration;
     const t = userPaused ? pausePos : audio.currentTime;
     const pct = dur ? (t / dur) * 100 : 0;
@@ -4374,6 +4430,7 @@
     }
   }
   function resetSeek() {
+    seekTweenGen++; seekTweening = false;
     for (const u of seekUIs) {
       u.el.value = 0;
       u.el.style.setProperty('--pct', '0%');
@@ -4715,14 +4772,14 @@
     shuffle = shuffleMode > 0;
     rebuildOrder();
     paintToggles();
-    toast(shuffleMode === 2 ? 'Shuffle: weighted (top of the list comes up more)' : 'Shuffle: ' + (shuffle ? 'on' : 'off'));
+    toast(shuffleMode === 2 ? 'Shuffle: weighted (top of the list comes up more)' : 'Shuffle: ' + (shuffle ? 'on' : 'off'), { instant: true });
     renderFull();
   }
   function toggleLoop() {
     loop = !loop;
     if (!userPaused) audio.loop = loop;
     paintToggles();
-    toast(loop ? 'Loop: on (current song repeats)' : 'Loop: off');
+    toast(loop ? 'Loop: on (current song repeats)' : 'Loop: off', { instant: true });
     renderFull();
   }
   $('#selClose').addEventListener('click', exitSelect);
