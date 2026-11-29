@@ -4483,14 +4483,19 @@
     swapping = true;
     if (!objectUrl) objectUrl = URL.createObjectURL(s.blob);
     audio.loop = loop;
-    audio.src = objectUrl;
+    // Start loading at the saved spot (media fragment) instead of loading from 0:00 and seeking afterwards;
+    // the seek below is only a fallback for browsers that ignore the fragment.
+    audio.src = pos > 0.5 ? objectUrl + '#t=' + pos.toFixed(2) : objectUrl;
+    // Until the song reports its real position, keep showing where it was paused (no flash back to 0:00)
+    seekHold = pos > 0.5 ? { t: pos, until: performance.now() + 4000 } : null;
     const onMeta = () => {
       audio.removeEventListener('loadedmetadata', onMeta);
-      try { if (pos > 0) audio.currentTime = pos; } catch { /* ignore */ }
+      try { if (pos > 0 && Math.abs(audio.currentTime - pos) > 0.25) audio.currentTime = pos; } catch { /* ignore */ }
     };
     audio.addEventListener('loadedmetadata', onMeta);
     audio.play().catch((err) => handlePlayError(err, s)).finally(() => { swapping = false; });
     paintPlayIcon();
+    paintSeek();
     setPlaybackState('playing');
   }
 
@@ -5036,7 +5041,8 @@
   }
   function paintSeek() {
     if (seekTweening) return;
-    const dur = userPaused ? pauseDur : audio.duration;
+    let dur = userPaused ? pauseDur : audio.duration;
+    if (seekHold && !userPaused && !(dur > 0 && isFinite(dur))) dur = pauseDur; // still loading: show the known length
     let t = userPaused ? pausePos : audio.currentTime;
     // right after a seek some browsers still report the old spot for a moment; keep showing where you let go
     if (seekHold && !userPaused) {
@@ -5225,7 +5231,7 @@
     if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState) return;
     if (userPaused || !audio.duration || !isFinite(audio.duration)) return;
     try {
-      navigator.mediaSession.setPositionState({ duration: audio.duration, playbackRate: audio.playbackRate, position: Math.min(audio.currentTime, audio.duration) });
+      navigator.mediaSession.setPositionState({ duration: audio.duration, playbackRate: audio.playbackRate, position: Math.min(seekHold ? seekHold.t : audio.currentTime, audio.duration) });
     } catch { /* ignore */ }
   }
   if ('mediaSession' in navigator) {
