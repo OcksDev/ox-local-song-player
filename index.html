@@ -1542,28 +1542,8 @@
   }
 
   const reduceMotion = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
-  // Haptic feedback. Android has the vibration API; iOS has none, but flipping a hidden switch checkbox gives a light tap.
-  const hapticLabel = (() => {
-    try {
-      const l = document.createElement('label');
-      l.setAttribute('aria-hidden', 'true');
-      l.style.cssText = 'position:fixed;left:-100px;top:-100px;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden';
-      const i = document.createElement('input');
-      i.type = 'checkbox';
-      i.setAttribute('switch', '');
-      i.tabIndex = -1;
-      l.appendChild(i);
-      document.body.appendChild(l);
-      return l;
-    } catch { return null; }
-  })();
-  function haptic(kind) { // 'light' (a tick), 'medium', or 'double'
-    try { if (navigator.vibrate) { navigator.vibrate(kind === 'double' ? [12, 60, 12] : kind === 'medium' ? 14 : 8); return; } } catch { /* ignore */ }
-    if (!hapticLabel) return;
-    const tap = () => { try { hapticLabel.click(); } catch { /* ignore */ } };
-    tap();
-    if (kind === 'double') setTimeout(tap, 80);
-  }
+  // Haptic feedback is switched off: the calls stay in place but do nothing.
+  function haptic() { /* no vibration, no hidden switch tap */ }
   // Toasts are shown one at a time. Extra ones wait in a queue. Tapping the open toast closes it at once.
   let toastTimer, toastHideTimer;
   let toastCur = null;        // { msg, progress, closing } while one is on screen
