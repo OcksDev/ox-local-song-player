@@ -4425,12 +4425,30 @@
     }
   }
   // ----- downloading videos that are only on YouTube -----
-  // Not working yet: the buttons are in place and everything goes through this one function, so downloading
-  // can be connected later without touching the screens. videos = the YouTube-only videos to fetch.
+  // Every download button goes through downloadYtVideos below. videos = the YouTube-only videos to fetch.
   const DL_ICON = '<svg class="dl" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg>';
+  // Hands the videos to the OXYTDL downloader (Program.cs) running on this Windows PC, as MP3s named
+  // "Artist+=+Song.mp3" in its Downloads folder. It talks to the program through the oxytdl:// link, which
+  // the program registers once with `--register`. Big lists go in batches of 100 (links have a length limit);
+  // the program queues the batches so they run one after another.
+  const DL_BATCH = 100;
   function downloadYtVideos(pl, videos) {
-    void pl; void videos;
-    toast('Downloading is not set up yet');
+    void pl;
+    const ids = [...new Set((videos || []).map((v) => v && v.id).filter((id) => typeof id === 'string' && /^[A-Za-z0-9_-]{11}$/.test(id)))];
+    if (!ids.length) { toast('Nothing to download'); return; }
+    if (!/Windows/i.test(navigator.userAgent)) { toast('Downloading only works on the Windows PC that has the downloader'); return; }
+    for (let i = 0, n = 0; i < ids.length; i += DL_BATCH, n++) {
+      const batch = ids.slice(i, i + DL_BATCH);
+      setTimeout(() => {
+        const a = document.createElement('a');
+        a.href = 'oxytdl://download?mp3=1&ids=' + batch.join(',');
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }, n * 1200);
+    }
+    toast('Sent ' + ids.length + (ids.length === 1 ? ' song' : ' songs') + ' to the downloader');
   }
   function mkYtDownloadAllBtn(pl) {
     const n = ytMissing(pl).length;
