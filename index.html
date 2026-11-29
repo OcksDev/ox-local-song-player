@@ -4447,13 +4447,9 @@
     pausedAt = Date.now();
     silenceStopped = false;
     swapping = true;
-    try { audio.muted = true; } catch { /* ignore */ }
     const gen = ++pauseGen;
-    paintPlayIcon();
-    paintSeek();
-    setPlaybackState('paused');
-    clearPosition();
-    afterFrame(() => {
+    const ui = () => { paintPlayIcon(); paintSeek(); setPlaybackState('paused'); clearPosition(); };
+    const swap = () => {
       if (gen !== pauseGen || !userPaused) return; // resumed before the swap got its turn
       audio.loop = true;
       audio.src = silentUrl;
@@ -4461,7 +4457,7 @@
       audio.play().catch(() => {}).finally(() => {
         if (gen !== pauseGen) return;
         swapping = false;
-        try { audio.muted = false; } catch { /* ignore */ } // the silent loop is silent; keep the audio session alive as before
+        try { audio.muted = false; } catch { /* ignore */ }
       });
       clearTimeout(silenceTimer);
       // let go of the audio session after 30 minutes paused, to save battery
@@ -4470,7 +4466,17 @@
         silenceStopped = true;
         try { audio.pause(); } catch { /* ignore */ }
       }, 30 * 60 * 1000);
-    });
+    };
+    if (document.hidden || !audioUnlocked) {
+      // Screen locked / app in the background: exactly the original order (swap first, then the state),
+      // and no muting, because iOS can drop a muted element out of the lock screen's media session.
+      swap();
+      ui();
+    } else {
+      try { audio.muted = true; } catch { /* ignore */ } // sound stops at once while the page is on screen
+      ui();
+      afterFrame(swap);
+    }
   }
 
   function resumeMusic() {
@@ -4486,10 +4492,8 @@
     const gen = ++pauseGen;
     // Until the song reports its real position, keep showing where it was paused (no flash back to 0:00)
     seekHold = { t: pos, until: performance.now() + 4000 };
-    paintPlayIcon();
-    paintSeek();
-    setPlaybackState('playing');
-    afterFrame(() => {
+    const ui = () => { paintPlayIcon(); paintSeek(); setPlaybackState('playing'); };
+    const play = () => {
       if (gen !== pauseGen || userPaused) return; // paused again before the swap got its turn
       onSilence = false;
       if (!objectUrl) objectUrl = URL.createObjectURL(s.blob);
@@ -4504,7 +4508,9 @@
       };
       audio.addEventListener('loadedmetadata', onMeta);
       audio.play().catch((err) => handlePlayError(err, s)).finally(() => { if (gen === pauseGen) swapping = false; });
-    });
+    };
+    if (document.hidden || !audioUnlocked) { play(); ui(); } // lock screen: original order
+    else { ui(); afterFrame(play); }
   }
 
   function startQueue(ids, name, plId, startId) {
