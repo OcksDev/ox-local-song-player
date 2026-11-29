@@ -4423,6 +4423,12 @@
     }
   }
 
+  // Pause and resume update the buttons and the seek bar first, then let the screen draw one frame before the
+  // audio element is swapped (swapping its source can stall the page for a moment on iOS), so the tap feels instant.
+  // Pausing also mutes the element straight away, so the sound stops at once instead of when the swap finishes.
+  let pauseGen = 0; // bumped on every pause / resume, so a swap that was waiting for its frame knows it was overtaken
+  const afterFrame = (fn) => { if (audioUnlocked) requestAnimationFrame(() => setTimeout(fn, 0)); else fn(); };
+
   function pauseMusic(posOverride) {
     if (curId === null || userPaused) return;
     fxMedia();
@@ -4433,21 +4439,30 @@
     pausedAt = Date.now();
     silenceStopped = false;
     swapping = true;
-    audio.loop = true;
-    audio.src = silentUrl;
-    onSilence = true;
-    audio.play().catch(() => {}).finally(() => { swapping = false; });
-    clearTimeout(silenceTimer);
-    // let go of the audio session after 30 minutes paused, to save battery
-    silenceTimer = setTimeout(() => {
-      if (!userPaused) return;
-      silenceStopped = true;
-      try { audio.pause(); } catch { /* ignore */ }
-    }, 30 * 60 * 1000);
+    try { audio.muted = true; } catch { /* ignore */ }
+    const gen = ++pauseGen;
     paintPlayIcon();
     paintSeek();
     setPlaybackState('paused');
     clearPosition();
+    afterFrame(() => {
+      if (gen !== pauseGen || !userPaused) return; // resumed before the swap got its turn
+      audio.loop = true;
+      audio.src = silentUrl;
+      onSilence = true;
+      audio.play().catch(() => {}).finally(() => {
+        if (gen !== pauseGen) return;
+        swapping = false;
+        try { audio.muted = false; } catch { /* ignore */ } // the silent loop is silent; keep the audio session alive as before
+      });
+      clearTimeout(silenceTimer);
+      // let go of the audio session after 30 minutes paused, to save battery
+      silenceTimer = setTimeout(() => {
+        if (!userPaused) return;
+        silenceStopped = true;
+        try { audio.pause(); } catch { /* ignore */ }
+      }, 30 * 60 * 1000);
+    });
   }
 
   function resumeMusic() {
@@ -4459,24 +4474,29 @@
     const pos = pausePos;
     userPaused = false;
     silenceStopped = false;
-    onSilence = false;
     swapping = true;
-    if (!objectUrl) objectUrl = URL.createObjectURL(s.blob);
-    audio.loop = loop;
-    // Start loading at the saved spot (media fragment) instead of loading from 0:00 and seeking afterwards;
-    // the seek below is only a fallback for browsers that ignore the fragment.
-    audio.src = pos > 0.5 ? objectUrl + '#t=' + pos.toFixed(2) : objectUrl;
+    const gen = ++pauseGen;
     // Until the song reports its real position, keep showing where it was paused (no flash back to 0:00)
-    seekHold = pos > 0.5 ? { t: pos, until: performance.now() + 4000 } : null;
-    const onMeta = () => {
-      audio.removeEventListener('loadedmetadata', onMeta);
-      try { if (pos > 0 && Math.abs(audio.currentTime - pos) > 0.25) audio.currentTime = pos; } catch { /* ignore */ }
-    };
-    audio.addEventListener('loadedmetadata', onMeta);
-    audio.play().catch((err) => handlePlayError(err, s)).finally(() => { swapping = false; });
+    seekHold = { t: pos, until: performance.now() + 4000 };
     paintPlayIcon();
     paintSeek();
     setPlaybackState('playing');
+    afterFrame(() => {
+      if (gen !== pauseGen || userPaused) return; // paused again before the swap got its turn
+      onSilence = false;
+      if (!objectUrl) objectUrl = URL.createObjectURL(s.blob);
+      try { audio.muted = false; } catch { /* ignore */ }
+      audio.loop = loop;
+      // Start loading at the saved spot (media fragment) instead of loading from 0:00 and seeking afterwards;
+      // the seek below is only a fallback for browsers that ignore the fragment.
+      audio.src = pos > 0.5 ? objectUrl + '#t=' + pos.toFixed(2) : objectUrl;
+      const onMeta = () => {
+        audio.removeEventListener('loadedmetadata', onMeta);
+        try { if (pos > 0 && Math.abs(audio.currentTime - pos) > 0.25) audio.currentTime = pos; } catch { /* ignore */ }
+      };
+      audio.addEventListener('loadedmetadata', onMeta);
+      audio.play().catch((err) => handlePlayError(err, s)).finally(() => { if (gen === pauseGen) swapping = false; });
+    });
   }
 
   function startQueue(ids, name, plId, startId) {
@@ -5022,11 +5042,12 @@
   function paintSeek() {
     if (seekTweening) return;
     let dur = userPaused ? pauseDur : audio.duration;
-    if (seekHold && !userPaused && !(dur > 0 && isFinite(dur))) dur = pauseDur; // still loading: show the known length
+    if (seekHold && !userPaused && (onSilence || !(dur > 0 && isFinite(dur)))) dur = pauseDur; // still loading: show the known length
     let t = userPaused ? pausePos : audio.currentTime;
     // right after a seek some browsers still report the old spot for a moment; keep showing where you let go
     if (seekHold && !userPaused) {
-      if (Math.abs(t - seekHold.t) < 1 || performance.now() > seekHold.until) seekHold = null;
+      if (onSilence) t = seekHold.t; // resuming: the silent loop is still in the element
+      else if (Math.abs(t - seekHold.t) < 1 || performance.now() > seekHold.until) seekHold = null;
       else t = seekHold.t;
     }
     const pct = dur ? (t / dur) * 100 : 0;
