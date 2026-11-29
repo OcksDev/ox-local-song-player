@@ -64,7 +64,8 @@
   }
   .search:focus { background-color: var(--panel-2); }
   .search::placeholder { color: var(--muted); }
-  .hright { display: flex; align-items: center; gap: 8px; flex: none; }
+  .hright { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
+  body.onprofile .search { display: none; }
   .menu-btn { background: var(--panel-2); color: var(--text); border: 0; border-radius: 999px; width: 40px; height: 40px; display: grid; place-items: center; }
   .menu-btn svg { width: 22px; height: 22px; fill: currentColor; }
   .art { width: 44px; height: 44px; border-radius: 8px; background: var(--panel-2); flex: none; margin-left: 6px; overflow: hidden; display: grid; place-items: center; }
@@ -148,6 +149,44 @@
     font-weight: 600;
   }
   .tabs button.on { background: var(--panel-2); color: var(--accent); }
+
+  /* Profile page: name, shareable Wrapped card, global listening stats */
+  .profile { padding: 6px 2px 8px; }
+  .pfhead { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 8px 6px 16px; }
+  .pfavatar { width: 72px; height: 72px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-size: 32px; font-weight: 800; }
+  .pfname { width: 100%; max-width: 440px; text-align: center; background: var(--panel); color: var(--text); border: 2px solid transparent; border-radius: 14px;
+    padding: 12px 16px; font: inherit; font-size: 22px; font-weight: 800; -webkit-appearance: none; appearance: none; }
+  .pfname:focus { outline: none; border-color: var(--accent); background: var(--panel-2); }
+  .pfname::placeholder { color: var(--muted); font-weight: 600; }
+  .pfhint { margin: 0; color: var(--muted); font-size: 13px; text-align: center; line-height: 1.4; }
+  .pfacts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 16px 0 6px; }
+  .pfacts .pill { padding: 11px 18px; font-size: 15px; }
+  .pfacts .pill:disabled { opacity: .4; }
+  .pfstats { background: var(--panel); border-radius: 18px; padding: 14px 12px 12px; margin: 18px 0 8px; }
+  .pfstats h3 { margin: 0 8px 6px; font-size: 17px; }
+  .pfstats .sheet-sec { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin: 14px 10px 4px; }
+  .wcard { position: relative; overflow: hidden; max-width: 440px; margin: 0 auto; border-radius: 24px; padding: 26px 22px 20px; color: #fff;
+    background: linear-gradient(155deg, #1d0540 0%, #6b2cf5 55%, #d96bff 100%); box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
+  .wcard::before, .wcard::after { content: ''; position: absolute; width: 420px; height: 420px; border-radius: 50%; pointer-events: none;
+    background: radial-gradient(circle, rgba(255, 255, 255, .22), transparent 65%); }
+  .wcard::before { left: -170px; top: -190px; }
+  .wcard::after { right: -190px; bottom: -200px; }
+  .wcard > * { position: relative; z-index: 1; }
+  .wc-k { font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; opacity: .85; }
+  .wc-title { font-size: 26px; font-weight: 800; line-height: 1.15; margin: 6px 0 2px; overflow-wrap: anywhere; }
+  .wc-period { font-size: 13px; opacity: .8; }
+  .wc-big { font-size: 64px; font-weight: 900; letter-spacing: -.03em; line-height: 1; margin-top: 20px; font-variant-numeric: tabular-nums; }
+  .wc-biglabel { font-size: 15px; font-weight: 700; margin-top: 2px; }
+  .wc-sub { font-size: 14px; opacity: .88; margin-top: 4px; }
+  .wc-empty { font-size: 15px; line-height: 1.45; opacity: .9; margin: 22px 0 10px; }
+  .wc-sec { margin-top: 20px; font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; opacity: .85; }
+  .wc-row { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid rgba(255, 255, 255, .22); }
+  .wc-rank { font-size: 20px; font-weight: 900; width: 22px; flex: none; }
+  .wc-name { flex: 1; min-width: 0; font-weight: 700; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wc-num { font-size: 12px; opacity: .85; white-space: nowrap; flex: none; }
+  .wc-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .wc-pill { background: rgba(255, 255, 255, .18); border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wc-foot { margin-top: 20px; font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; opacity: .6; text-align: center; }
   main {
     flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior-y: auto;
     overflow-anchor: none; /* setCompact keeps your place itself; the browser's own anchoring would double-correct */
@@ -583,6 +622,7 @@
 </header>
 
 <nav class="tabs">
+  <button type="button" id="tabProfile">Profile</button>
   <button type="button" id="tabSongs" class="on">Songs</button>
   <button type="button" id="tabPlaylists">Playlists</button>
 </nav>
@@ -595,6 +635,7 @@
     <div class="count" id="count"></div>
     <ul id="list"></ul>
     <div class="empty hidden" id="empty"></div>
+    <div class="profile hidden" id="profile"></div>
     <div class="storage" id="storage"></div>
   </div>
 </main>
@@ -728,6 +769,7 @@
     lastPl = id;
     try { if (id === null) localStorage.removeItem('oxlsp-last-playlist'); else localStorage.setItem('oxlsp-last-playlist', String(id)); } catch { /* ignore */ }
   }
+  let profileName = '';    // the name shown on the Profile page; saved in the 'meta' store and in backups
   let covers = new Map();  // playlist id -> cover image as a data URL
   let stats = new Map();   // song id -> { id, plays, skips, lastPlayed, firstPlayed, dur, time }
   let query = '';          // search text for whichever list is showing
@@ -775,6 +817,8 @@
     // which is what used to break playback after a rename.
     const metas = await dbRun('meta', 'readonly', (s) => s.getAll());
     const titles = new Map(metas.map((m) => [m.id, m.title]));
+    const pm = metas.find((m) => m.id === 'profile');
+    profileName = pm && typeof pm.name === 'string' ? pm.name : '';
     songs.forEach((s) => { if (titles.has(s.id)) s.title = titles.get(s.id); });
     const st = await dbRun('stats', 'readonly', (s) => s.getAll());
     stats = new Map(st.map((x) => [x.id, x]));
@@ -1752,10 +1796,10 @@
     showSheet();
   }
 
-  function openLibraryStats() {
+  // The global listening stats live on the Profile page. Rows that open a song or playlist show it in the sheet.
+  function fillLibraryStats(panel) {
+    flushTime();
     const ids = songs.map((s) => s.id);
-    const panel = statsPanel('Listening stats');
-    const self = () => openLibraryStats();
     const plays = ids.reduce((n, id) => n + (statOf(id).plays || 0), 0);
     const time = ids.reduce((n, id) => n + timeOf(id), 0);
     const heard = ids.filter((id) => statOf(id).plays > 0).length;
@@ -1781,9 +1825,9 @@
     statRow(panel, 'Average listens per song', ids.length ? (plays / ids.length).toFixed(1) : '—');
     const recent = byRecent(ids);
     statRow(panel, 'Last heard', recent.length ? { v: ago(statOf(recent[0]).lastPlayed), small: songTitle(songById(recent[0])) } : 'Never');
-    songList(panel, 'Top songs', byPlays(ids).slice(0, 10), (id) => ({ v: plural(statOf(id).plays, 'listen'), small: fmtLong(timeOf(id)) }), self, 'No listens yet');
-    songList(panel, 'Most time listened', ids.filter((id) => timeOf(id) >= 1).sort((a, b) => timeOf(b) - timeOf(a)).slice(0, 5), (id) => fmtLong(timeOf(id)), self, 'No listening time yet');
-    songList(panel, 'Recently heard', recent.slice(0, 5), (id) => ago(statOf(id).lastPlayed), self, 'No listens yet');
+    songList(panel, 'Top songs', byPlays(ids).slice(0, 10), (id) => ({ v: plural(statOf(id).plays, 'listen'), small: fmtLong(timeOf(id)) }), null, 'No listens yet');
+    songList(panel, 'Most time listened', ids.filter((id) => timeOf(id) >= 1).sort((a, b) => timeOf(b) - timeOf(a)).slice(0, 5), (id) => fmtLong(timeOf(id)), null, 'No listening time yet');
+    songList(panel, 'Recently heard', recent.slice(0, 5), (id) => ago(statOf(id).lastPlayed), null, 'No listens yet');
     // playlists ranked by the listens of the songs in them
     statSec(panel, 'Top playlists');
     const plRank = playlists.map((p) => {
@@ -1791,14 +1835,12 @@
       return { p, plays: pids.reduce((n, id) => n + (statOf(id).plays || 0), 0), time: pids.reduce((n, id) => n + timeOf(id), 0) };
     }).filter((x) => x.plays > 0).sort((a, b) => b.plays - a.plays || b.time - a.time).slice(0, 5);
     if (!plRank.length) statRow(panel, playlists.length ? 'No listens yet' : 'No playlists yet', '');
-    plRank.forEach((x, i) => statRow(panel, (i + 1) + '. ' + x.p.name, { v: plural(x.plays, 'listen'), small: fmtLong(x.time) }, () => openPlaylistStats(x.p, self)));
+    plRank.forEach((x, i) => statRow(panel, (i + 1) + '. ' + x.p.name, { v: plural(x.plays, 'listen'), small: fmtLong(x.time) }, () => openPlaylistStats(x.p, null)));
     const note = document.createElement('p');
     note.className = 'sheet-note';
     note.style.marginTop = '12px';
     note.textContent = 'A listen counts after 30 seconds of playing (or half of a short song). Skipping ahead doesn’t count. Moving on to the next song before a listen counts is logged as a skip (used by Potential Stinkers).';
     panel.appendChild(note);
-    sheetCancel(panel, 'Done');
-    showSheet();
   }
 
   // ---------- rendering ----------
@@ -1868,10 +1910,12 @@
   }
 
   function render() {
+    $('#tabProfile').classList.toggle('on', tab === 'profile');
+    document.body.classList.toggle('onprofile', tab === 'profile');
     $('#tabSongs').classList.toggle('on', tab === 'songs');
     $('#tabPlaylists').classList.toggle('on', tab === 'playlists');
     $('#addBtn').setAttribute('aria-label', (tab === 'playlists' && openPl !== null) ? 'Add songs to this playlist' : 'Add songs');
-    $('#search').setAttribute('aria-label', tab === 'songs' ? 'Search songs' : openPl === null ? 'Search playlists' : 'Search this playlist');
+    $('#search').setAttribute('aria-label', tab === 'profile' ? 'Search' : tab === 'songs' ? 'Search songs' : openPl === null ? 'Search playlists' : 'Search this playlist');
     updateNowLabel();
     renderList();
     updateStorage();
@@ -1883,7 +1927,7 @@
   function animateView(fromKey, toKey) {
     $('main').scrollTop = 0;
     if (reduceMotion()) return;
-    const rank = (k) => (k === 'songs' ? 0 : k === 'pl:null' ? 1 : 2);
+    const rank = (k) => (k === 'profile' ? -1 : k === 'songs' ? 0 : k === 'pl:null' ? 1 : 2);
     const dir = rank(toKey) >= rank(fromKey) ? 1 : -1;
     const el = document.querySelector('.scrollin');
     if (el && el.animate) {
@@ -1907,11 +1951,12 @@
     pin.classList.add('hidden');
     empty.classList.add('hidden');
     count.textContent = '';
+    if (tab !== 'profile') { const pf = $('#profile'); pf.classList.add('hidden'); pf.innerHTML = ''; }
 
     // the search text belongs to one list; switching lists starts a fresh search
     if (openPl !== null && !playlists.some((p) => p.id === openPl)) openPl = null;
     if (openPl !== null && openPl !== lastPl) rememberPl(openPl);
-    const key = tab === 'songs' ? 'songs' : 'pl:' + openPl;
+    const key = tab === 'profile' ? 'profile' : tab === 'songs' ? 'songs' : 'pl:' + openPl;
     if (key !== scopeKey) {
       const prevKey = scopeKey;
       scopeKey = key;
@@ -1920,6 +1965,8 @@
       if (prevKey) animateView(prevKey, key);
     }
     const countText = (shown, total, word) => (filtering() ? shown + ' of ' : '') + plural(total, word);
+
+    if (tab === 'profile') { renderProfile(); return; }
 
     if (tab === 'songs') {
       const shown = libIds().map((id) => songById(id)).filter((s) => matchesQuery(songTitle(s)));
@@ -2702,7 +2749,6 @@
     const h = document.createElement('h3');
     h.textContent = 'Library';
     panel.appendChild(h);
-    sheetOpt(panel, 'Listening stats', () => { closeSheet(); afterSheet(openLibraryStats); });
     sheetOpt(panel, 'Wrapped: your last year', () => { closeSheet(); afterSheet(openWrapped); });
     sheetOpt(panel, sleep ? 'Sleep timer (on)\u2026' : 'Sleep timer\u2026', () => { closeSheet(); afterSheet(openSleepMenu); });
     sheetOpt(panel, 'Export library & playlists', () => { closeSheet(); exportLibrary(); });
@@ -2939,6 +2985,269 @@
     go(0);
   }
 
+  // ---------- Profile page: name, shareable Wrapped card, global stats ----------
+  // The name is stored in the 'meta' store under the id 'profile' and travels with backups.
+  const PROFILE_MAX = 40;
+  const cleanProfileName = (s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, PROFILE_MAX);
+  async function saveProfileName(name) {
+    profileName = cleanProfileName(name);
+    try {
+      await dbRun('meta', 'readwrite', (st) => (profileName ? st.put({ id: 'profile', name: profileName }) : st.delete('profile')));
+    } catch { /* ignore */ }
+  }
+  const pfEl = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const possessive = (n) => n + (/s$/i.test(n) ? '\u2019' : '\u2019s');
+  const cardTitle = (name) => (name ? possessive(name) + ' year in music' : 'Your year in music');
+  let pfShare = null; // promise of the share image for the card on screen, made ahead so Share responds at once
+
+  // everything on the card except the name, taken from the same numbers as the Wrapped story
+  function profileCardBase() {
+    const d = wrappedData();
+    const fmtD = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    return {
+      empty: !d.totalPlays,
+      period: fmtD(d.W) + ' \u2013 ' + fmtD(d.now),
+      minutes: Math.round(d.totalMin),
+      listens: d.totalPlays,
+      songs: d.heard.length,
+      top: d.heard.slice(0, 5).map((r) => ({ title: r.title, plays: r.plays })),
+      pills: [
+        d.pls[0] ? 'Top playlist: ' + d.pls[0].name : '',
+        d.rhythm ? d.rhythm.persona : '',
+        d.rhythm && d.rhythm.streak > 1 ? plural(d.rhythm.streak, 'day') + ' streak' : '',
+        d.fresh.length ? plural(d.fresh.length, 'new find') : ''
+      ].filter(Boolean)
+    };
+  }
+
+  function buildCardEl(m, name) {
+    const c = pfEl('div', 'wcard');
+    c.append(pfEl('div', 'wc-k', 'OXLSP Wrapped'), pfEl('div', 'wc-title', cardTitle(name)), pfEl('div', 'wc-period', m.period));
+    if (m.empty) {
+      c.appendChild(pfEl('div', 'wc-empty', 'Nothing to wrap up yet. Listen to some songs and your card fills in. A listen counts after 30 seconds of playing.'));
+    } else {
+      c.append(pfEl('div', 'wc-big', m.minutes.toLocaleString()), pfEl('div', 'wc-biglabel', 'minutes listened'),
+        pfEl('div', 'wc-sub', plural(m.listens, 'listen') + ' \u00b7 ' + plural(m.songs, 'song')));
+      if (m.top.length) {
+        c.appendChild(pfEl('div', 'wc-sec', 'Top songs'));
+        m.top.forEach((t, i) => {
+          const r = pfEl('div', 'wc-row');
+          r.append(pfEl('span', 'wc-rank', String(i + 1)), pfEl('span', 'wc-name', t.title), pfEl('span', 'wc-num', plural(t.plays, 'listen')));
+          c.appendChild(r);
+        });
+      }
+      if (m.pills.length) {
+        const box = pfEl('div', 'wc-pills');
+        m.pills.forEach((p) => box.appendChild(pfEl('span', 'wc-pill', p)));
+        c.appendChild(box);
+      }
+    }
+    c.appendChild(pfEl('div', 'wc-foot', 'oxlsp'));
+    return c;
+  }
+
+  // The same card drawn as a 1080x1920 picture (story size) for sharing.
+  function drawCard(m, name) {
+    const W = 1080, H = 1920, P = 90;
+    const FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    const cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    const x = cv.getContext('2d');
+    // the same 155deg gradient as the card
+    const a = 155 * Math.PI / 180, dx = Math.sin(a), dy = -Math.cos(a), len = Math.abs(W * dx) + Math.abs(H * dy);
+    const g = x.createLinearGradient(W / 2 - dx * len / 2, H / 2 - dy * len / 2, W / 2 + dx * len / 2, H / 2 + dy * len / 2);
+    g.addColorStop(0, '#1d0540'); g.addColorStop(0.55, '#6b2cf5'); g.addColorStop(1, '#d96bff');
+    x.fillStyle = g; x.fillRect(0, 0, W, H);
+    const glow = (cx, cy, r) => {
+      const rg = x.createRadialGradient(cx, cy, 0, cx, cy, r);
+      rg.addColorStop(0, 'rgba(255,255,255,.22)'); rg.addColorStop(1, 'rgba(255,255,255,0)');
+      x.fillStyle = rg; x.fillRect(0, 0, W, H);
+    };
+    glow(80, 60, 900); glow(W - 40, H - 80, 950);
+    const set = (weight, size, alpha) => { x.font = weight + ' ' + size + 'px ' + FONT; x.fillStyle = 'rgba(255,255,255,' + (alpha == null ? 1 : alpha) + ')'; };
+    const ell = (t, maxW) => {
+      if (x.measureText(t).width <= maxW) return t;
+      let s = t;
+      while (s.length > 1 && x.measureText(s + '\u2026').width > maxW) s = s.slice(0, -1);
+      return s + '\u2026';
+    };
+    const wrap = (t, maxW, maxLines) => {
+      const out = [];
+      let cur = '';
+      for (const word of t.split(' ')) {
+        let w = word;
+        while (x.measureText(w).width > maxW) { // a word wider than the card is split
+          let k = w.length;
+          while (k > 1 && x.measureText(w.slice(0, k)).width > maxW) k--;
+          if (cur) { out.push(cur); cur = ''; }
+          out.push(w.slice(0, k)); w = w.slice(k);
+        }
+        const test = cur ? cur + ' ' + w : w;
+        if (x.measureText(test).width <= maxW) cur = test; else { if (cur) out.push(cur); cur = w; }
+      }
+      if (cur) out.push(cur);
+      if (out.length > maxLines) { out.length = maxLines; out[maxLines - 1] = ell(out[maxLines - 1] + '\u2026', maxW); }
+      return out;
+    };
+    const rr = (px, py, w, h, r) => {
+      x.beginPath();
+      x.moveTo(px + r, py); x.lineTo(px + w - r, py); x.arcTo(px + w, py, px + w, py + r, r);
+      x.lineTo(px + w, py + h - r); x.arcTo(px + w, py + h, px + w - r, py + h, r);
+      x.lineTo(px + r, py + h); x.arcTo(px, py + h, px, py + h - r, r);
+      x.lineTo(px, py + r); x.arcTo(px, py, px + r, py, r);
+      x.closePath();
+    };
+    x.textBaseline = 'alphabetic';
+    x.textAlign = 'left';
+    let y = 190;
+    set('700', 32, 0.85); x.fillText('OXLSP WRAPPED', P, y);
+    y += 100;
+    set('800', 78);
+    const tl = wrap(cardTitle(name), W - 2 * P, 3);
+    tl.forEach((ln, i) => x.fillText(ln, P, y + i * 90));
+    y += (tl.length - 1) * 90 + 70;
+    set('500', 34, 0.8); x.fillText(m.period, P, y);
+    if (m.empty) {
+      set('500', 42, 0.9);
+      wrap('Nothing to wrap up yet. Listen to some songs and your card fills in.', W - 2 * P, 5).forEach((ln, i) => x.fillText(ln, P, y + 150 + i * 62));
+    } else {
+      y += 250;
+      const bigTxt = m.minutes.toLocaleString();
+      let bs = 250;
+      set('900', bs);
+      while (bs > 100 && x.measureText(bigTxt).width > W - 2 * P) { bs -= 10; set('900', bs); } // big numbers shrink to fit
+      x.fillText(bigTxt, P, y);
+      y += 84;
+      set('700', 52); x.fillText('minutes listened', P, y);
+      y += 66;
+      set('500', 38, 0.88); x.fillText(plural(m.listens, 'listen') + ' \u00b7 ' + plural(m.songs, 'song'), P, y);
+      if (m.top.length) {
+        y += 110;
+        set('700', 30, 0.85); x.fillText('TOP SONGS', P, y);
+        m.top.forEach((t) => {
+          y += 92;
+          set('500', 34, 0.85);
+          const num = plural(t.plays, 'listen');
+          const nw = x.measureText(num).width;
+          x.textAlign = 'right'; x.fillText(num, W - P, y); x.textAlign = 'left';
+          set('900', 56); x.fillText(String(m.top.indexOf(t) + 1), P, y);
+          set('700', 46); x.fillText(ell(t.title, W - 2 * P - 90 - nw - 30), P + 90, y);
+          x.fillStyle = 'rgba(255,255,255,.22)'; x.fillRect(P, y + 30, W - 2 * P, 2);
+        });
+      }
+      if (m.pills.length) {
+        y += 60;
+        let px = P;
+        m.pills.forEach((p) => {
+          set('600', 36);
+          const txt = ell(p, W - 2 * P - 56);
+          const w = x.measureText(txt).width + 56;
+          if (px + w > W - P && px > P) { px = P; y += 92; }
+          x.fillStyle = 'rgba(255,255,255,.18)'; rr(px, y, w, 76, 38); x.fill();
+          set('600', 36); x.fillText(txt, px + 28, y + 51);
+          px += w + 16;
+        });
+      }
+    }
+    set('700', 34, 0.6); x.textAlign = 'center'; x.fillText('OXLSP', W / 2, H - 70);
+    return cv;
+  }
+  const renderCardBlob = (m, name) => new Promise((resolve) => {
+    try { drawCard(m, name).toBlob((b) => resolve(b || null), 'image/png'); } catch { resolve(null); }
+  });
+
+  async function shareCard(m, name) {
+    let blob = null;
+    try { blob = await (pfShare || renderCardBlob(m, name)); } catch { /* handled below */ }
+    if (!blob) { toast('Could not make the image'); return; }
+    const file = new File([blob], 'OXLSP-Wrapped.png', { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: cardTitle(name) });
+        return;
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+      }
+    }
+    const url = URL.createObjectURL(file);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = file.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 120000);
+    toast('Wrapped card downloaded');
+  }
+
+  function renderProfile() {
+    const box = $('#profile');
+    box.classList.remove('hidden');
+    box.innerHTML = '';
+    const base = profileCardBase();
+
+    const head = pfEl('div', 'pfhead');
+    const av = pfEl('div', 'pfavatar');
+    av.setAttribute('aria-hidden', 'true');
+    const inp = document.createElement('input');
+    inp.id = 'pfName';
+    inp.className = 'pfname';
+    inp.type = 'text';
+    inp.value = profileName;
+    inp.maxLength = PROFILE_MAX;
+    inp.placeholder = 'Your name';
+    inp.setAttribute('aria-label', 'Profile name');
+    inp.setAttribute('enterkeyhint', 'done');
+    inp.autocomplete = 'off';
+    inp.autocapitalize = 'words';
+    inp.spellcheck = false;
+    head.append(av, inp, pfEl('p', 'pfhint', 'Your name shows on your Wrapped card and is saved in your backups.'));
+
+    const cardBox = pfEl('div', 'pfcard');
+    const acts = pfEl('div', 'pfacts');
+    const shareBtn = pfEl('button', 'pill primary', 'Share my Wrapped');
+    shareBtn.type = 'button';
+    shareBtn.disabled = base.empty;
+    const storyBtn = pfEl('button', 'pill', 'Play Wrapped story');
+    storyBtn.type = 'button';
+    acts.append(shareBtn, storyBtn);
+
+    const statsBox = pfEl('section', 'pfstats');
+    statsBox.appendChild(pfEl('h3', null, 'Listening stats'));
+    fillLibraryStats(statsBox);
+    box.append(head, cardBox, acts, statsBox);
+
+    let shareTimer = 0, saveTimer = 0;
+    const paint = () => {
+      const nm = cleanProfileName(inp.value);
+      av.textContent = (nm.charAt(0) || '\u266a').toUpperCase();
+      cardBox.replaceChildren(buildCardEl(base, nm));
+      // get the share picture ready in the background, so tapping Share can open the share sheet right away
+      pfShare = null;
+      clearTimeout(shareTimer);
+      if (!base.empty) shareTimer = setTimeout(() => { pfShare = renderCardBlob(base, nm); }, 450);
+    };
+    const commit = () => {
+      clearTimeout(saveTimer);
+      const nm = cleanProfileName(inp.value);
+      if (inp.value !== nm) inp.value = nm;
+      if (nm !== profileName) saveProfileName(nm);
+      paint();
+    };
+    inp.addEventListener('input', () => {
+      paint();
+      clearTimeout(saveTimer);
+      const v = inp.value;
+      saveTimer = setTimeout(() => { if (cleanProfileName(v) !== profileName) saveProfileName(v); }, 400);
+    });
+    inp.addEventListener('change', commit);
+    inp.addEventListener('blur', commit);
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') inp.blur(); });
+    shareBtn.addEventListener('click', () => shareCard(base, cleanProfileName(inp.value)));
+    storyBtn.addEventListener('click', () => openWrapped());
+    paint();
+  }
+
   function openSettingsMenu(redraw) {
     const panel = $('#sheetPanel');
     panel.innerHTML = '';
@@ -3060,6 +3369,7 @@
         app: 'OXLSP',
         version: 2,
         exported: new Date().toISOString(),
+        profile: profileName ? { name: profileName } : undefined,
         songs: good.map((s) => {
           const st = statOf(s.id);
           return {
@@ -3244,6 +3554,10 @@
           } catch { /* ignore a bad cover */ }
         }
       }
+      // the profile name comes along with a backup, but never replaces a name you already set here
+      const impName = header.profile && typeof header.profile.name === 'string' ? cleanProfileName(header.profile.name) : '';
+      let nameAdded = false;
+      if (impName && !profileName) { await saveProfileName(impName); nameAdded = true; }
       await loadAll();
       let msg = 'Imported ' + plural(added, 'song');
       if (skipped) msg += ' (' + skipped + ' already there)';
@@ -3251,6 +3565,7 @@
       msg += ', ' + plural(plNew, 'new playlist');
       if (plMerged) msg += ', ' + plMerged + ' merged';
       if (coversAdded) msg += ', ' + plural(coversAdded, 'cover');
+      if (nameAdded) msg += ', profile name';
       if (failed) msg += '. ' + failed + ' failed (storage full?)';
       toast(msg);
     } catch (err) {
@@ -4910,9 +5225,11 @@
     e.target.value = '';
     if (files.length) addFiles(files);
   });
+  $('#tabProfile').addEventListener('click', () => { tab = 'profile'; openPl = null; render(); });
   $('#tabSongs').addEventListener('click', () => { tab = 'songs'; render(); });
   $('#tabPlaylists').addEventListener('click', () => { tab = 'playlists'; openPl = null; render(); });
-  // swipe left on the song list to reach playlists; swipe right to go back (out of a playlist, then to songs).
+  // Pages sit in a row: Profile, Songs, Playlists. Swipe left on the song list to reach playlists, swipe right to reach Profile.
+  // From Playlists, swipe right to go back (out of a playlist, then to songs); from Profile, swipe left returns to songs.
     // In the list of playlists a left swipe enters the last-opened one. Inside a playlist a left swipe is left alone, since on a row it removes the song.
   (() => {
     const main = $('main');
@@ -4929,7 +5246,9 @@
       const t = e.changedTouches[0];
       const dx = t.clientX - sx, dy = t.clientY - sy;
       if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5 || e.timeStamp - st > 800) return;
-      if (tab === 'songs' && dx < 0) { tab = 'playlists'; openPl = null; render(); }
+      if (tab === 'profile') { if (dx < 0) { tab = 'songs'; render(); } }
+      else if (tab === 'songs' && dx > 0) { tab = 'profile'; render(); }
+      else if (tab === 'songs' && dx < 0) { tab = 'playlists'; openPl = null; render(); }
       else if (tab === 'playlists' && openPl === null && dx < 0) {
         // enter the last playlist you were in, or the first one in the list if you have not opened any yet
         const target = playlists.find((p) => p.id === lastPl) || playlists[0];
