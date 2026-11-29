@@ -5365,7 +5365,7 @@
       };
       return { frame(c, dt) {
         if ((nextPop -= dt) <= 0) { pop(); nextPop = rand(4.5, 7.5); }
-        if ((nextGlint -= dt) <= 0) { gl.add(rand(0.05, 0.95) * S.W, rand(0.05, 0.85) * S.foot); nextGlint = rand(0.3, 0.9); }
+        if ((nextGlint -= dt) <= 0) { gl.add(rand(0.05, 0.95) * S.W, rand(0.05, 0.85) * S.foot); nextGlint = rand(0.07, 0.24); }
         for (let i = bits.length - 1; i >= 0; i--) {
           const b = bits[i];
           b.vy += 900 * dt;
@@ -5384,39 +5384,56 @@
       } };
     },
 
-    // Valentine's: hearts beat together (lub-dub), and now and then one bursts into tiny hearts
+    // Valentine's: hearts wander around the screen; tap or hold anywhere and they fly over and circle your finger.
+    // Now and then one bursts into tiny hearts and a new one appears somewhere else.
     valentine() {
       const cols = ['#ff5c95', '#ff8fb6', '#e8336f'];
-      const spot = () => ({ fx: rand(0.07, 0.93), fy: rand(0.08, 0.92), s: rand(14, 26), ph: rand(0, 6.3), col: pick(cols), st: 'in', k: 0 });
-      const hearts = Array.from({ length: 7 }, spot);
+      const spot = (h = {}) => Object.assign(h, { x: rand(0.07, 0.93) * S.W, y: rand(0.06, 0.94) * S.foot, vx: 0, vy: 0, th: rand(0, 6.3),
+        sp: rand(28, 48), s: rand(14, 26), col: pick(cols), st: 'in', k: 0, orb: rand(34, 78), spin: Math.random() < 0.5 ? 1 : -1 });
+      const hearts = Array.from({ length: 9 }, () => spot());
       hearts.forEach((h) => { h.st = 'live'; h.k = 1; });
       const minis = [];
       let nextPop = 3;
       return { frame(c, dt, t) {
-        const p = t % 1.1;
-        const beat = Math.exp(-Math.pow(p / 0.05, 2)) + 0.65 * Math.exp(-Math.pow((p - 0.2) / 0.05, 2));
         if ((nextPop -= dt) <= 0) {
           const live = hearts.filter((h) => h.st === 'live');
-          if (live.length) {
+          if (live.length && !fxTouch.down) {
             const h = pick(live);
             h.st = 'pop'; h.k = 0;
-            const x = h.fx * S.W, y = 40 + h.fy * (S.foot - 80);
             for (let i = 0; i < 7; i++) {
               const a = (i / 7) * Math.PI * 2 + rand(-0.3, 0.3), v = rand(55, 105);
-              minis.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 20, age: 0, s: rand(5, 8), col: h.col, rot: rand(-0.5, 0.5) });
+              minis.push({ x: h.x, y: h.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 20, age: 0, s: rand(5, 8), col: h.col, rot: rand(-0.5, 0.5) });
             }
           }
           nextPop = rand(3.5, 6.5);
         }
         for (const h of hearts) {
-          let sc = 1 + 0.2 * beat, a = 0.32;
-          if (h.st === 'pop') { h.k += dt / 0.3; sc *= 1 + 0.6 * h.k; a *= Math.max(0, 1 - h.k); if (h.k >= 1) { h.st = 'gone'; h.k = 0; } }
-          else if (h.st === 'gone') { h.k += dt; a = 0; if (h.k > 1.8) Object.assign(h, spot()); }
-          else if (h.st === 'in') { h.k = Math.min(1, h.k + dt / 0.9); a *= h.k; sc *= 0.6 + 0.4 * h.k; if (h.k >= 1) h.st = 'live'; }
+          let tx, ty;
+          if (fxTouch.down && h.st !== 'gone') {
+            // fly to the finger, then circle it at this heart's own distance and direction
+            const dx = h.x - fxTouch.x, dy = h.y - fxTouch.y, d = Math.hypot(dx, dy) || 1;
+            const ux = dx / d, uy = dy / d;
+            const pull = Math.max(-260, Math.min(260, (h.orb - d) * 3));
+            tx = ux * pull - uy * 150 * h.spin; ty = uy * pull + ux * 150 * h.spin;
+          } else {
+            // wander: a slowly turning heading, steered away from the edges
+            h.th += rand(-1.6, 1.6) * dt + Math.sin(t * 0.5 + h.orb) * 0.4 * dt;
+            tx = Math.cos(h.th) * h.sp; ty = Math.sin(h.th) * h.sp;
+            const m = 30;
+            if (h.x < m) tx += (m - h.x) * 3; else if (h.x > S.W - m) tx -= (h.x - (S.W - m)) * 3;
+            if (h.y < m) ty += (m - h.y) * 3; else if (h.y > S.foot - m) ty -= (h.y - (S.foot - m)) * 3;
+          }
+          const ease = Math.min(1, (fxTouch.down ? 4 : 1.5) * dt);
+          h.vx += (tx - h.vx) * ease; h.vy += (ty - h.vy) * ease;
+          h.x += h.vx * dt; h.y += h.vy * dt;
+          let sc = 1, a = 0.34;
+          if (h.st === 'pop') { h.k += dt / 0.3; sc = 1 + 0.6 * h.k; a *= Math.max(0, 1 - h.k); if (h.k >= 1) { h.st = 'gone'; h.k = 0; } }
+          else if (h.st === 'gone') { h.k += dt; a = 0; if (h.k > 1.8) spot(h); }
+          else if (h.st === 'in') { h.k = Math.min(1, h.k + dt / 0.9); a *= h.k; sc = 0.6 + 0.4 * h.k; if (h.k >= 1) h.st = 'live'; }
           if (a <= 0) continue;
-          c.globalAlpha = a + 0.12 * beat * (a / 0.32);
+          c.globalAlpha = a;
           c.fillStyle = h.col;
-          icon(c, P_HEART, h.fx * S.W, 40 + h.fy * (S.foot - 80) + Math.sin(t * 0.8 + h.ph) * 5, h.s * sc, Math.sin(t * 0.6 + h.ph) * 0.12);
+          icon(c, P_HEART, h.x, h.y, h.s * sc, Math.max(-0.35, Math.min(0.35, h.vx / 400))); // leans into the way it is flying
         }
         for (let i = minis.length - 1; i >= 0; i--) {
           const m = minis[i];
@@ -5432,10 +5449,13 @@
       } };
     },
 
-    // St. Patrick's: four-leaf clovers turn lazily, one does a lucky spin with a sparkle, and a rainbow comes and goes
+    // St. Patrick's: four-leaf clovers drift down from the top, tumbling and swaying; now and then one does a lucky
+    // spin with a sparkle, and a rainbow comes and goes
     stpatrick() {
       const gl = glinter('#f2c94c');
-      const clovers = Array.from({ length: 6 }, (_, i) => ({ fx: (i + rand(0.2, 0.8)) / 6, fy: rand(0.1, 0.9), s: rand(18, 28), rot: rand(0, 6.3), vr: rand(-0.35, 0.35), spin: -1, col: pick(['#34d870', '#1fae52', '#5fe08b']) }));
+      const newClover = (cl, top) => Object.assign(cl, { x: rand(0, S.W), y: top ? -24 : rand(-24, S.foot), s: rand(14, 26), vy: rand(22, 48), ph: rand(0, 6.3),
+        sway: rand(10, 22), rot: rand(0, 6.3), vr: rand(-0.9, 0.9), spin: -1, col: pick(['#34d870', '#1fae52', '#5fe08b']) });
+      let clovers = null;
       let nextLuck = 2.5, nextGold = 0;
       const clover = (c, x, y, s, rot) => {
         c.save();
@@ -5460,15 +5480,17 @@
           c.globalAlpha = 1;
           if (ra > 0.6 && (nextGold -= dt) <= 0) { gl.add(cx + R - 15 + rand(-22, 10), cy - rand(0, 26), rand(4, 8)); nextGold = rand(0.15, 0.4); }
         }
+        if (!clovers) clovers = Array.from({ length: 16 }, () => newClover({}, false));
         if ((nextLuck -= dt) <= 0) {
-          const cl = pick(clovers);
+          const cl = pick(clovers.filter((k) => k.y > 20 && k.y < S.foot - 60)) || pick(clovers);
           cl.spin = 0;
-          nextLuck = rand(3.5, 6);
+          nextLuck = rand(2.5, 5);
         }
         for (const cl of clovers) {
-          cl.rot += cl.vr * dt;
+          cl.y += cl.vy * dt; cl.rot += cl.vr * dt; cl.ph += dt;
+          if (cl.y > S.foot + 30) { newClover(cl, true); continue; } // slips behind the player bar, then starts again at the top
           let sc = 1, r = cl.rot;
-          const x = cl.fx * S.W, y = 30 + cl.fy * (S.foot - 60) + Math.sin(t * 0.7 + cl.rot) * 4;
+          const x = cl.x + Math.sin(cl.ph * 0.9) * cl.sway, y = cl.y;
           if (cl.spin >= 0) {
             cl.spin += dt / 0.9;
             const e = 1 - Math.pow(1 - Math.min(1, cl.spin), 3);
@@ -5599,16 +5621,45 @@
     halloween() {
       const newBat = (anywhere) => {
         const dir = Math.random() < 0.5 ? 1 : -1;
-        return { dir, x: anywhere ? rand(0, S.W) : dir > 0 ? -30 : S.W + 30, by: rand(0.08, 0.6) * S.foot, v: rand(45, 80), ph: rand(0, 6.3), s: rand(32, 44) };
+        return { dir, x: anywhere ? rand(0, S.W) : dir > 0 ? -30 : S.W + 30, by: rand(0.06, 0.9) * S.foot, v: rand(45, 80), ph: rand(0, 6.3), s: rand(32, 44) };
       };
       let bats = null, spider = null, ghost = null, nextSpider = 4, nextGhost = 7;
+      // jack-o'-lanterns sitting on the player bar, each lit by its own flickering candle
+      const pumpkins = [[0.13, 30, 1], [0.24, 21, 0], [0.8, 26, 2], [0.91, 19, 1]].map(([fx, w, face]) => ({ fx, w, face, fl: rand(0, 50), lean: rand(-0.08, 0.08) }));
+      const pumpkin = (c, p, x, y, t) => {
+        const w = p.w, h = w * 0.78;
+        c.save();
+        c.translate(x, y); c.rotate(p.lean);
+        c.globalAlpha = 1;
+        c.fillStyle = '#5a6b2a'; // stem
+        c.beginPath(); c.moveTo(-w * 0.06, -h + 2); c.quadraticCurveTo(-w * 0.04, -h - w * 0.2, w * 0.1, -h - w * 0.24); c.lineTo(w * 0.09, -h + 2); c.fill();
+        c.fillStyle = '#c45a14'; // body: three lobes in one solid colour
+        for (const [ox, rx] of [[-0.24, 0.3], [0.24, 0.3], [0, 0.32]]) { c.beginPath(); c.ellipse(ox * w, -h / 2, rx * w, h / 2, 0, 0, 7); c.fill(); }
+        c.strokeStyle = '#9c430c'; c.lineWidth = Math.max(1, w * 0.04); // ribs
+        for (const ox of [-0.13, 0.13]) { c.beginPath(); c.ellipse(ox * w, -h / 2, w * 0.07, h * 0.46, 0, 0, 7); c.stroke(); }
+        // the carved face glows; the candle flickers
+        const fl = 0.7 + 0.3 * (0.6 * Math.sin(t * 13 + p.fl) * Math.sin(t * 7.3 + p.fl * 2) + 0.4 * Math.sin(t * 3.1 + p.fl));
+        c.fillStyle = 'rgba(255, ' + Math.round(170 + 50 * fl) + ', 70, ' + (0.55 + 0.45 * fl).toFixed(2) + ')';
+        const eye = (ex) => { c.beginPath(); c.moveTo(ex - w * 0.09, -h * 0.5); c.lineTo(ex + w * 0.09, -h * 0.5); c.lineTo(ex, -h * 0.7); c.closePath(); c.fill(); };
+        eye(-w * 0.16); eye(w * 0.16);
+        c.beginPath();
+        if (p.face === 0) { c.ellipse(0, -h * 0.28, w * 0.12, h * 0.09, 0, 0, 7); } // "oh!"
+        else {
+          const teeth = p.face === 2 ? 4 : 3, mw = w * 0.34;
+          c.moveTo(-mw, -h * 0.34);
+          for (let i = 0; i <= teeth * 2; i++) c.lineTo(-mw + (i * mw) / teeth, -h * (i % 2 ? 0.27 : 0.33));
+          c.quadraticCurveTo(0, -h * 0.08, -mw, -h * 0.34);
+        }
+        c.fill();
+        c.restore();
+      };
       return { frame(c, dt, t) {
         if (!bats) bats = Array.from({ length: 3 }, () => newBat(true));
         c.fillStyle = '#9a6bff';
         for (let i = 0; i < bats.length; i++) {
           const b = bats[i];
           b.x += b.dir * b.v * dt;
-          const y = b.by + Math.sin(t * 1.3 + b.ph) * 28 + Math.sin(t * 3.4 + b.ph * 2) * 9;
+          const y = Math.min(S.foot - 40, b.by + Math.sin(t * 1.3 + b.ph) * 28 + Math.sin(t * 3.4 + b.ph * 2) * 9); // stays above the pumpkins
           const flap = 0.45 + 0.55 * Math.abs(Math.sin(t * 9 + b.ph));
           c.globalAlpha = 0.55;
           icon(c, P_BAT, b.x, y, b.s, Math.sin(t * 2 + b.ph) * 0.15, 1, 1.5 * flap); // taller wings read better at this size
@@ -5641,7 +5692,7 @@
           }
         }
         // the ghost: fades in, sways, drifts up a little and fades out
-        if (!ghost && (nextGhost -= dt) <= 0) ghost = { x: rand(0.15, 0.85) * S.W, y: rand(0.3, 0.75) * S.foot, age: 0, dur: 6.5 };
+        if (!ghost && (nextGhost -= dt) <= 0) ghost = { x: rand(0.15, 0.85) * S.W, y: rand(0.12, 0.9) * S.foot - 20, age: 0, dur: 6.5 };
         if (ghost) {
           const g = ghost;
           g.age += dt;
@@ -5653,6 +5704,7 @@
             icon(c, P_GHOST, g.x + Math.sin(g.age * 1.3) * 16, g.y, 38, Math.sin(g.age * 1.3) * 0.12, 1, 1, 'evenodd');
           }
         }
+        for (const p of pumpkins) pumpkin(c, p, p.fx * S.W, S.foot + 1, t);
         c.globalAlpha = 1;
       } };
     },
@@ -5754,6 +5806,12 @@
     }
   };
 
+  const fxTouch = { down: false, x: 0, y: 0 };
+  const fxPoint = (e) => { fxTouch.x = e.clientX; fxTouch.y = e.clientY; };
+  window.addEventListener('pointerdown', (e) => { fxTouch.down = true; fxPoint(e); }, { capture: true, passive: true });
+  window.addEventListener('pointermove', (e) => { if (fxTouch.down) fxPoint(e); }, { capture: true, passive: true });
+  ['pointerup', 'pointercancel'].forEach((ev) => window.addEventListener(ev, () => { fxTouch.down = false; }, { capture: true, passive: true }));
+  window.addEventListener('blur', () => { fxTouch.down = false; });
   function fxMeasure() {
     const dpr = Math.min(2, window.devicePixelRatio || 1), W = window.innerWidth, H = window.innerHeight;
     if (fxCanvas.width !== Math.round(W * dpr) || fxCanvas.height !== Math.round(H * dpr)) {
