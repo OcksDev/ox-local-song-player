@@ -560,14 +560,8 @@
   .fin { min-height: calc(100% + 1px); padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 24px); }
   .fqhead { display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; font-weight: 600; letter-spacing: 0.04em; padding: 14px 6px 8px; }
   .fempty { color: var(--muted); font-size: 14px; line-height: 1.5; padding: 10px 6px; }
-  /* seasonal themes: a few faint emoji drift over the app; taps go straight through them */
-  .drift { position: fixed; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; }
-  .drift span { position: absolute; top: 0; opacity: .32; will-change: transform; animation-name: driftFall, driftSway; animation-timing-function: linear, ease-in-out;
-    animation-iteration-count: infinite, infinite; animation-direction: normal, alternate; }
-  .drift.rise span { animation-name: driftRise, driftSway; }
-  @keyframes driftFall { from { translate: 0 -40px; } to { translate: 0 calc(100vh + 40px); } }
-  @keyframes driftRise { from { translate: 0 calc(100vh + 40px); } to { translate: 0 -40px; } }
-  @keyframes driftSway { from { transform: translateX(-14px) rotate(-12deg); } to { transform: translateX(14px) rotate(12deg); } }
+  /* holiday scenes: one canvas under the player bar; taps go straight through it */
+  .fxlayer { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; }
 </style>
 </head>
 <body>
@@ -5221,30 +5215,30 @@
     stars: ['#a86bff', '#c59bff', '#8a4dff', '#d9b8ff', '#b57bff', '#9a5cff'] };
   // Each theme: when it runs, its colours, the pieces that drift on screen (fall or rise), and a hello on the day.
   const THEMES = [
-    { id: 'newyear', name: "New Year's", when: 'Dec 31 – Jan 1', hello: 'Happy New Year! 🎉',
+    { id: 'newyear', name: "New Year's", when: 'Dec 31 – Jan 1', hello: 'Happy New Year!',
       ink: '#000000', panel: '#15120a', panel2: '#2d2610', text: '#fbf6e9', muted: '#b3a982', accent: '#f2c94c', accentInk: '#1a1400',
-      stars: ['#f2c94c', '#ffe08a', '#fff4c7', '#d9a92c', '#ffffff', '#f5d26b'], bits: ['🎉', '✨', '🎊', '✨'], drift: 'fall' },
-    { id: 'valentine', name: "Valentine's Day", when: 'Feb 14', hello: "Happy Valentine's Day! 💖",
+      stars: ['#f2c94c', '#ffe08a', '#fff4c7', '#d9a92c', '#ffffff', '#f5d26b'] },
+    { id: 'valentine', name: "Valentine's Day", when: 'Feb 14', hello: "Happy Valentine's Day!",
       ink: '#0a0207', panel: '#210a17', panel2: '#3e142c', text: '#fdeef5', muted: '#c497ac', accent: '#ff5c95', accentInk: '#1a0010',
-      stars: ['#ff5c95', '#ff8fb6', '#ffc2d8', '#e8336f', '#ffd9e7', '#ff7aa8'], bits: ['💖', '❤️', '💕', '💗'], drift: 'rise' },
-    { id: 'stpatrick', name: "St. Patrick's Day", when: 'Mar 17', hello: "Happy St. Patrick's Day! ☘️",
+      stars: ['#ff5c95', '#ff8fb6', '#ffc2d8', '#e8336f', '#ffd9e7', '#ff7aa8'] },
+    { id: 'stpatrick', name: "St. Patrick's Day", when: 'Mar 17', hello: "Happy St. Patrick's Day!",
       ink: '#010805', panel: '#08200f', panel2: '#10391d', text: '#eefcf1', muted: '#8fb89a', accent: '#34d870', accentInk: '#001a08',
-      stars: ['#34d870', '#7ce89f', '#b6f5c9', '#1fae52', '#f2c94c', '#5fe08b'], bits: ['🍀', '☘️', '🍀', '🪙'], drift: 'fall' },
-    { id: 'easter', name: 'Easter', when: 'Easter Sunday', hello: 'Happy Easter! 🐣',
+      stars: ['#34d870', '#7ce89f', '#b6f5c9', '#1fae52', '#f2c94c', '#5fe08b'] },
+    { id: 'easter', name: 'Easter', when: 'Easter Sunday', hello: 'Happy Easter!',
       ink: '#06050b', panel: '#171421', panel2: '#2c2742', text: '#f7f4ff', muted: '#aaa4c6', accent: '#ffa3d1', accentInk: '#2a0a1c',
-      stars: ['#ffa3d1', '#ffe28a', '#9fe6c6', '#b9a6ff', '#a8d8ff', '#ffc4a3'], bits: ['🥚', '🐣', '🌷', '🐇'], drift: 'fall' },
-    { id: 'july4', name: 'Independence Day', when: 'Jul 4', hello: 'Happy 4th of July! 🎆',
+      stars: ['#ffa3d1', '#ffe28a', '#9fe6c6', '#b9a6ff', '#a8d8ff', '#ffc4a3'] },
+    { id: 'july4', name: 'Independence Day', when: 'Jul 4', hello: 'Happy 4th of July!',
       ink: '#02040c', panel: '#0b1430', panel2: '#172552', text: '#f2f5ff', muted: '#97a3c9', accent: '#ff4a5f', accentInk: '#ffffff',
-      stars: ['#ff4a5f', '#ffffff', '#4a7dff', '#ff8a96', '#a9c2ff', '#ffffff'], bits: ['🎆', '⭐', '🎇', '✨'], drift: 'fall' },
-    { id: 'halloween', name: 'Halloween', when: 'Oct 31', hello: 'Happy Halloween! 🎃',
+      stars: ['#ff4a5f', '#ffffff', '#4a7dff', '#ff8a96', '#a9c2ff', '#ffffff'] },
+    { id: 'halloween', name: 'Halloween', when: 'Oct 31', hello: 'Happy Halloween!',
       ink: '#060308', panel: '#1b0f14', panel2: '#351a20', text: '#fff1e6', muted: '#b89c8b', accent: '#ff7a1a', accentInk: '#1a0800',
-      stars: ['#ff7a1a', '#ffa34d', '#8a4dff', '#ffc27a', '#b57bff', '#ff8f3a'], bits: ['🎃', '🦇', '👻', '🦇'], drift: 'rise' },
-    { id: 'thanksgiving', name: 'Thanksgiving', when: '4th Thursday of Nov', hello: 'Happy Thanksgiving! 🦃',
+      stars: ['#ff7a1a', '#ffa34d', '#8a4dff', '#ffc27a', '#b57bff', '#ff8f3a'] },
+    { id: 'thanksgiving', name: 'Thanksgiving', when: '4th Thursday of Nov', hello: 'Happy Thanksgiving!',
       ink: '#0b0603', panel: '#1f130a', panel2: '#3a2413', text: '#fbefe2', muted: '#b9a18b', accent: '#e8892b', accentInk: '#1a0b00',
-      stars: ['#e8892b', '#f2b45c', '#c4561f', '#f7d28a', '#a8431a', '#ffb347'], bits: ['🍂', '🍁', '🍂', '🌽'], drift: 'fall' },
-    { id: 'christmas', name: 'Christmas', when: 'Dec 24 – 25', hello: 'Merry Christmas! 🎄',
+      stars: ['#e8892b', '#f2b45c', '#c4561f', '#f7d28a', '#a8431a', '#ffb347'] },
+    { id: 'christmas', name: 'Christmas', when: 'Dec 24 – 25', hello: 'Merry Christmas!',
       ink: '#020806', panel: '#0d1f16', panel2: '#183626', text: '#f2fbf5', muted: '#94b4a3', accent: '#f0414f', accentInk: '#ffffff',
-      stars: ['#f0414f', '#ffffff', '#3ccf7a', '#f2c94c', '#ff8a93', '#c9f2d8'], bits: ['❄️', '❄️', '🎄', '❄️'], drift: 'fall' }
+      stars: ['#f0414f', '#ffffff', '#3ccf7a', '#f2c94c', '#ff8a93', '#c9f2d8'] }
   ];
   const themeById = (id) => THEMES.find((t) => t.id === id) || null;
   // Western Easter Sunday (anonymous Gregorian algorithm)
@@ -5296,31 +5290,510 @@
     document.documentElement.dataset.theme = t ? t.id : '';
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', p.ink);
-    paintDrift();
+    startFx();
   }
-  // the drifting pieces: a handful of slow, faint emoji behind nothing important (taps go straight through)
-  let driftEl = null;
-  function paintDrift() {
-    if (driftEl) { driftEl.remove(); driftEl = null; }
-    const t = activeTheme;
-    if (!t || reduceMotion()) return;
-    driftEl = document.createElement('div');
-    driftEl.className = 'drift ' + t.drift;
-    driftEl.setAttribute('aria-hidden', 'true');
-    const n = 9;
-    for (let i = 0; i < n; i++) {
-      const s = document.createElement('span');
-      s.textContent = t.bits[i % t.bits.length];
-      // spread across the width, with every piece at its own speed, size, sway and starting point
-      s.style.left = Math.round(((i + 0.2 + Math.random() * 0.6) / n) * 100) + '%';
-      s.style.fontSize = Math.round(14 + Math.random() * 10) + 'px';
-      const dur = 14 + Math.random() * 12;
-      s.style.animationDuration = dur.toFixed(1) + 's, ' + (3 + Math.random() * 3).toFixed(1) + 's';
-      s.style.animationDelay = (-Math.random() * dur).toFixed(1) + 's, ' + (-Math.random() * 3).toFixed(1) + 's';
-      driftEl.appendChild(s);
+  // ---------- holiday scenes ----------
+  // Each holiday theme has its own little scene, drawn on one canvas that sits under the player bar (taps go
+  // straight through it). Shapes are flat, single-colour icons like the rest of the app. The scene pauses while
+  // the full screen player covers it or the app is in the background, and stays off when Reduce Motion is on.
+  const fxCanvas = document.createElement('canvas');
+  fxCanvas.className = 'fxlayer';
+  fxCanvas.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(fxCanvas);
+  const fxCtx = fxCanvas.getContext('2d');
+  const S = { W: 0, H: 0, foot: 0, top: 0, dpr: 1 }; // screen size, where the player bar starts, the safe area at the top
+  let fx = null, fxRaf = 0, fxLast = 0, fxMeasuredAt = 0, fxTime = 0;
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+  const P_HEART = new Path2D('M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z');
+  const P_FLAKE = new Path2D('M22 11h-4.17l3.24-3.24-1.41-1.42L15 11h-2V9l4.66-4.66-1.42-1.41L13 6.17V2h-2v4.17L7.76 2.93 6.34 4.34 11 9v2H9L4.34 6.34 2.93 7.76 6.17 11H2v2h4.17l-3.24 3.24 1.41 1.42L9 13h2v2l-4.66 4.66 1.42 1.41L11 17.83V22h2v-4.17l3.24 3.24 1.42-1.41L13 15v-2h2l4.66 4.66 1.41-1.42L17.83 13H22z');
+  const P_LEAF = new Path2D('M17 8C8 10 5.9 16.17 3.82 21.34l1.89.66.95-2.3c.48.17.98.3 1.34.3C19 20 22 3 22 3c-1 2-8 2.25-13 3.25S2 11.5 2 13.5s1.75 3.75 1.75 3.75C7 8 17 8 17 8z');
+  const P_BAT = new Path2D('M12 8.2c-.5 0-.9.4-1.1.9l-.6-1.3-.4 1.9C8.4 9.5 6.7 8.6 5.4 7.2c.2 1.5-.5 2.8-1.7 3.4-1 .5-2.1.4-2.9-.1 1.4 1.4 2.5 3 2.7 5 1-.9 2.5-1 3.5-.1.5-1.1 1.6-1.8 2.9-1.6L12 16.8l2.1-3c1.3-.2 2.4.5 2.9 1.6 1-.9 2.5-.8 3.5.1.2-2 1.3-3.6 2.7-5-.8.5-1.9.6-2.9.1-1.2-.6-1.9-1.9-1.7-3.4-1.3 1.4-3 2.3-4.5 2.5l-.4-1.9-.6 1.3c-.2-.5-.6-.9-1.1-.9z');
+  const P_GHOST = new Path2D('M12 2C7.6 2 5 5.2 5 9.5V21l2.3-1.6L9.6 21 12 19.4l2.4 1.6 2.3-1.6L19 21V9.5C19 5.2 16.4 2 12 2zM9.5 11.5a1.5 1.8 0 1 1 0-3.6 1.5 1.8 0 0 1 0 3.6zm5 0a1.5 1.8 0 1 1 0-3.6 1.5 1.8 0 0 1 0 3.6z');
+  function icon(c, path, x, y, size, rot = 0, sx = 1, sy = 1, rule) {
+    c.save();
+    c.translate(x, y);
+    if (rot) c.rotate(rot);
+    c.scale(size / 24 * sx, size / 24 * sy);
+    c.translate(-12, -12);
+    if (rule) c.fill(path, rule); else c.fill(path);
+    c.restore();
+  }
+  // a four-pointed twinkle
+  function sparkle(c, x, y, r) {
+    c.beginPath();
+    c.moveTo(x, y - r);
+    c.quadraticCurveTo(x, y, x + r, y);
+    c.quadraticCurveTo(x, y, x, y + r);
+    c.quadraticCurveTo(x, y, x - r, y);
+    c.quadraticCurveTo(x, y, x, y - r);
+    c.fill();
+  }
+  // short-lived twinkles, shared by a few scenes
+  function glinter(color) {
+    const list = [];
+    return {
+      add(x, y, size = rand(4, 8), dur = rand(0.8, 1.3)) { list.push({ x, y, s: size, age: 0, dur }); },
+      frame(c, dt) {
+        c.fillStyle = color;
+        for (let i = list.length - 1; i >= 0; i--) {
+          const g = list[i];
+          g.age += dt;
+          if (g.age >= g.dur) { list.splice(i, 1); continue; }
+          const k = Math.sin(Math.PI * g.age / g.dur);
+          c.globalAlpha = 0.75 * k;
+          sparkle(c, g.x, g.y, g.s * (0.5 + 0.5 * k));
+        }
+        c.globalAlpha = 1;
+      }
+    };
+  }
+
+  const FX = {
+    // New Year's: confetti cannons pop from the corners of the player bar and flutter down, with gold glints
+    newyear() {
+      const bits = [], gl = glinter('#fff4c7');
+      const cols = ['#f2c94c', '#fff4c7', '#ffe08a', '#ffffff', '#d9a92c', '#f5d26b'];
+      let nextPop = 0.8, side = 0, nextGlint = 0.3;
+      const pop = () => {
+        const left = side++ % 2 === 0, x0 = left ? -6 : S.W + 6, y0 = S.foot - 4;
+        for (let i = 0; i < 38; i++) {
+          const a = rand(0.95, 1.4), v = rand(380, Math.min(860, S.H * 1.1));
+          bits.push({ x: x0, y: y0, vx: (left ? 1 : -1) * Math.cos(a) * v, vy: -Math.sin(a) * v, w: rand(4, 7), h: rand(2.5, 4),
+            rot: rand(0, 6.3), vr: rand(-7, 7), ph: rand(0, 6.3), vp: rand(5, 11), col: pick(cols) });
+        }
+      };
+      return { frame(c, dt) {
+        if ((nextPop -= dt) <= 0) { pop(); nextPop = rand(4.5, 7.5); }
+        if ((nextGlint -= dt) <= 0) { gl.add(rand(0.05, 0.95) * S.W, rand(0.05, 0.85) * S.foot); nextGlint = rand(0.3, 0.9); }
+        for (let i = bits.length - 1; i >= 0; i--) {
+          const b = bits[i];
+          b.vy += 900 * dt;
+          if (b.vy > 55) b.vy -= (b.vy - 55) * Math.min(1, 6 * dt); // paper catches the air
+          b.vx *= 1 - Math.min(1, 1.6 * dt);
+          b.ph += b.vp * dt; b.rot += b.vr * dt;
+          b.x += (b.vx + Math.sin(b.ph * 0.5) * 22) * dt; b.y += b.vy * dt;
+          if (b.y > S.foot + 8) { bits.splice(i, 1); continue; }
+          c.save();
+          c.translate(b.x, b.y); c.rotate(b.rot); c.scale(1, Math.cos(b.ph)); // the flutter: it flips as it falls
+          c.globalAlpha = 0.75; c.fillStyle = b.col;
+          c.fillRect(-b.w / 2, -b.h / 2, b.w, b.h);
+          c.restore();
+        }
+        gl.frame(c, dt);
+      } };
+    },
+
+    // Valentine's: hearts beat together (lub-dub), and now and then one bursts into tiny hearts
+    valentine() {
+      const cols = ['#ff5c95', '#ff8fb6', '#e8336f'];
+      const spot = () => ({ fx: rand(0.07, 0.93), fy: rand(0.08, 0.92), s: rand(14, 26), ph: rand(0, 6.3), col: pick(cols), st: 'in', k: 0 });
+      const hearts = Array.from({ length: 7 }, spot);
+      hearts.forEach((h) => { h.st = 'live'; h.k = 1; });
+      const minis = [];
+      let nextPop = 3;
+      return { frame(c, dt, t) {
+        const p = t % 1.1;
+        const beat = Math.exp(-Math.pow(p / 0.05, 2)) + 0.65 * Math.exp(-Math.pow((p - 0.2) / 0.05, 2));
+        if ((nextPop -= dt) <= 0) {
+          const live = hearts.filter((h) => h.st === 'live');
+          if (live.length) {
+            const h = pick(live);
+            h.st = 'pop'; h.k = 0;
+            const x = h.fx * S.W, y = 40 + h.fy * (S.foot - 80);
+            for (let i = 0; i < 7; i++) {
+              const a = (i / 7) * Math.PI * 2 + rand(-0.3, 0.3), v = rand(55, 105);
+              minis.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 20, age: 0, s: rand(5, 8), col: h.col, rot: rand(-0.5, 0.5) });
+            }
+          }
+          nextPop = rand(3.5, 6.5);
+        }
+        for (const h of hearts) {
+          let sc = 1 + 0.2 * beat, a = 0.32;
+          if (h.st === 'pop') { h.k += dt / 0.3; sc *= 1 + 0.6 * h.k; a *= Math.max(0, 1 - h.k); if (h.k >= 1) { h.st = 'gone'; h.k = 0; } }
+          else if (h.st === 'gone') { h.k += dt; a = 0; if (h.k > 1.8) Object.assign(h, spot()); }
+          else if (h.st === 'in') { h.k = Math.min(1, h.k + dt / 0.9); a *= h.k; sc *= 0.6 + 0.4 * h.k; if (h.k >= 1) h.st = 'live'; }
+          if (a <= 0) continue;
+          c.globalAlpha = a + 0.12 * beat * (a / 0.32);
+          c.fillStyle = h.col;
+          icon(c, P_HEART, h.fx * S.W, 40 + h.fy * (S.foot - 80) + Math.sin(t * 0.8 + h.ph) * 5, h.s * sc, Math.sin(t * 0.6 + h.ph) * 0.12);
+        }
+        for (let i = minis.length - 1; i >= 0; i--) {
+          const m = minis[i];
+          m.age += dt;
+          if (m.age > 1.1) { minis.splice(i, 1); continue; }
+          m.vx *= 1 - Math.min(1, 2 * dt); m.vy = m.vy * (1 - Math.min(1, 2 * dt)) - 14 * dt;
+          m.x += m.vx * dt; m.y += m.vy * dt;
+          c.globalAlpha = 0.5 * (1 - m.age / 1.1);
+          c.fillStyle = m.col;
+          icon(c, P_HEART, m.x, m.y, m.s, m.rot);
+        }
+        c.globalAlpha = 1;
+      } };
+    },
+
+    // St. Patrick's: four-leaf clovers turn lazily, one does a lucky spin with a sparkle, and a rainbow comes and goes
+    stpatrick() {
+      const gl = glinter('#f2c94c');
+      const clovers = Array.from({ length: 6 }, (_, i) => ({ fx: (i + rand(0.2, 0.8)) / 6, fy: rand(0.1, 0.9), s: rand(18, 28), rot: rand(0, 6.3), vr: rand(-0.35, 0.35), spin: -1, col: pick(['#34d870', '#1fae52', '#5fe08b']) }));
+      let nextLuck = 2.5, nextGold = 0;
+      const clover = (c, x, y, s, rot) => {
+        c.save();
+        c.translate(x, y); c.rotate(rot);
+        c.lineWidth = Math.max(1.2, s * 0.08); c.lineCap = 'round'; c.strokeStyle = c.fillStyle;
+        c.beginPath(); c.moveTo(0, 0); c.quadraticCurveTo(s * 0.18, s * 0.35, s * 0.06, s * 0.72); c.stroke();
+        const sc = (s * 0.5) / 19.5;
+        for (let k = 0; k < 4; k++) {
+          c.save(); c.rotate(k * Math.PI / 2 + Math.PI / 4); c.scale(sc, sc); c.translate(-12, -21.35); c.fill(P_HEART); c.restore();
+        }
+        c.restore();
+      };
+      return { frame(c, dt, t) {
+        // the rainbow fades in over the top half for a while, with gold twinkling at its end
+        const ph = t % 26;
+        const ra = ph < 3 ? ph / 3 : ph < 11 ? 1 : ph < 14 ? 1 - (ph - 11) / 3 : 0;
+        if (ra > 0) {
+          const cx = S.W * 0.5, cy = S.foot * 0.62, R = Math.max(S.W * 0.62, 200);
+          const bands = ['#ff6b6b', '#ffa94d', '#ffe066', '#69db7c', '#4dabf7', '#9775fa'];
+          c.lineWidth = 6;
+          bands.forEach((col, i) => { c.strokeStyle = col; c.globalAlpha = 0.13 * ra; c.beginPath(); c.arc(cx, cy, R - i * 6, Math.PI, Math.PI * 2); c.stroke(); });
+          c.globalAlpha = 1;
+          if (ra > 0.6 && (nextGold -= dt) <= 0) { gl.add(cx + R - 15 + rand(-22, 10), cy - rand(0, 26), rand(4, 8)); nextGold = rand(0.15, 0.4); }
+        }
+        if ((nextLuck -= dt) <= 0) {
+          const cl = pick(clovers);
+          cl.spin = 0;
+          nextLuck = rand(3.5, 6);
+        }
+        for (const cl of clovers) {
+          cl.rot += cl.vr * dt;
+          let sc = 1, r = cl.rot;
+          const x = cl.fx * S.W, y = 30 + cl.fy * (S.foot - 60) + Math.sin(t * 0.7 + cl.rot) * 4;
+          if (cl.spin >= 0) {
+            cl.spin += dt / 0.9;
+            const e = 1 - Math.pow(1 - Math.min(1, cl.spin), 3);
+            r += e * Math.PI * 2; sc = 1 + 0.35 * Math.sin(Math.PI * Math.min(1, cl.spin));
+            if (cl.spin > 0.5 && !cl.sparked) { cl.sparked = true; for (let i = 0; i < 4; i++) gl.add(x + rand(-cl.s, cl.s), y + rand(-cl.s, cl.s), rand(4, 7)); }
+            if (cl.spin >= 1) { cl.spin = -1; cl.sparked = false; cl.rot = r; }
+          }
+          c.globalAlpha = 0.36; c.fillStyle = cl.col;
+          clover(c, x, y, cl.s * sc, r);
+        }
+        c.globalAlpha = 1;
+        gl.frame(c, dt);
+      } };
+    },
+
+    // Easter: painted eggs sit on top of the player bar and wobble now and then; a bunny hops across
+    easter() {
+      const cols = ['#ffa3d1', '#ffe28a', '#9fe6c6', '#b9a6ff', '#a8d8ff'];
+      const eggs = [0.1, 0.28, 0.5, 0.71, 0.89].map((fx, i) => ({ fx, h: rand(17, 23), col: cols[i], wt: 9, amp: 0, stripe: pick(['zig', 'dots', 'band']) }));
+      let bunny = null, nextBunny = 2.5, nextWobble = 1.5;
+      const egg = (c, e, x, y) => {
+        const h = e.h, r = h * 0.4;
+        const ang = e.amp * Math.exp(-3 * e.wt) * Math.sin(e.wt * 15);
+        c.save();
+        c.translate(x, y); c.rotate(ang);
+        c.beginPath(); c.moveTo(0, 0);
+        c.bezierCurveTo(r * 1.35, 0, r * 1.0, -h, 0, -h); c.bezierCurveTo(-r * 1.0, -h, -r * 1.35, 0, 0, 0);
+        c.globalAlpha = 0.6; c.fillStyle = e.col; c.fill();
+        c.clip();
+        c.globalAlpha = 0.75; c.fillStyle = c.strokeStyle = '#ffffff'; c.lineWidth = h * 0.08;
+        if (e.stripe === 'zig') {
+          c.beginPath();
+          for (let i = 0; i <= 8; i++) { const zx = -r * 1.4 + i * r * 0.35, zy = -h * 0.48 + (i % 2 ? -1 : 1) * h * 0.07; if (i) c.lineTo(zx, zy); else c.moveTo(zx, zy); }
+          c.stroke();
+        } else if (e.stripe === 'dots') {
+          for (const [dx, dy] of [[-0.45, 0.3], [0.4, 0.42], [-0.1, 0.62], [0.35, 0.8], [-0.4, 0.82]]) { c.beginPath(); c.arc(dx * r * 1.6, -h * dy, h * 0.06, 0, 7); c.fill(); }
+        } else { c.fillRect(-r * 2, -h * 0.55, r * 4, h * 0.1); c.fillRect(-r * 2, -h * 0.36, r * 4, h * 0.05); }
+        c.restore();
+      };
+      const drawBunny = (c, x, y, dir, sx, sy) => {
+        c.save();
+        c.translate(x, y); c.scale(dir * sx, sy);
+        c.globalAlpha = 1; c.fillStyle = '#8f8aa6';
+        const el = (ex, ey, rx, ry, rot = 0) => { c.beginPath(); c.ellipse(ex, ey, rx, ry, rot, 0, 7); c.fill(); };
+        el(-2, -9, 11, 8);           // body
+        el(8, -15, 6, 5.5);          // head
+        el(5.5, -25, 2.3, 7, -0.35); // ears
+        el(9, -25.5, 2.3, 7, -0.12);
+        el(-13, -11, 3.6, 3.6);      // tail
+        el(-4, -2, 6.5, 2.4);        // foot
+        c.fillStyle = '#171421'; el(10.3, -16, 1, 1); // eye
+        c.restore();
+      };
+      return { frame(c, dt) {
+        if ((nextWobble -= dt) <= 0) { const e = pick(eggs); e.wt = 0; e.amp = rand(0.18, 0.3); nextWobble = rand(2, 4); }
+        for (const e of eggs) { e.wt += dt; egg(c, e, e.fx * S.W, S.foot + 1); }
+        if (!bunny && (nextBunny -= dt) <= 0) { const dir = Math.random() < 0.5 ? 1 : -1; bunny = { dir, x: dir > 0 ? -30 : S.W + 30, t: 0 }; }
+        if (bunny) {
+          const cyc = 0.56, air = 0.42;
+          bunny.t += dt;
+          const k = bunny.t % cyc;
+          let y = S.foot + 1, sx = 1, sy = 1;
+          if (k < air) {
+            const a = k / air;
+            bunny.x += bunny.dir * (52 / air) * dt;
+            y -= Math.sin(Math.PI * a) * 26; sx = 1.08; sy = 0.95;
+          } else {
+            const g = (k - air) / (cyc - air);
+            const sq = Math.sin(Math.PI * g) * 0.14; sx = 1 + sq; sy = 1 - sq; // squash when it lands
+          }
+          drawBunny(c, bunny.x, y, bunny.dir, sx, sy);
+          if (bunny.x < -40 || bunny.x > S.W + 40) { bunny = null; nextBunny = rand(9, 14); }
+        }
+        c.globalAlpha = 1;
+      } };
+    },
+
+    // Independence Day: rockets climb from the player bar and burst as peonies, rings and stars in red, white and blue
+    july4() {
+      const rockets = [], sparks = [];
+      const cols = ['#ff4a5f', '#ffffff', '#4a7dff', '#ff8a96', '#a9c2ff'];
+      let next = 0.6;
+      const burst = (x, y) => {
+        const kind = pick(['peony', 'peony', 'ring', 'star']), c1 = pick(cols), c2 = pick(cols);
+        const add = (vx, vy, col) => sparks.push({ x, y, vx, vy, age: 0, max: rand(1.1, 1.7), col, tw: Math.random() < 0.4 });
+        if (kind === 'peony') for (let i = 0; i < 54; i++) { const a = rand(0, 6.3), v = rand(40, 130); add(Math.cos(a) * v, Math.sin(a) * v, i % 2 ? c1 : c2); }
+        else if (kind === 'ring') { const tilt = rand(0.4, 1); for (let i = 0; i < 40; i++) { const a = (i / 40) * 6.283; add(Math.cos(a) * 115, Math.sin(a) * 115 * tilt, c1); } }
+        else { // a five-pointed star outline
+          const pts = [];
+          for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 0.45 : 1; pts.push([Math.cos(a) * r, Math.sin(a) * r]); }
+          for (let i = 0; i < 10; i++) for (let j = 0; j < 6; j++) {
+            const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % 10], k = j / 6;
+            add((ax + (bx - ax) * k) * 125, (ay + (by - ay) * k) * 125, c1);
+          }
+        }
+      };
+      return { frame(c, dt) {
+        if ((next -= dt) <= 0) {
+          const y = S.foot, top = rand(0.12, 0.42) * S.foot;
+          rockets.push({ x: rand(0.15, 0.85) * S.W, y, vx: rand(-18, 18), vy: -Math.sqrt(2 * 320 * Math.max(60, y - top)) });
+          next = rand(1.1, 2.6);
+        }
+        c.globalCompositeOperation = 'lighter';
+        for (let i = rockets.length - 1; i >= 0; i--) {
+          const r = rockets[i];
+          r.vy += 320 * dt; r.x += r.vx * dt; r.y += r.vy * dt;
+          sparks.push({ x: r.x, y: r.y, vx: rand(-8, 8), vy: rand(10, 30), age: 0, max: 0.45, col: '#ffe9c2', tw: false, small: true });
+          if (r.vy > -20) { burst(r.x, r.y); rockets.splice(i, 1); }
+        }
+        for (let i = sparks.length - 1; i >= 0; i--) {
+          const s = sparks[i];
+          s.age += dt;
+          if (s.age >= s.max) { sparks.splice(i, 1); continue; }
+          const drag = 1 - Math.min(1, 1.4 * dt);
+          s.vx *= drag; s.vy = s.vy * drag + 45 * dt;
+          s.x += s.vx * dt; s.y += s.vy * dt;
+          let a = Math.pow(1 - s.age / s.max, 1.3) * 0.8;
+          if (s.tw && s.age > s.max * 0.5 && Math.random() < 0.5) a *= 0.2; // crackle
+          c.globalAlpha = a; c.fillStyle = s.col;
+          c.beginPath(); c.arc(s.x, s.y, s.small ? 1.1 : 1.7, 0, 7); c.fill();
+        }
+        c.globalCompositeOperation = 'source-over';
+        c.globalAlpha = 1;
+      } };
+    },
+
+    // Halloween: bats flap across in wobbly paths, a spider lowers itself on a thread, and a ghost fades through
+    halloween() {
+      const newBat = (anywhere) => {
+        const dir = Math.random() < 0.5 ? 1 : -1;
+        return { dir, x: anywhere ? rand(0, S.W) : dir > 0 ? -30 : S.W + 30, by: rand(0.08, 0.6) * S.foot, v: rand(45, 80), ph: rand(0, 6.3), s: rand(32, 44) };
+      };
+      let bats = null, spider = null, ghost = null, nextSpider = 4, nextGhost = 7;
+      return { frame(c, dt, t) {
+        if (!bats) bats = Array.from({ length: 3 }, () => newBat(true));
+        c.fillStyle = '#9a6bff';
+        for (let i = 0; i < bats.length; i++) {
+          const b = bats[i];
+          b.x += b.dir * b.v * dt;
+          const y = b.by + Math.sin(t * 1.3 + b.ph) * 28 + Math.sin(t * 3.4 + b.ph * 2) * 9;
+          const flap = 0.45 + 0.55 * Math.abs(Math.sin(t * 9 + b.ph));
+          c.globalAlpha = 0.55;
+          icon(c, P_BAT, b.x, y, b.s, Math.sin(t * 2 + b.ph) * 0.15, 1, 1.5 * flap); // taller wings read better at this size
+          if (b.x < -40 || b.x > S.W + 40) bats[i] = newBat(false);
+        }
+        // the spider: down on its thread, a bob and a wiggle, then back up
+        if (!spider && (nextSpider -= dt) <= 0) spider = { x: rand(0.15, 0.85) * S.W, to: rand(0.16, 0.36) * S.foot, t: 0 };
+        if (spider) {
+          const sp = spider;
+          sp.t += dt;
+          let y;
+          if (sp.t < 2.4) { const k = sp.t / 2.4; y = sp.to * (1 - Math.pow(1 - k, 3)); }
+          else if (sp.t < 7.4) y = sp.to + Math.sin((sp.t - 2.4) * 2.2) * 5;
+          else { const k = Math.min(1, (sp.t - 7.4) / 1.7); y = sp.to * (1 - k * k); }
+          if (sp.t >= 9.1) { spider = null; nextSpider = rand(9, 15); }
+          else {
+            c.globalAlpha = 0.3; c.strokeStyle = '#fff1e6'; c.lineWidth = 0.8;
+            c.beginPath(); c.moveTo(sp.x, 0); c.lineTo(sp.x, y - 4); c.stroke();
+            c.globalAlpha = 1; c.fillStyle = c.strokeStyle = '#8a7a72'; c.lineWidth = 1.3; c.lineCap = 'round';
+            const wig = sp.t > 2.4 && sp.t < 7.4 ? Math.sin(sp.t * 14) * 1.2 : 0;
+            for (const side of [-1, 1]) for (let i = 0; i < 4; i++) {
+              c.beginPath();
+              c.moveTo(sp.x + side * 2, y + 3 + i * 1.2);
+              c.lineTo(sp.x + side * (7 + i * 0.6), y - 1 + i * 2.6 + (i % 2 ? wig : -wig));
+              c.lineTo(sp.x + side * (10 + i * 0.4), y + 5 + i * 2.8);
+              c.stroke();
+            }
+            c.beginPath(); c.arc(sp.x, y, 4.6, 0, 7); c.fill();
+            c.beginPath(); c.arc(sp.x, y + 6, 3, 0, 7); c.fill();
+          }
+        }
+        // the ghost: fades in, sways, drifts up a little and fades out
+        if (!ghost && (nextGhost -= dt) <= 0) ghost = { x: rand(0.15, 0.85) * S.W, y: rand(0.3, 0.75) * S.foot, age: 0, dur: 6.5 };
+        if (ghost) {
+          const g = ghost;
+          g.age += dt;
+          if (g.age >= g.dur) { ghost = null; nextGhost = rand(8, 13); }
+          else {
+            g.y -= 7 * dt;
+            c.globalAlpha = Math.pow(Math.sin(Math.PI * g.age / g.dur), 1.5) * 0.24;
+            c.fillStyle = '#fff1e6';
+            icon(c, P_GHOST, g.x + Math.sin(g.age * 1.3) * 16, g.y, 38, Math.sin(g.age * 1.3) * 0.12, 1, 1, 'evenodd');
+          }
+        }
+        c.globalAlpha = 1;
+      } };
+    },
+
+    // Thanksgiving: gusts of wind sweep leaves across the screen; they settle in a pile on the player bar,
+    // and the next gust kicks the pile back up
+    thanksgiving() {
+      const leaves = [];
+      const cols = ['#e8892b', '#c4561f', '#f2b45c', '#a8431a', '#d9a03c'];
+      let nextGust = 1.2;
+      return { frame(c, dt) {
+        if ((nextGust -= dt) <= 0) {
+          const n = Math.round(rand(8, 13));
+          for (let i = 0; i < n; i++) leaves.push({ st: 'fly', x: -rand(10, 160), y: rand(0.05, 0.6) * S.foot, vx: rand(240, 420), vy: rand(-30, 30),
+            rot: rand(0, 6.3), vr: rand(-5, 5), ph: rand(0, 6.3), vp: rand(4, 9), s: rand(14, 22), col: pick(cols), age: 0 });
+          for (const l of leaves) if (l.st === 'rest' && Math.random() < 0.7) { l.st = 'fly'; l.vx = rand(110, 220); l.vy = -rand(60, 150); l.vr = rand(-6, 6); }
+          nextGust = rand(6, 9);
+        }
+        let resting = 0;
+        for (let i = leaves.length - 1; i >= 0; i--) {
+          const l = leaves[i];
+          if (l.st === 'fly') {
+            l.vx *= 1 - Math.min(1, 0.55 * dt);
+            l.vy += 70 * dt; if (l.vy > 50) l.vy -= (l.vy - 50) * Math.min(1, 4 * dt);
+            l.ph += l.vp * dt; l.rot += l.vr * dt;
+            l.x += (l.vx + Math.sin(l.ph * 0.6) * 26) * dt; l.y += l.vy * dt;
+            if (l.y >= S.foot - l.s * 0.22) { l.st = 'rest'; l.y = S.foot - l.s * 0.22; l.rot = rand(-0.6, 0.6) + (Math.random() < 0.5 ? 0 : Math.PI); l.age = 0; }
+            if (l.x > S.W + 30) { leaves.splice(i, 1); continue; }
+          } else { resting++; l.age += dt; l.y = S.foot - l.s * 0.22; }
+          const fade = l.st === 'rest' && l.age > 40 ? Math.max(0, 1 - (l.age - 40) / 3) : 1;
+          if (fade <= 0) { leaves.splice(i, 1); continue; }
+          c.globalAlpha = 0.62 * fade; c.fillStyle = l.col;
+          icon(c, P_LEAF, l.x, l.y, l.s, l.rot, l.st === 'fly' ? Math.cos(l.ph) : 1, l.st === 'fly' ? 1 : 0.55);
+        }
+        // keep the pile small: the oldest leaves blow away first
+        if (resting > 18) { const old = leaves.find((l) => l.st === 'rest'); if (old) { old.st = 'fly'; old.vx = rand(80, 160); old.vy = -rand(40, 90); } }
+        c.globalAlpha = 1;
+      } };
+    },
+
+    // Christmas: a string of lights along the top that chase and twinkle, snow falling, and a drift of snow
+    // building up on top of the player bar
+    christmas() {
+      const bulbCols = ['#f0414f', '#3ccf7a', '#f2c94c', '#4a9dff', '#ff8ad8'];
+      let flakes = null, drift = null, driftW = 0;
+      const newFlake = (top) => ({ x: rand(0, S.W), y: top ? -10 : rand(-10, S.foot), r: rand(1, 2.4), vy: rand(16, 42), ph: rand(0, 6.3), rot: rand(0, 6.3), big: Math.random() < 0.14 });
+      return { frame(c, dt, t) {
+        if (!flakes) flakes = Array.from({ length: 46 }, () => newFlake(false));
+        if (!drift || driftW !== S.W) { driftW = S.W; drift = new Float32Array(Math.ceil(S.W / 6) + 2); }
+        // snow
+        c.fillStyle = '#f2fbf5';
+        for (const f of flakes) {
+          f.y += f.vy * dt; f.x += Math.sin(t * 0.8 + f.ph) * 12 * dt; f.rot += 0.4 * dt;
+          const bin = Math.max(0, Math.min(drift.length - 1, Math.round(f.x / 6)));
+          if (f.y >= S.foot - drift[bin]) {
+            drift[bin] = Math.min(7, drift[bin] + (f.big ? 2 : 1.4));
+            if (bin > 0) drift[bin - 1] = Math.min(7, drift[bin - 1] + 0.5);
+            if (bin < drift.length - 1) drift[bin + 1] = Math.min(7, drift[bin + 1] + 0.5);
+            Object.assign(f, newFlake(true));
+          }
+          c.globalAlpha = f.big ? 0.5 : 0.55;
+          if (f.big) icon(c, P_FLAKE, f.x, f.y, f.r * 5, f.rot);
+          else { c.beginPath(); c.arc(f.x, f.y, f.r, 0, 7); c.fill(); }
+        }
+        // the drift settles very slowly, so it never piles up forever
+        for (let i = 0; i < drift.length; i++) drift[i] = Math.max(0, drift[i] - 0.004 * dt);
+        c.globalAlpha = 0.6;
+        c.beginPath(); c.moveTo(16, S.foot + 3);
+        for (let i = 3; i < drift.length - 3; i++) {
+          const x = Math.min(S.W - 16, i * 6), h = (drift[i - 1] + drift[i] * 2 + drift[i + 1]) / 4;
+          c.lineTo(x, S.foot + 2 - h * Math.min(1, (x - 16) / 24, (S.W - 16 - x) / 24)); // tapers off at the ends
+        }
+        c.lineTo(S.W - 16, S.foot + 3); c.closePath(); c.fill();
+        // the lights: a sagging wire with bulbs; every 9 s they switch between a chase and a random twinkle
+        const y0 = S.top + 1, spans = Math.max(2, Math.round(S.W / 120)), span = S.W / spans;
+        const wire = (x) => y0 + 9 * Math.sin(Math.PI * ((x % span) / span));
+        c.globalAlpha = 0.35; c.strokeStyle = '#c9e6d4'; c.lineWidth = 1;
+        c.beginPath();
+        for (let x = 0; x <= S.W; x += 4) { if (x) c.lineTo(x, wire(x)); else c.moveTo(x, wire(x)); }
+        c.stroke();
+        const chase = Math.floor(t / 9) % 2 === 0;
+        const n = Math.floor(S.W / 26);
+        for (let i = 0; i < n; i++) {
+          const x = 13 + i * 26, y = wire(x), col = bulbCols[i % bulbCols.length];
+          const b = chase ? 0.5 + 0.5 * Math.sin(t * 2.6 - i * 0.9) : 0.5 + 0.5 * Math.sin(t * (1.3 + (i * 7 % 5) * 0.35) + i * 2.1);
+          c.globalCompositeOperation = 'lighter';
+          const gr = c.createRadialGradient(x, y + 6, 0, x, y + 6, 11);
+          gr.addColorStop(0, col); gr.addColorStop(1, 'rgba(0,0,0,0)');
+          c.globalAlpha = 0.35 * b; c.fillStyle = gr;
+          c.beginPath(); c.arc(x, y + 6, 11, 0, 7); c.fill();
+          c.globalCompositeOperation = 'source-over';
+          c.globalAlpha = 0.45 + 0.55 * b; c.fillStyle = col;
+          c.beginPath(); c.ellipse(x, y + 6.5, 2.7, 4, 0, 0, 7); c.fill();
+          c.globalAlpha = 0.6; c.fillStyle = '#5c6e64';
+          c.fillRect(x - 1.7, y + 0.6, 3.4, 2.4);
+        }
+        c.globalAlpha = 1;
+      } };
     }
-    document.body.appendChild(driftEl);
+  };
+
+  function fxMeasure() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1), W = window.innerWidth, H = window.innerHeight;
+    if (fxCanvas.width !== Math.round(W * dpr) || fxCanvas.height !== Math.round(H * dpr)) {
+      fxCanvas.width = Math.round(W * dpr); fxCanvas.height = Math.round(H * dpr);
+    }
+    S.W = W; S.H = H; S.dpr = dpr;
+    const f = document.querySelector('footer');
+    S.foot = f ? Math.round(f.getBoundingClientRect().top) : H;
+    const hd = document.querySelector('header');
+    S.top = hd ? Math.max(0, (parseFloat(getComputedStyle(hd).paddingTop) || 14) - 14) : 0; // the notch / status bar
   }
+  function startFx() {
+    if (fxRaf) { cancelAnimationFrame(fxRaf); fxRaf = 0; }
+    fx = null;
+    fxCtx.setTransform(1, 0, 0, 1, 0, 0);
+    fxCtx.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
+    const t = activeTheme;
+    if (!t || reduceMotion() || !FX[t.id]) { fxCanvas.classList.add('hidden'); return; }
+    fxCanvas.classList.remove('hidden');
+    fxMeasure();
+    fx = FX[t.id]();
+    fxLast = performance.now();
+    fxRaf = requestAnimationFrame(fxTick);
+  }
+  function fxTick(now) {
+    fxRaf = 0;
+    if (!fx) return;
+    fxRaf = requestAnimationFrame(fxTick);
+    const dt = Math.min(0.05, (now - fxLast) / 1000);
+    fxLast = now;
+    if (fullOpen || document.hidden) return; // nothing to see: hold still
+    fxTime += dt;
+    if (now - fxMeasuredAt > 400) { fxMeasuredAt = now; fxMeasure(); }
+    const c = fxCtx;
+    c.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+    c.clearRect(0, 0, S.W, S.H);
+    try { fx.frame(c, dt, fxTime); } catch { fx = null; c.clearRect(0, 0, S.W, S.H); } // a broken scene just goes away
+  }
+  window.addEventListener('resize', () => { if (fx) fxMeasure(); });
+
   // say hello once on the day a holiday theme turns on by itself
   function greetTheme() {
     if (themePref !== 'auto' || !activeTheme) return;
@@ -5344,7 +5817,7 @@
   };
   setInterval(themeCheck, 60 * 1000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) themeCheck(); });
-  if (window.matchMedia) { try { matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', paintDrift); } catch { /* ignore */ } }
+  if (window.matchMedia) { try { matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', startFx); } catch { /* ignore */ } }
 
   function themeLabel() {
     if (themePref === 'off') return 'Seasonal themes off';
