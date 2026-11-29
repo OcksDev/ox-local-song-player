@@ -190,6 +190,7 @@
     border-radius: 12px; padding: 14px; font: inherit; font-size: 15px; font-weight: 600; margin-bottom: 8px;
   }
   .plhead { padding: 0 6px 10px; }
+  .plhead .newpl { margin-bottom: 0; }
   .pinhead { flex: none; padding: 0 18px 4px; }
   .pinhead .back { background: none; border: 0; color: var(--accent); font: inherit; font-size: 15px; padding: 2px 0 4px; }
   .pinhead h2 { margin: 0; font-size: 24px; letter-spacing: -0.01em; overflow-wrap: anywhere; text-align: center; }
@@ -329,7 +330,7 @@
   }
   /* the circle that grows out of the "Updated to ..." message */
   .upd-ring { position: fixed; z-index: 29; border-radius: 50%; background: var(--accent); pointer-events: none; transform: scale(0); opacity: 0; }
-  @media (prefers-reduced-motion: no-preference) { .upd-ring { animation: updRing .8s both; } }
+  @media (prefers-reduced-motion: no-preference) { .upd-ring { animation: updRing .8s cubic-bezier(.2, .75, .3, 1) both; } }
   /* Wrapped: full-screen story slides */
   #wrapped { position: fixed; inset: 0; z-index: 40; color: #fff; background: #12062a; overflow: hidden; user-select: none; -webkit-user-select: none; }
   .wstage, .wslide { position: absolute; inset: 0; }
@@ -418,8 +419,8 @@
   @keyframes seekBump { from { opacity: .3; transform: scaleX(.92); } to { opacity: 1; transform: none; } }
   @keyframes playBounce { from { transform: scale(.35); } to { transform: none; } }
   @keyframes updRing {
-    0% { transform: scale(0); opacity: 1; animation-timing-function: cubic-bezier(.2, .75, .3, 1); }
-    55% { transform: scale(1); opacity: 1; animation-timing-function: ease-in; }
+    0% { transform: scale(0); opacity: .5; }
+    35% { opacity: .5; }
     100% { transform: scale(1); opacity: 0; }
   }
   @keyframes wRise { from { opacity: 0; transform: translateY(28px) scale(.94); } to { opacity: 1; transform: none; } }
@@ -476,7 +477,7 @@
   .fhead .fname { font-size: 13px; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .fhead .fsleep { font-size: 12px; color: var(--muted); margin-top: 1px; }
   .fhead .fspacer { width: 44px; flex: none; }
-  .fplayer { padding: 12px 22px 8px; flex: none; }
+  .fplayer { padding: 12px 22px 20px; flex: none; }
   .ftitle, .fhead .ftext { cursor: pointer; }
   .ftitle { font-size: 22px; font-weight: 700; text-align: center; overflow-wrap: anywhere; margin: 6px 0 14px; line-height: 1.25; max-height: 3.75em; overflow: hidden; }
   .fplayer .controls { margin-top: 14px; }
@@ -1304,11 +1305,11 @@
     toast('Deleted ' + plural(ids.length, 'song'));
   }
 
-  // icon button left of Sort: switches between compact and expanded song rows. The icon shows what a tap will switch to.
+  // icon button left of Sort: switches between compact and expanded song rows. The icon shows the current view.
   const ICON_DENSE = '<svg viewBox="0 0 24 24"><path d="M4 5h16v2H4zM4 9h16v2H4zM4 13h16v2H4zM4 17h16v2H4z"/></svg>';
   const ICON_SPACED = '<svg viewBox="0 0 24 24"><path d="M4 4h16v2.4H4zM4 8h10v2H4zM4 14h16v2.4H4zM4 18h10v2H4z"/></svg>';
   function paintCompactBtn(b) {
-    b.innerHTML = listCompact ? ICON_SPACED : ICON_DENSE;
+    b.innerHTML = listCompact ? ICON_DENSE : ICON_SPACED;
     b.setAttribute('aria-label', listCompact ? 'Expanded view' : 'Compact view');
   }
   function mkCompactBtn() {
@@ -1853,10 +1854,8 @@
     if (openPl === null) {
       const shownPl = playlists.filter((p) => matchesQuery(p.name));
       count.textContent = playlists.length ? countText(shownPl.length, playlists.length, 'playlist') : '';
-      const li = document.createElement('li');
-      li.style.display = 'block';
-      li.appendChild(mkBtn('newpl', '+ New playlist', null, openNewPlaylistMenu));
-      list.appendChild(li);
+      head.appendChild(mkBtn('newpl', '+ New playlist', null, openNewPlaylistMenu)); // above the count
+      head.classList.remove('hidden');
       if (!playlists.length) {
         empty.innerHTML = '<strong>No playlists yet.</strong><br>Make one here, then go to <strong>Songs</strong> and tap the <strong>+</strong> next to a song to add it.';
         empty.classList.remove('hidden');
@@ -2618,7 +2617,6 @@
     });
     const heard = rows.filter((r) => r.plays > 0).sort((a, b) => b.plays - a.plays || b.minutes - a.minutes || a.title.localeCompare(b.title));
     const fresh = heard.filter((r) => r.first >= W);
-    const stinker = rows.filter((r) => r.skips > 0).sort((a, b) => b.skips - a.skips || a.plays - b.plays)[0] || null;
     const byId = new Map(rows.map((r) => [r.id, r]));
     const pls = playlists.map((pl) => {
       let plays = 0;
@@ -2649,7 +2647,7 @@
         streak: best, activeDays: days.size
       };
     }
-    return { now, W, rows, heard, fresh, stinker, pls, rhythm, totalPlays, totalMin, estimated, anyHist };
+    return { now, W, rows, heard, fresh, pls, rhythm, totalPlays, totalMin, estimated, anyHist };
   }
 
   function openWrapped() {
@@ -2719,12 +2717,6 @@
         add(5, [rise(mk('div', 'wk', 'Fresh finds'), 0), rise(n, 1), rise(mk('div', 'wtitle', d.fresh.length === 1 ? 'new song you tried' : 'new songs you tried'), 2),
           rise(mk('div', 'wsub', 'Most played new find: ' + d.fresh[0].title + ' (' + plural(d.fresh[0].plays, 'listen') + ')'), 3)],
           () => countUp(n, d.fresh.length));
-      }
-      if (d.stinker) {
-        const s = d.stinker;
-        add(2, [rise(mk('div', 'wk', 'Potential stinker'), 0), rise(mk('div', 'wtitle big wsong', s.title), 1),
-          rise(mk('div', 'wsub', 'Skipped ' + plural(s.skips, 'time') + ' \u00b7 listened ' + plural(s.plays, 'time')), 2),
-          rise(mk('div', 'wsub', s.skips > s.plays ? 'You skip it more than you play it.' : 'Yet it stays in your library.'), 3)]);
       }
       if (d.rhythm) {
         const r = d.rhythm;
