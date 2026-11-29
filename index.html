@@ -218,8 +218,7 @@
     outline: none;
   }
   input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--text);
-    transform: scale(var(--ts, 1)); box-shadow: 0 0 0 calc(var(--tg, 0) * 7px) rgba(168, 107, 255, calc(var(--tg, 0) * .4)); }
-  input[type=range].rw { filter: drop-shadow(0 0 5px rgba(168, 107, 255, .75)); }
+    transform: scale(var(--ts, 1)); }
   .controls { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
   .controls button { background: none; border: 0; color: var(--text); width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; }
   .controls button svg { width: 24px; height: 24px; fill: currentColor; }
@@ -4510,9 +4509,7 @@
   let seekTweenGen = 0, seekTweening = false;
   function clearRewindFx() {
     for (const u of seekUIs) {
-      u.el.classList.remove('rw');
       u.el.style.removeProperty('--ts');
-      u.el.style.removeProperty('--tg');
       u.cur.style.transform = '';
       u.cur.style.transformOrigin = '';
     }
@@ -4522,15 +4519,14 @@
     const my = ++seekTweenGen;
     const p0 = Math.min(1, fromT / dur);
     const wind = Math.min(0.014, 1 - p0);              // the playhead nudges forward a hair first
-    const A = 90, Z = Math.min(560, 260 + p0 * 300), S = 520; // wind-up, whip, settle (ms)
+    const A = 55, Z = Math.min(340, 150 + p0 * 190), S = 330; // wind-up, whip, settle (ms)
     const t0 = performance.now();
     let landed = false;
     seekTweening = true;
-    for (const u of seekUIs) { u.el.classList.add('rw'); u.cur.style.transformOrigin = 'left center'; }
-    const fx = (ts, tg, cs) => {
+    for (const u of seekUIs) { u.cur.style.transformOrigin = 'left center'; }
+    const fx = (ts, cs) => {
       for (const u of seekUIs) {
         u.el.style.setProperty('--ts', ts.toFixed(3));
-        u.el.style.setProperty('--tg', tg.toFixed(3));
         u.cur.style.transform = 'scale(' + cs.toFixed(3) + ')';
       }
     };
@@ -4539,21 +4535,21 @@
       if (scrubbing) { seekTweening = false; clearRewindFx(); paintSeek(); return; }
       const t = now - t0;
       if (t < A + Z) {
-        let frac, ts, tg;
+        let frac, ts;
         if (t < A) {                                    // wind-up: squash back and lean forward
           const k = t / A, e = 1 - (1 - k) * (1 - k);
-          frac = p0 + wind * e; ts = 1 - 0.15 * e; tg = 0;
+          frac = p0 + wind * e; ts = 1 - 0.15 * e;
         } else {                                        // whip: fast out of the gate, easing into the start
           const k = (t - A) / Z, e = 1 - Math.pow(1 - k, 3.2);
           frac = (p0 + wind) * (1 - e);
-          ts = 0.85 + 0.75 * Math.min(1, k * 2.5); tg = Math.min(1, k * 3);
+          ts = 0.85 + 0.75 * Math.min(1, k * 2.5);
         }
         for (const u of seekUIs) {
           u.el.style.setProperty('--pct', frac * 100 + '%');
           u.el.value = frac * 1000;
           u.cur.textContent = fmtTime(frac * dur);
         }
-        fx(ts, tg, 1);
+        fx(ts, 1);
         requestAnimationFrame(step);
         return;
       }
@@ -4564,7 +4560,7 @@
       const s = (t - A - Z) / S;
       if (s >= 1) { clearRewindFx(); return; }
       // springy landing: the thumb overshoots and wobbles back, the halo fades, the time pops
-      fx(1 + 0.6 * Math.exp(-5 * s) * Math.cos(s * Math.PI * 2.6), Math.exp(-5 * s), 1 + 0.3 * Math.exp(-6 * s));
+      fx(1 + 0.6 * Math.exp(-6 * s) * Math.cos(s * Math.PI * 2.6), 1 + 0.3 * Math.exp(-7 * s));
       requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
