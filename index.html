@@ -321,6 +321,9 @@
   #sheet .done { margin-top: 12px; width: 100%; }
   html.gapfix { height: var(--full); overflow: hidden; }
   html.gapfix body { position: absolute; top: 0; left: 0; right: 0; bottom: auto; height: var(--full); }
+  .nowartist { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+  .fartist { font-size: 16px; color: var(--muted); text-align: center; margin: -8px 0 14px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  li:is([data-sid], [data-yt]) .meta { white-space: nowrap; text-overflow: ellipsis; }
   .from { font-size: 12px; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
   .act.more { font-size: 22px; line-height: 1; padding: 8px 14px; color: var(--muted); }
   li.plrow { display: block; position: relative; overflow: hidden; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
@@ -658,6 +661,7 @@
   <div class="nowarea" id="nowArea" role="button" tabindex="0" aria-label="Open full screen player">
     <div class="nowtext">
       <div class="now" id="now">Nothing playing...</div>
+      <div class="nowartist hidden" id="nowArtist"></div>
       <div class="from hidden" id="from"></div>
     </div>
     <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z"/></svg>
@@ -708,6 +712,7 @@
   </div>
   <div class="fplayer">
     <div class="ftitle" id="fTitle"></div>
+    <div class="fartist hidden" id="fArtist"></div>
     <div class="seek-row">
       <span class="time" id="fCur">0:00</span>
       <input type="range" id="fSeek" min="0" max="1000" value="0" aria-label="Seek">
@@ -829,15 +834,20 @@
 
   async function loadAll() {
     songs = await dbRun('songs', 'readonly', (s) => s.getAll());
-    // Renamed titles are kept in their own store. Re-saving a song record would rewrite its audio blob,
+    // Renamed titles and artist names are kept in their own store. Re-saving a song record would rewrite its audio blob,
     // which is what used to break playback after a rename.
     const metas = await dbRun('meta', 'readonly', (s) => s.getAll());
-    const titles = new Map(metas.map((m) => [m.id, m.title]));
+    const metaById = new Map(metas.map((m) => [m.id, m]));
     const pm = metas.find((m) => m.id === 'profile');
     profileName = pm && typeof pm.name === 'string' ? pm.name : '';
     const pp = metas.find((m) => m.id === 'profilePic');
     profilePic = pp && typeof pp.dataUrl === 'string' ? pp.dataUrl : '';
-    songs.forEach((s) => { if (titles.has(s.id)) s.title = titles.get(s.id); });
+    songs.forEach((s) => {
+      const m = metaById.get(s.id);
+      if (!m) return;
+      if (m.title) s.title = m.title;
+      if (m.artist) s.artist = m.artist;
+    });
     const st = await dbRun('stats', 'readonly', (s) => s.getAll());
     stats = new Map(st.map((x) => [x.id, x]));
     songs.sort((a, b) => songTitle(a).localeCompare(songTitle(b), undefined, { numeric: true, sensitivity: 'base' }));
@@ -849,6 +859,26 @@
   }
 
   const savePlaylist = (pl) => dbRun('playlists', 'readwrite', (s) => s.put(pl));
+
+  // A song's own record holds the audio, so title and artist live in the 'meta' store as { id, title, artist }.
+  // Only the keys in patch change; an empty value removes that key, and an empty record is deleted.
+  async function saveSongMeta(id, patch) {
+    const db = await dbReady;
+    return new Promise((resolve, reject) => {
+      const t = db.transaction('meta', 'readwrite');
+      const os = t.objectStore('meta');
+      const g = os.get(id);
+      g.onsuccess = () => {
+        const rec = Object.assign({ id }, g.result || {}, patch);
+        if (!rec.title) delete rec.title;
+        if (!rec.artist) delete rec.artist;
+        if (rec.title || rec.artist) os.put(rec); else os.delete(id);
+      };
+      t.oncomplete = () => resolve();
+      t.onerror = () => reject(t.error);
+      t.onabort = () => reject(t.error);
+    });
+  }
 
   // ---------- listening stats ----------
   const statOf = (id) => stats.get(id) || { id, plays: 0, skips: 0, lastPlayed: 0, firstPlayed: 0, dur: 0, time: 0 };
@@ -1241,7 +1271,7 @@
   const curPl = () => (tab === 'playlists' && openPl !== null) ? (playlists.find((p) => p.id === openPl) || null) : null;
   // ids of the list on screen, in its display order
   const scopeIds = () => { const pl = curPl(); return pl ? plIds(pl) : libIds(); };
-  const shownScopeIds = () => scopeIds().filter((id) => matchesQuery(songTitle(songById(id))));
+  const shownScopeIds = () => scopeIds().filter((id) => matchesQuery(songSearchText(songById(id))));
   const selIds = () => scopeIds().filter((id) => selected.has(id)); // includes selected songs a search is hiding
 
   function enterSelect(id) {
@@ -1522,6 +1552,10 @@
   // ---------- helpers ----------
   const cleanName = (n) => n.replace(/\.[^.]+$/, '');
   const songTitle = (x) => x.title || cleanName(x.name);
+  const songArtist = (x) => (x && x.artist) || '';
+  const cleanArtist = (a) => (typeof a === 'string' ? a.replace(/\s+/g, ' ').trim().slice(0, 200) : '');
+  // what the search box looks at: the title and the artist
+  const songSearchText = (s) => songTitle(s) + ' ' + songArtist(s);
   const fmtTime = (t) => {
     if (!isFinite(t)) return '0:00';
     const m = Math.floor(t / 60), s = Math.floor(t % 60);
@@ -1715,6 +1749,24 @@
     .sort((a, b) => statOf(b).plays - statOf(a).plays || timeOf(b) - timeOf(a));
   const byRecent = (ids) => ids.filter((id) => statOf(id).lastPlayed > 0)
     .sort((a, b) => statOf(b).lastPlayed - statOf(a).lastPlayed);
+  // Songs are grouped by artist name, ignoring capitals, accents and extra spaces.
+  const artistKey = (n) => norm(n).replace(/\s+/g, ' ').trim();
+  function artistGroups() {
+    const g = new Map();
+    songs.forEach((s) => {
+      const a = songArtist(s);
+      const k = a ? artistKey(a) : '';
+      if (!k) return;
+      let e = g.get(k);
+      if (!e) { e = { key: k, name: a, ids: [], plays: 0, time: 0 }; g.set(k, e); }
+      e.ids.push(s.id);
+      e.plays += statOf(s.id).plays || 0;
+      e.time += timeOf(s.id);
+    });
+    return [...g.values()];
+  }
+  const rankedArtists = () => artistGroups().filter((a) => a.plays > 0)
+    .sort((a, b) => b.plays - a.plays || b.time - a.time || a.name.localeCompare(b.name));
   function backButton(panel, back) {
     if (!back) return sheetCancel(panel, 'Done');
     const b = document.createElement('button');
@@ -1736,6 +1788,7 @@
       [fmtLong(timeOf(id)), 'listened'],
       [st.dur ? fmtTime(st.dur) : '—', 'length']
     ]);
+    if (songArtist(s)) statRow(panel, 'Artist', songArtist(s), () => openArtistStats(songArtist(s), () => openSongStats(id, back)));
     statSec(panel, 'Listening');
     statRow(panel, 'Last heard', when(st.lastPlayed));
     statRow(panel, 'First heard', when(st.firstPlayed));
@@ -1754,6 +1807,42 @@
       const t = addedMap(p)[id];
       statRow(panel, p.name, t ? { v: 'Added ' + ago(t), small: fmtDate(t) } : 'Added a while ago', () => openPlaylistStats(p, () => openSongStats(id, back)));
     });
+    backButton(panel, back);
+    showSheet();
+  }
+
+  function openArtistStats(name, back) {
+    const key = artistKey(name);
+    const all = artistGroups();
+    const grp = all.find((g) => g.key === key);
+    if (!grp) return;
+    const ids = grp.ids;
+    const panel = statsPanel(grp.name);
+    const self = () => openArtistStats(name, back);
+    const plays = grp.plays, time = grp.time;
+    const heard = ids.filter((id) => statOf(id).plays > 0).length;
+    statHero(panel, [
+      [String(ids.length), ids.length === 1 ? 'song' : 'songs'],
+      [String(plays), plays === 1 ? 'listen' : 'listens'],
+      [fmtLong(time), 'listened']
+    ]);
+    statSec(panel, 'Overview');
+    statRow(panel, 'Total length', sumKnownLength(ids));
+    statRow(panel, 'Songs heard at least once', heard + ' of ' + ids.length + ' (' + Math.round(heard / ids.length * 100) + '%)');
+    statRow(panel, 'Average listens per song', (plays / ids.length).toFixed(1));
+    const rank = rankedArtists().findIndex((a) => a.key === key);
+    statRow(panel, 'Rank among artists', rank >= 0 ? '#' + (rank + 1) + ' of ' + all.length : 'Not ranked yet');
+    const totalPlays = songs.reduce((n, x) => n + (statOf(x.id).plays || 0), 0);
+    if (plays && totalPlays) statRow(panel, 'Share of all listens', Math.max(1, Math.round(plays / totalPlays * 100)) + '%');
+    const recent = byRecent(ids);
+    statRow(panel, 'Last song heard', recent.length ? { v: ago(statOf(recent[0]).lastPlayed), small: songTitle(songById(recent[0])) } : 'Never');
+    const firsts = ids.map((id) => statOf(id).firstPlayed).filter(Boolean);
+    if (firsts.length) statRow(panel, 'First heard', when(Math.min(...firsts)));
+    statRow(panel, 'Storage', fmtSize(ids.reduce((n, id) => n + (songById(id).size || 0), 0)));
+    songList(panel, 'Most listened', byPlays(ids).slice(0, 5), (id) => plural(statOf(id).plays, 'listen'), self, 'No listens yet');
+    songList(panel, 'Recently heard', recent.slice(0, 5), (id) => ago(statOf(id).lastPlayed), self, 'No listens yet');
+    const never = ids.filter((id) => !statOf(id).plays);
+    if (never.length) songList(panel, 'Never listened (' + never.length + ')', never.slice(0, 5), () => '', self);
     backButton(panel, back);
     showSheet();
   }
@@ -1808,6 +1897,8 @@
     ]);
     statSec(panel, 'Library');
     statRow(panel, 'Songs', String(songs.length));
+    const artistCount = artistGroups().length;
+    if (artistCount) statRow(panel, 'Artists', String(artistCount));
     statRow(panel, 'Playlists', String(playlists.length));
     statRow(panel, 'Total length', sumKnownLength(ids));
     statRow(panel, 'Storage used by songs', fmtSize(songs.reduce((n, s) => n + (s.size || 0), 0)));
@@ -1824,6 +1915,12 @@
     const recent = byRecent(ids);
     statRow(panel, 'Last heard', recent.length ? { v: ago(statOf(recent[0]).lastPlayed), small: songTitle(songById(recent[0])) } : 'Never');
     songList(panel, 'Top songs', byPlays(ids).slice(0, 10), (id) => ({ v: plural(statOf(id).plays, 'listen'), small: fmtLong(timeOf(id)) }), null, 'No listens yet');
+    if (artistCount) {
+      statSec(panel, 'Top artists');
+      const topA = rankedArtists().slice(0, 5);
+      if (!topA.length) statRow(panel, 'No listens yet', '');
+      topA.forEach((a, i) => statRow(panel, (i + 1) + '. ' + a.name, { v: plural(a.plays, 'listen'), small: fmtLong(a.time) }, () => openArtistStats(a.name, null)));
+    }
     songList(panel, 'Most time listened', ids.filter((id) => timeOf(id) >= 1).sort((a, b) => timeOf(b) - timeOf(a)).slice(0, 5), (id) => fmtLong(timeOf(id)), null, 'No listening time yet');
     songList(panel, 'Recently heard', recent.slice(0, 5), (id) => ago(statOf(id).lastPlayed), null, 'No listens yet');
     // playlists ranked by the listens of the songs in them
@@ -1968,7 +2065,7 @@
     if (tab === 'profile') { renderProfile(); return; }
 
     if (tab === 'songs') {
-      const shown = libIds().map((id) => songById(id)).filter((s) => matchesQuery(songTitle(s)));
+      const shown = libIds().map((id) => songById(id)).filter((s) => matchesQuery(songSearchText(s)));
       count.textContent = songs.length ? countText(shown.length, songs.length, 'song') : '';
       if (songs.length) {
         pin.classList.remove('hidden');
@@ -1999,7 +2096,8 @@
           sid: s.id,
           check: selMode ? selected.has(s.id) : undefined,
           title: songTitle(s),
-          meta: (() => { const hint = sortMetaBy(libSort, s.id, s.added); return hint ? fmtSize(s.size) + ' \u00b7 ' + hint : fmtSize(s.size); })(),
+          // expanded view only: the artist first, then the size and any sort detail
+          meta: (() => { const hint = sortMetaBy(libSort, s.id, s.added); return [songArtist(s), fmtSize(s.size), hint].filter(Boolean).join(' \u00b7 '); })(),
           current: s.id === curId,
           onPick: selMode ? (e) => toggleSel(s.id, e.currentTarget.closest('li')) : () => startQueue(shown.map((x) => x.id), filtering() ? 'Search results' : 'Library', null, s.id),
           actions: selMode ? [] : [
@@ -2054,7 +2152,7 @@
 
     const pl = playlists.find((p) => p.id === openPl);
     const ids = plIds(pl);
-    const shownIds = ids.filter((id) => matchesQuery(songTitle(songById(id))));
+    const shownIds = ids.filter((id) => matchesQuery(songSearchText(songById(id))));
     count.textContent = countText(shownIds.length, ids.length, 'song');
     pin.classList.remove('hidden');
     const back = mkBtn('back', '\u2039 Playlists', null, () => { openPl = null; render(); });
@@ -2148,7 +2246,7 @@
     t.className = 'title';
     t.textContent = songTitle(s);
     pick.appendChild(t);
-    const metaText = sortMeta(pl, id);
+    const metaText = [songArtist(s), sortMeta(pl, id)].filter(Boolean).join(' \u00b7 ');
     if (metaText) { const m = document.createElement('span'); m.className = 'meta'; m.textContent = metaText; pick.appendChild(m); }
     pick.addEventListener('click', () => { if (selMode) toggleSel(id, li); else startQueue(queueIds, pl.name, pl.id, id); });
     const more = mkBtn('act more', '\u22ef', 'More options for ' + songTitle(s), () => openSongMenu(id));
@@ -2358,6 +2456,7 @@
     }
     opt('Stats', () => afterSheet(() => openSongStats(s.id)));
     opt('Rename', () => renameSong(s));
+    opt(songArtist(s) ? 'Edit artist' : 'Add artist', () => editArtist(s));
     opt('Delete', () => removeSong(s), true);
     sheetCancel(panel, 'Cancel');
     showSheet();
@@ -2422,10 +2521,23 @@
   async function renameSong(s) {
     const name = (prompt('Rename song', songTitle(s)) || '').trim();
     if (!name || name === songTitle(s)) return;
-    await dbRun('meta', 'readwrite', (st) => st.put({ id: s.id, title: name }));
+    await saveSongMeta(s.id, { title: name });
     s.title = name;
     if (s.id === curId) { $('#now').textContent = name; setSessionMeta(s); }
     await loadAll();
+  }
+
+  // an empty answer removes the artist
+  async function editArtist(s) {
+    const ans = prompt('Artist', songArtist(s));
+    if (ans === null) return;
+    const name = cleanArtist(ans);
+    if (name === songArtist(s)) return;
+    await saveSongMeta(s.id, { artist: name });
+    s.artist = name || undefined;
+    if (s.id === curId) setSessionMeta(s);
+    await loadAll();
+    toast(name ? 'Artist set to ' + name : 'Artist removed');
   }
 
   // The player bar changes shape when playback starts or is cleared. Going idle leaves a copy of the old bar
@@ -2463,7 +2575,7 @@
     const holder = now.parentNode;
     const sr = document.querySelector('footer .seek-row'), pb = $('#playBtn');
     const cls = ['chg-next', 'chg-prev', 'chg-new'];
-    const targets = fullOpen ? [now, $('#fTitle')] : [now];
+    const targets = fullOpen ? [now, $('#fTitle'), $('#nowArtist'), $('#fArtist')] : [now, $('#nowArtist')];
     holder.querySelectorAll('.now-ghost').forEach((g) => g.remove());
     const ghost = document.createElement('div');
     ghost.className = 'now now-ghost out-' + kind;
@@ -2487,6 +2599,11 @@
     $('#nowArea').classList.toggle('active', curId !== null);
     const ft = document.querySelector('footer');
     if (ft.classList.contains('idle') !== (curId === null)) animateFooter(ft, curId === null);
+    const cs = curId !== null ? songById(curId) : null;
+    const art = cs ? songArtist(cs) : '';
+    const na = $('#nowArtist');
+    na.textContent = art;
+    na.classList.toggle('hidden', !art);
     const el = $('#from');
     const parts = [];
     if (queuePlId !== null && curId !== null) parts.push('Playlist: ' + queueName);
@@ -2750,6 +2867,7 @@
     panel.appendChild(h);
     sheetOpt(panel, 'Wrapped: your last year', () => { closeSheet(); afterSheet(openWrapped); });
     sheetOpt(panel, sleep ? 'Sleep timer (on)\u2026' : 'Sleep timer\u2026', () => { closeSheet(); afterSheet(openSleepMenu); });
+    sheetOpt(panel, 'Read artists from song files', () => { closeSheet(); readArtistsFromFiles(); });
     sheetOpt(panel, 'Export library & playlists', () => { closeSheet(); exportLibrary(); });
     sheetOpt(panel, 'Import library & playlists', () => {
       closeSheet();
@@ -2759,6 +2877,192 @@
     sheetOpt(panel, 'Settings\u2026', () => { closeSheet(); afterSheet(openSettingsMenu); });
     sheetCancel(panel, 'Cancel');
     showSheet();
+  }
+
+  // ---------- artist names from the audio files ----------
+  // Reads the artist tag inside an mp3 (ID3v2 / ID3v1), m4a/mp4 or flac file, so songs arrive with their artist filled in.
+  // Only small slices of the file are read, and anything unexpected just gives back an empty name.
+  // TAGS_BEGIN
+  const tagAscii = (b, o, n) => { let t = ''; for (let i = 0; i < n && o + i < b.length; i++) t += String.fromCharCode(b[o + i]); return t; };
+  const tagU32 = (b, o) => ((b[o] * 16777216) + (b[o + 1] << 16) + (b[o + 2] << 8) + b[o + 3]);
+  const tagSync = (b, o) => (b[o] << 21) | (b[o + 1] << 14) | (b[o + 2] << 7) | b[o + 3];
+  const tagUtf8 = (b) => new TextDecoder('utf-8').decode(b);
+  // text with an unknown encoding: UTF-8 when it is valid UTF-8, otherwise Latin-1
+  const tagGuess = (b) => { try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { return new TextDecoder('iso-8859-1').decode(b); } };
+  const tagJoin = (txt) => txt.split('\0').map((x) => x.trim()).filter(Boolean).join(', ');
+
+  function id3Text(body) {
+    if (!body.length) return '';
+    const enc = body[0], data = body.slice(1);
+    let txt;
+    if (enc === 1) {
+      if (data[0] === 0xff && data[1] === 0xfe) txt = new TextDecoder('utf-16le').decode(data.slice(2));
+      else if (data[0] === 0xfe && data[1] === 0xff) txt = new TextDecoder('utf-16be').decode(data.slice(2));
+      else txt = new TextDecoder('utf-16le').decode(data);
+    } else if (enc === 2) txt = new TextDecoder('utf-16be').decode(data);
+    else if (enc === 3) txt = tagUtf8(data);
+    else txt = tagGuess(data);
+    return tagJoin(txt);
+  }
+
+  async function id3v2Artist(rd, head) {
+    const ver = head[3];
+    if (ver < 2 || ver > 4) return '';
+    const end = 10 + tagSync(head, 6);
+    let pos = 10;
+    if ((head[5] & 0x40) && ver >= 3) { // extended header: skip it
+      const eh = await rd(10, 4);
+      pos += ver === 4 ? tagSync(eh, 0) : tagU32(eh, 0) + 4;
+    }
+    const hLen = ver === 2 ? 6 : 10;
+    const want = ver === 2 ? ['TP1', 'TP2'] : ['TPE1', 'TPE2']; // the artist, then the album artist as a fallback
+    const found = {};
+    for (let n = 0; n < 400 && pos + hLen <= end; n++) {
+      const fh = await rd(pos, hLen);
+      if (fh.length < hLen || fh[0] === 0) break; // padding
+      const id = tagAscii(fh, 0, ver === 2 ? 3 : 4);
+      const size = ver === 2 ? (fh[3] << 16) | (fh[4] << 8) | fh[5] : ver === 3 ? tagU32(fh, 4) : tagSync(fh, 4);
+      if (size <= 0 || pos + hLen + size > end) break;
+      if (want.includes(id)) {
+        let body = await rd(pos + hLen, Math.min(size, 4096));
+        if (ver === 4 && (fh[9] & 1)) body = body.slice(4); // data length indicator
+        found[id] = id3Text(body);
+        if (id === want[0] && found[id]) break;
+      }
+      pos += hLen + size;
+    }
+    return found[want[0]] || found[want[1]] || '';
+  }
+
+  async function id3v1Artist(rd, size) {
+    if (size < 128) return '';
+    const t = await rd(size - 128, 128);
+    if (tagAscii(t, 0, 3) !== 'TAG') return '';
+    return tagJoin(new TextDecoder('iso-8859-1').decode(t.slice(33, 63)).replace(/\0.*$/s, ''));
+  }
+
+  async function flacArtist(rd, size) {
+    let pos = 4;
+    for (let i = 0; i < 64 && pos + 4 <= size; i++) {
+      const h = await rd(pos, 4);
+      const last = h[0] & 0x80, type = h[0] & 0x7f, len = (h[1] << 16) | (h[2] << 8) | h[3];
+      if (type === 4) { // Vorbis comments
+        if (len > 1048576) return '';
+        const b = await rd(pos + 4, len);
+        const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+        let o = 4 + dv.getUint32(0, true);
+        const n = dv.getUint32(o, true);
+        o += 4;
+        const art = [], aa = [];
+        for (let k = 0; k < n && o + 4 <= b.length; k++) {
+          const l = dv.getUint32(o, true);
+          o += 4;
+          const line = tagUtf8(b.slice(o, o + l));
+          o += l;
+          const eq = line.indexOf('=');
+          if (eq < 1) continue;
+          const key = line.slice(0, eq).toUpperCase(), val = line.slice(eq + 1).trim();
+          if (key === 'ARTIST') art.push(val); else if (key === 'ALBUMARTIST') aa.push(val);
+        }
+        return tagJoin((art.length ? art : aa).join('\0'));
+      }
+      if (last) break;
+      pos += 4 + len;
+    }
+    return '';
+  }
+
+  // inside the 'moov' box: moov > udta > meta > ilst > (c)ART > data
+  function mp4Find(b, s, e) {
+    let art = '', aa = '';
+    while (s + 8 <= e) {
+      const sz = tagU32(b, s), t = tagAscii(b, s + 4, 4);
+      if (sz < 8 || s + sz > e) break;
+      if (t === 'udta' || t === 'ilst' || t === 'meta') {
+        const r = mp4Find(b, s + (t === 'meta' ? 12 : 8), s + sz); // 'meta' starts with 4 bytes of version and flags
+        art = art || r.art; aa = aa || r.aa;
+      } else if (t === '©ART' || t === 'aART') {
+        const ds = s + 8, dsz = tagU32(b, ds);
+        if (dsz >= 16 && ds + dsz <= s + sz && tagAscii(b, ds + 4, 4) === 'data') {
+          const txt = tagJoin(tagUtf8(b.slice(ds + 16, ds + dsz)));
+          if (t === 'aART') aa = aa || txt; else art = art || txt;
+        }
+      }
+      s += sz;
+    }
+    return { art, aa };
+  }
+  async function mp4Artist(rd, size) {
+    let pos = 0;
+    for (let i = 0; i < 64 && pos + 8 <= size; i++) {
+      const h = await rd(pos, 16);
+      let sz = tagU32(h, 0), hdr = 8;
+      const type = tagAscii(h, 4, 4);
+      if (sz === 1) { sz = tagU32(h, 8) * 4294967296 + tagU32(h, 12); hdr = 16; } else if (sz === 0) sz = size - pos;
+      if (sz < hdr) return '';
+      if (type === 'moov') {
+        if (sz > 16 * 1048576) return '';
+        const body = await rd(pos + hdr, sz - hdr);
+        const r = mp4Find(body, 0, body.length);
+        return r.art || r.aa;
+      }
+      pos += sz;
+    }
+    return '';
+  }
+
+  async function readArtistTag(blob) {
+    try {
+      const rd = async (off, len) => new Uint8Array(await blob.slice(off, off + len).arrayBuffer());
+      const head = await rd(0, 12);
+      let a = '';
+      if (tagAscii(head, 0, 3) === 'ID3') a = await id3v2Artist(rd, head);
+      else if (tagAscii(head, 0, 4) === 'fLaC') a = await flacArtist(rd, blob.size);
+      else if (tagAscii(head, 4, 4) === 'ftyp') a = await mp4Artist(rd, blob.size);
+      if (!a && tagAscii(head, 0, 4) !== 'fLaC' && tagAscii(head, 4, 4) !== 'ftyp') a = await id3v1Artist(rd, blob.size);
+      return cleanArtist(a);
+    } catch { return ''; }
+  }
+  // TAGS_END
+
+  // Fills in the artist of every song that has none yet from the tags inside its file. Never replaces a name.
+  async function scanArtists(onProgress) {
+    const todo = songs.filter((s) => !s.artist);
+    let found = 0;
+    for (let i = 0; i < todo.length; i++) {
+      const s = todo[i];
+      if (onProgress) onProgress(i + 1, todo.length);
+      if ((await songBlobState(s)) !== 'ok') continue;
+      const a = await readArtistTag(s.blob);
+      if (!a) continue;
+      try { await saveSongMeta(s.id, { artist: a }); found++; } catch { /* ignore */ }
+    }
+    if (found) await loadAll();
+    return { found, checked: todo.length };
+  }
+  let artistScanBusy = false;
+  async function readArtistsFromFiles() {
+    if (artistScanBusy) { toast('Please wait, still working...'); return; }
+    if (!songs.length) { toast('No songs yet'); return; }
+    artistScanBusy = true;
+    try {
+      toast('Reading artists...', { progress: true });
+      const r = await scanArtists((i, n) => { if (i % 10 === 0 || i === n) toast('Reading artist ' + i + ' of ' + n + '...', { progress: true }); });
+      toast(r.found ? 'Found artists for ' + plural(r.found, 'song') : r.checked ? 'No artist names found in your song files' : 'Every song already has an artist');
+    } catch { toast('Could not read the artists'); } finally { artistScanBusy = false; }
+  }
+  // One time only, when this version first opens a library that already has songs.
+  async function autoScanArtists() {
+    let done = false;
+    try { done = localStorage.getItem('oxlsp-artist-scan') === '1'; } catch { /* ignore */ }
+    if (done || artistScanBusy) return;
+    if (!songs.length) { try { localStorage.setItem('oxlsp-artist-scan', '1'); } catch { /* ignore */ } return; }
+    artistScanBusy = true;
+    try {
+      const r = await scanArtists();
+      try { localStorage.setItem('oxlsp-artist-scan', '1'); } catch { /* ignore */ }
+      if (r.found) toast('Found artists for ' + plural(r.found, 'song'));
+    } catch { /* try again next time */ } finally { artistScanBusy = false; }
   }
 
   // ---------- Wrapped: a look back at the last 12 months ----------
@@ -2793,10 +3097,20 @@
       (st.hist || []).forEach((t) => { if (t >= W) ts.push(t); });
       const minutes = st.plays ? (timeOf(s.id) * (pw.n / st.plays)) / 60 : 0;
       totalPlays += pw.n; totalMin += minutes;
-      return { id: s.id, title: songTitle(s), plays: pw.n, skips: skipsIn(st, W), minutes, first: st.firstPlayed || 0 };
+      return { id: s.id, title: songTitle(s), artist: songArtist(s), plays: pw.n, skips: skipsIn(st, W), minutes, first: st.firstPlayed || 0 };
     });
     const heard = rows.filter((r) => r.plays > 0).sort((a, b) => b.plays - a.plays || b.minutes - a.minutes || a.title.localeCompare(b.title));
     const fresh = heard.filter((r) => r.first >= W);
+    // artists ranked by their songs' listens in the last 12 months
+    const am = new Map();
+    heard.forEach((r) => {
+      const k = r.artist ? artistKey(r.artist) : '';
+      if (!k) return;
+      let e = am.get(k);
+      if (!e) { e = { name: r.artist, plays: 0, minutes: 0, songs: 0 }; am.set(k, e); }
+      e.plays += r.plays; e.minutes += r.minutes; e.songs++;
+    });
+    const artists = [...am.values()].sort((a, b) => b.plays - a.plays || b.minutes - a.minutes || a.name.localeCompare(b.name));
     const byId = new Map(rows.map((r) => [r.id, r]));
     const pls = playlists.map((pl) => {
       let plays = 0;
@@ -2827,7 +3141,7 @@
         streak: best, activeDays: days.size
       };
     }
-    return { now, W, rows, heard, fresh, pls, rhythm, totalPlays, totalMin, estimated, anyHist };
+    return { now, W, rows, heard, fresh, artists, pls, rhythm, totalPlays, totalMin, estimated, anyHist };
   }
 
   function openWrapped() {
@@ -2887,6 +3201,16 @@
       if (d.heard.length > 1) {
         add(3, [rise(mk('div', 'wk', 'Your top songs'), 0),
           rows(d.heard.slice(0, 5).map((r) => ({ name: r.title, num: plural(r.plays, 'listen') })))]);
+      }
+      if (d.artists.length) {
+        const ta = d.artists[0];
+        add(5, [rise(mk('div', 'wk', 'Your #1 artist'), 0), rise(mk('div', 'wtitle big wsong', ta.name), 1),
+          rise(mk('div', 'wsub', plural(ta.plays, 'listen') + ' \u00b7 ' + fmtN(Math.round(ta.minutes)) + ' min'), 2),
+          rise(mk('div', 'wsub', plural(ta.songs, 'song') + ' heard'), 3)]);
+      }
+      if (d.artists.length > 1) {
+        add(1, [rise(mk('div', 'wk', 'Your top artists'), 0),
+          rows(d.artists.slice(0, 5).map((a) => ({ name: a.name, num: plural(a.plays, 'listen') })))]);
       }
       if (d.pls.length) {
         add(4, [rise(mk('div', 'wk', 'Your top playlists'), 0),
@@ -3075,6 +3399,7 @@
       songs: d.heard.length,
       top: d.heard.slice(0, 5).map((r) => ({ title: r.title, plays: r.plays })),
       pills: [
+        d.artists[0] ? 'Top artist: ' + d.artists[0].name : '',
         d.pls[0] ? 'Top playlist: ' + d.pls[0].name : '',
         d.rhythm ? d.rhythm.persona : '',
         d.rhythm && d.rhythm.streak > 1 ? plural(d.rhythm.streak, 'day') + ' streak' : '',
@@ -3420,7 +3745,7 @@
         songs: good.map((s) => {
           const st = statOf(s.id);
           return {
-            id: s.id, name: s.name, title: s.title || null, type: s.type || s.blob.type || 'audio/mpeg', size: s.blob.size, added: s.added || null,
+            id: s.id, name: s.name, title: s.title || null, artist: s.artist || undefined, type: s.type || s.blob.type || 'audio/mpeg', size: s.blob.size, added: s.added || null,
             plays: st.plays || 0, skips: st.skips || 0, lastPlayed: st.lastPlayed || null, firstPlayed: st.firstPlayed || null, dur: st.dur || null,
             listenTime: Math.round(timeOf(s.id)) || 0,
             hist: st.hist && st.hist.length ? st.hist : undefined, shist: st.shist && st.shist.length ? st.shist : undefined
@@ -3520,6 +3845,9 @@
           await mergeStat(dup.id, m);
           // an already-imported song that got damaged gets its audio replaced from this backup
           const ds = songById(dup.id);
+          // a song that has no artist yet picks it up from the backup
+          const impArt = cleanArtist(m.artist);
+          if (impArt && ds && !ds.artist) { try { await saveSongMeta(dup.id, { artist: impArt }); } catch { /* ignore */ } }
           if (ds && (await songBlobState(ds)) !== 'ok') {
             try {
               const blob = await ownedBlob(file.slice(start, start + m.size), ds.type || m.type || 'audio/mpeg');
@@ -3533,7 +3861,9 @@
           const type = m.type || 'audio/mpeg';
           const blob = await ownedBlob(file.slice(start, start + m.size), type);
           const id = await dbRun('songs', 'readwrite', (st) => st.add({ name: m.name, size: m.size, type, blob, added: m.added || Date.now() }));
-          if (m.title) await dbRun('meta', 'readwrite', (st) => st.put({ id, title: m.title }));
+          // the backup's artist, or (for backups made before artists existed) the one inside the audio file
+          const art = cleanArtist(m.artist) || await readArtistTag(blob);
+          if (m.title || art) await saveSongMeta(id, { title: m.title || undefined, artist: art || undefined });
           await mergeStat(id, m);
           idMap.set(m.id, id);
           known.push({ id, name: m.name, size: m.size });
@@ -4194,6 +4524,8 @@
     const s = curId !== null ? songById(curId) : null;
     if (!s) { closeFull(); return; }
     $('#fTitle').textContent = songTitle(s);
+    $('#fArtist').textContent = songArtist(s);
+    $('#fArtist').classList.toggle('hidden', !songArtist(s));
     $('#fFrom').textContent = queueName + (shuffleMode === 2 ? ' \u00b7 Weighted shuffle' : shuffle ? ' \u00b7 Shuffled' : '');
     if (fullDragging) return;
     const list = $('#fList');
@@ -4934,6 +5266,8 @@
       try {
         const blob = await ownedBlob(f, type); // the song's own copy of the bytes, not a link to the picked file
         const id = await dbRun('songs', 'readwrite', (st) => st.add({ name: f.name, size: f.size, type, blob, added: Date.now() }));
+        const art = await readArtistTag(blob); // the artist written inside the file, if any
+        if (art) { try { await saveSongMeta(id, { artist: art }); } catch { /* ignore */ } }
         ids.push(id);
         added++;
       } catch (err) {
@@ -5235,7 +5569,7 @@
     if (!('mediaSession' in navigator)) return;
     navigator.mediaSession.metadata = new MediaMetadata({
       title: songTitle(s),
-      artist: queuePlId !== null ? queueName : 'OXLSP',
+      artist: songArtist(s) || (queuePlId !== null ? queueName : 'OXLSP'),
       album: queueName,
       artwork: (queuePlId !== null && covers.has(queuePlId))
         ? [{ src: covers.get(queuePlId), sizes: '512x512', type: 'image/jpeg' }]
@@ -6425,7 +6759,7 @@
     panel.appendChild(back);
   }
 
-  loadAll().then(() => { libraryLoaded = true; return repairSongs(); }).catch(() => toast('Could not open storage'));
+  loadAll().then(() => { libraryLoaded = true; return repairSongs(); }).then(() => autoScanArtists()).catch(() => toast('Could not open storage'));
 })();
 </script>
 </body>
