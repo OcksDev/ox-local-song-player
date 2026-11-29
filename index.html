@@ -1582,7 +1582,7 @@
       el.classList.remove('show');
       el.classList.add('closing');
       toastHideTimer = setTimeout(endToast, reduceMotion() ? 0 : 450);
-    }, toastCur && toastCur.big ? 4200 : 1700);
+    }, toastCur && toastCur.big ? 2500 : 1700);
   }
   function endToast() {
     const el = $('#toast');
