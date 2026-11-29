@@ -152,13 +152,16 @@
 
   /* Profile page: name, shareable Wrapped card, global listening stats */
   .profile { padding: 6px 2px 8px; }
-  .pfhead { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 8px 6px 16px; }
-  .pfavatar { width: 72px; height: 72px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-size: 32px; font-weight: 800; }
-  .pfname { width: 100%; max-width: 440px; text-align: center; background: var(--panel); color: var(--text); border: 2px solid transparent; border-radius: 14px;
-    padding: 12px 16px; font: inherit; font-size: 22px; font-weight: 800; -webkit-appearance: none; appearance: none; }
-  .pfname:focus { outline: none; border-color: var(--accent); background: var(--panel-2); }
+  .pfbar { display: none; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+  body.onprofile .pfbar { display: flex; }
+  .pfavatar { flex: none; width: 42px; height: 42px; padding: 0; border: 0; border-radius: 50%; overflow: hidden; background: var(--accent); color: var(--accent-ink);
+    display: grid; place-items: center; font: inherit; font-size: 20px; font-weight: 800; }
+  .pfavatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .pfname { flex: 1; min-width: 0; height: 42px; color: var(--text); border: 0; border-radius: 999px; background: var(--panel); padding: 0 16px;
+    font: inherit; font-size: 16px; font-weight: 700; -webkit-appearance: none; appearance: none; }
+  .pfname:focus { outline: none; background: var(--panel-2); }
   .pfname::placeholder { color: var(--muted); font-weight: 600; }
-  .pfhint { margin: 0; color: var(--muted); font-size: 13px; text-align: center; line-height: 1.4; }
+  .pfhint { margin: 0 0 14px; color: var(--muted); font-size: 13px; text-align: center; line-height: 1.4; }
   .pfacts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 16px 0 6px; }
   .pfacts .pill { padding: 11px 18px; font-size: 15px; }
   .pfacts .pill:disabled { opacity: .4; }
@@ -172,6 +175,8 @@
   .wcard::before { left: -170px; top: -190px; }
   .wcard::after { right: -190px; bottom: -200px; }
   .wcard > * { position: relative; z-index: 1; }
+  .wcard > .wc-avatar { position: absolute; top: 20px; right: 20px; width: 58px; height: 58px; border-radius: 50%; object-fit: cover; border: 2px solid rgba(255, 255, 255, .75); }
+  .wcard.hasav .wc-k, .wcard.hasav .wc-title { padding-right: 72px; }
   .wc-k { font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; opacity: .85; }
   .wc-title { font-size: 26px; font-weight: 800; line-height: 1.15; margin: 6px 0 2px; overflow-wrap: anywhere; }
   .wc-period { font-size: 13px; opacity: .8; }
@@ -436,6 +441,9 @@
   .wnum { font-size: 13px; opacity: .85; white-space: nowrap; flex: none; }
   .wstat { margin: 6px 0; }
   .wstat .wval { font-size: 34px; font-weight: 800; line-height: 1.15; }
+  .wbtns { display: flex; gap: 12px; justify-content: center; margin-top: 18px; }
+  .wbtns .wdone { margin-top: 0; padding: 13px 32px; }
+  .wshare { background: rgba(255, 255, 255, .22); color: #fff; border: 0; border-radius: 999px; padding: 13px 32px; font: inherit; font-size: 16px; font-weight: 700; }
   .wdone { margin-top: 18px; background: #fff; color: #2a0b57; border: 0; border-radius: 999px; padding: 13px 38px; font: inherit; font-size: 16px; font-weight: 700; }
   .wprog { position: absolute; z-index: 3; top: calc(env(safe-area-inset-top, 0px) + 10px); left: 14px; right: 58px; display: flex; gap: 4px; pointer-events: none; }
   .wprog span { flex: 1; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, .3); overflow: hidden; }
@@ -455,7 +463,7 @@
     .wslide.on::before { animation: wDrift 9s ease-in-out infinite alternate; }
     .wslide.on::after { animation: wDrift 11s ease-in-out infinite alternate-reverse; }
     .wconf i { animation: wConf 1.5s cubic-bezier(.1, .7, .3, 1) both; animation-delay: var(--d, 0ms); }
-    .wdone:active, .wclose:active { transform: scale(.92); }
+    .wdone:active, .wclose:active, .wshare:active { transform: scale(.92); }
   }
   /* the sheet's own shadow fills the gap under it while it overshoots upward */
   #sheet .panel { box-shadow: 0 80px 0 0 var(--panel); }
@@ -609,6 +617,10 @@
 <body>
 
 <header>
+  <div class="pfbar" id="pfBar">
+    <button type="button" class="pfavatar" id="pfAvatar" aria-label="Change profile picture"></button>
+    <input id="pfName" class="pfname" type="text" maxlength="40" placeholder="Your name" aria-label="Profile name" enterkeyhint="done" autocomplete="off" autocapitalize="words" spellcheck="false">
+  </div>
   <input id="search" class="search" type="search" placeholder="Search" enterkeyhint="search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Search songs">
   <div class="hright">
     <button class="add-btn" id="addBtn" type="button">Add songs</button>
@@ -619,6 +631,7 @@
   <input id="fileInput" class="hidden" type="file" multiple accept="audio/*,.mp3,.m4a,.aac,.wav,.flac">
   <input id="importInput" class="hidden" type="file">
   <input id="coverInput" class="hidden" type="file" accept="image/*">
+  <input id="pfPicInput" class="hidden" type="file" accept="image/*">
 </header>
 
 <nav class="tabs">
@@ -769,6 +782,8 @@
     lastPl = id;
     try { if (id === null) localStorage.removeItem('oxlsp-last-playlist'); else localStorage.setItem('oxlsp-last-playlist', String(id)); } catch { /* ignore */ }
   }
+  let profilePic = '';     // profile picture as a data URL; saved in the 'meta' store (id 'profilePic') and in backups
+  let pfPaint = null;      // set while the Profile page is showing: redraws its Wrapped card
   let profileName = '';    // the name shown on the Profile page; saved in the 'meta' store and in backups
   let covers = new Map();  // playlist id -> cover image as a data URL
   let stats = new Map();   // song id -> { id, plays, skips, lastPlayed, firstPlayed, dur, time }
@@ -819,6 +834,8 @@
     const titles = new Map(metas.map((m) => [m.id, m.title]));
     const pm = metas.find((m) => m.id === 'profile');
     profileName = pm && typeof pm.name === 'string' ? pm.name : '';
+    const pp = metas.find((m) => m.id === 'profilePic');
+    profilePic = pp && typeof pp.dataUrl === 'string' ? pp.dataUrl : '';
     songs.forEach((s) => { if (titles.has(s.id)) s.title = titles.get(s.id); });
     const st = await dbRun('stats', 'readonly', (s) => s.getAll());
     stats = new Map(st.map((x) => [x.id, x]));
@@ -1912,6 +1929,7 @@
   function render() {
     $('#tabProfile').classList.toggle('on', tab === 'profile');
     document.body.classList.toggle('onprofile', tab === 'profile');
+    if (tab === 'profile') paintProfileHeader();
     $('#tabSongs').classList.toggle('on', tab === 'songs');
     $('#tabPlaylists').classList.toggle('on', tab === 'playlists');
     $('#addBtn').setAttribute('aria-label', (tab === 'playlists' && openPl !== null) ? 'Add songs to this playlist' : 'Add songs');
@@ -1951,7 +1969,7 @@
     pin.classList.add('hidden');
     empty.classList.add('hidden');
     count.textContent = '';
-    if (tab !== 'profile') { const pf = $('#profile'); pf.classList.add('hidden'); pf.innerHTML = ''; }
+    if (tab !== 'profile') { const pf = $('#profile'); pf.classList.add('hidden'); pf.innerHTML = ''; pfPaint = null; }
 
     // the search text belongs to one list; switching lists starts a fresh search
     if (openPl !== null && !playlists.some((p) => p.id === openPl)) openPl = null;
@@ -2913,8 +2931,19 @@
         stat('Listens', fmtN(d.totalPlays), null, 1), stat('Minutes', fmtN(Math.round(d.totalMin)), null, 2),
         stat('Songs heard', fmtN(d.heard.length), d.fresh.length ? plural(d.fresh.length, 'new find') : null, 3)];
       if (note.length) last.push(rise(mk('div', 'wnote', note.join(' ')), 4));
-      last.push(doneBtn());
+      const cardBase = profileCardBase();
+      let shareP = null;
+      const shareBtn = mk('button', 'wshare', 'Share');
+      shareBtn.type = 'button';
+      shareBtn.addEventListener('click', () => shareCard(cardBase, profileName, shareP));
+      const doneB = mk('button', 'wdone', 'Done');
+      doneB.type = 'button';
+      doneB.addEventListener('click', () => close());
+      const btns = rise(mk('div', 'wbtns'), 6);
+      btns.append(shareBtn, doneB);
+      last.push(btns);
       add(0, last, () => {
+        shareP = renderCardBlob(cardBase, profileName); // ready before Share is tapped
         if (reduceMotion()) return;
         const st = root.querySelector('.wslide.on');
         const box = mk('div', 'wconf');
@@ -2995,6 +3024,59 @@
       await dbRun('meta', 'readwrite', (st) => (profileName ? st.put({ id: 'profile', name: profileName }) : st.delete('profile')));
     } catch { /* ignore */ }
   }
+  async function saveProfilePic(dataUrl) {
+    profilePic = dataUrl || '';
+    try {
+      await dbRun('meta', 'readwrite', (st) => (profilePic ? st.put({ id: 'profilePic', dataUrl: profilePic }) : st.delete('profilePic')));
+    } catch { /* ignore */ }
+  }
+  // the picture and name boxes in the header (only shown on the Profile page)
+  function paintProfileHeader(keepText) {
+    const inp = $('#pfName');
+    if (!keepText && document.activeElement !== inp) inp.value = profileName; // typing never gets overwritten
+    const av = $('#pfAvatar');
+    av.textContent = '';
+    if (profilePic) {
+      const i = document.createElement('img');
+      i.src = profilePic; i.alt = ''; i.draggable = false;
+      av.appendChild(i);
+    } else {
+      av.textContent = (inp.value.trim().charAt(0) || '\u266a').toUpperCase();
+    }
+  }
+  async function setProfilePic(file) {
+    try {
+      await saveProfilePic(await makeCover(file)); // centre-cropped square, shrunk
+      paintProfileHeader(true);
+      if (pfPaint) pfPaint();
+      toast('Profile picture updated');
+    } catch { toast('Could not use that image'); }
+  }
+  async function removeProfilePic() {
+    await saveProfilePic('');
+    paintProfileHeader(true);
+    if (pfPaint) pfPaint();
+    toast('Profile picture removed');
+  }
+  function openPicMenu() {
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'Profile picture';
+    panel.appendChild(h);
+    if (profilePic) {
+      const img = document.createElement('img');
+      img.className = 'cover-preview';
+      img.style.borderRadius = '50%';
+      img.alt = '';
+      img.src = profilePic;
+      panel.appendChild(img);
+    }
+    sheetOpt(panel, profilePic ? 'Choose a different image\u2026' : 'Choose image\u2026', () => { closeSheet(); $('#pfPicInput').click(); });
+    if (profilePic) sheetOpt(panel, 'Remove picture', () => { closeSheet(); removeProfilePic(); }, true);
+    sheetCancel(panel, 'Cancel');
+    showSheet();
+  }
   const pfEl = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const possessive = (n) => n + (/s$/i.test(n) ? '\u2019' : '\u2019s');
   const cardTitle = (name) => (name ? possessive(name) + ' year in music' : 'Your year in music');
@@ -3021,7 +3103,8 @@
   }
 
   function buildCardEl(m, name) {
-    const c = pfEl('div', 'wcard');
+    const c = pfEl('div', 'wcard' + (profilePic ? ' hasav' : ''));
+    if (profilePic) { const im = pfEl('img', 'wc-avatar'); im.src = profilePic; im.alt = ''; c.appendChild(im); }
     c.append(pfEl('div', 'wc-k', 'OXLSP Wrapped'), pfEl('div', 'wc-title', cardTitle(name)), pfEl('div', 'wc-period', m.period));
     if (m.empty) {
       c.appendChild(pfEl('div', 'wc-empty', 'Nothing to wrap up yet. Listen to some songs and your card fills in. A listen counts after 30 seconds of playing.'));
@@ -3047,7 +3130,7 @@
   }
 
   // The same card drawn as a 1080x1920 picture (story size) for sharing.
-  function drawCard(m, name) {
+  function drawCard(m, name, pic) {
     const W = 1080, H = 1920, P = 90;
     const FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
     const cv = document.createElement('canvas');
@@ -3103,7 +3186,16 @@
     set('700', 32, 0.85); x.fillText('OXLSP WRAPPED', P, y);
     y += 100;
     set('800', 78);
-    const tl = wrap(cardTitle(name), W - 2 * P, 3);
+    if (pic) { // profile picture in the top right corner, the title wraps around it
+      const r = 78, cx = W - P - r, cy = 150;
+      x.save(); x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2); x.closePath(); x.clip();
+      const sd = Math.min(pic.naturalWidth, pic.naturalHeight);
+      x.drawImage(pic, (pic.naturalWidth - sd) / 2, (pic.naturalHeight - sd) / 2, sd, sd, cx - r, cy - r, 2 * r, 2 * r);
+      x.restore();
+      x.strokeStyle = 'rgba(255,255,255,.75)'; x.lineWidth = 6; x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2); x.stroke();
+    }
+    set('800', 78);
+    const tl = wrap(cardTitle(name), W - 2 * P - (pic ? 190 : 0), 3);
     tl.forEach((ln, i) => x.fillText(ln, P, y + i * 90));
     y += (tl.length - 1) * 90 + 70;
     set('500', 34, 0.8); x.fillText(m.period, P, y);
@@ -3152,13 +3244,18 @@
     set('700', 34, 0.6); x.textAlign = 'center'; x.fillText('OXLSP', W / 2, H - 70);
     return cv;
   }
-  const renderCardBlob = (m, name) => new Promise((resolve) => {
-    try { drawCard(m, name).toBlob((b) => resolve(b || null), 'image/png'); } catch { resolve(null); }
-  });
+  const loadImg = (src) => new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
+  async function renderCardBlob(m, name) {
+    try {
+      const pic = profilePic ? await loadImg(profilePic) : null;
+      return await new Promise((resolve) => drawCard(m, name, pic).toBlob((b) => resolve(b || null), 'image/png'));
+    } catch { return null; }
+  }
 
-  async function shareCard(m, name) {
+  // pre = a picture already being made for this card (so the share sheet opens without a wait)
+  async function shareCard(m, name, pre) {
     let blob = null;
-    try { blob = await (pfShare || renderCardBlob(m, name)); } catch { /* handled below */ }
+    try { blob = await (pre || renderCardBlob(m, name)); } catch { /* handled below */ }
     if (!blob) { toast('Could not make the image'); return; }
     const file = new File([blob], 'OXLSP-Wrapped.png', { type: 'image/png' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -3185,24 +3282,7 @@
     box.classList.remove('hidden');
     box.innerHTML = '';
     const base = profileCardBase();
-
-    const head = pfEl('div', 'pfhead');
-    const av = pfEl('div', 'pfavatar');
-    av.setAttribute('aria-hidden', 'true');
-    const inp = document.createElement('input');
-    inp.id = 'pfName';
-    inp.className = 'pfname';
-    inp.type = 'text';
-    inp.value = profileName;
-    inp.maxLength = PROFILE_MAX;
-    inp.placeholder = 'Your name';
-    inp.setAttribute('aria-label', 'Profile name');
-    inp.setAttribute('enterkeyhint', 'done');
-    inp.autocomplete = 'off';
-    inp.autocapitalize = 'words';
-    inp.spellcheck = false;
-    head.append(av, inp, pfEl('p', 'pfhint', 'Your name shows on your Wrapped card and is saved in your backups.'));
-
+    const hint = pfEl('p', 'pfhint', 'Tap your picture to change it. Your name and picture show on your Wrapped card and are saved in your backups.');
     const cardBox = pfEl('div', 'pfcard');
     const acts = pfEl('div', 'pfacts');
     const shareBtn = pfEl('button', 'pill primary', 'Share my Wrapped');
@@ -3211,41 +3291,24 @@
     const storyBtn = pfEl('button', 'pill', 'Play Wrapped story');
     storyBtn.type = 'button';
     acts.append(shareBtn, storyBtn);
-
     const statsBox = pfEl('section', 'pfstats');
     statsBox.appendChild(pfEl('h3', null, 'Listening stats'));
     fillLibraryStats(statsBox);
-    box.append(head, cardBox, acts, statsBox);
+    box.append(hint, cardBox, acts, statsBox);
 
-    let shareTimer = 0, saveTimer = 0;
-    const paint = () => {
-      const nm = cleanProfileName(inp.value);
-      av.textContent = (nm.charAt(0) || '\u266a').toUpperCase();
+    const curName = () => cleanProfileName($('#pfName').value);
+    let shareTimer = 0;
+    pfPaint = () => {
+      const nm = curName();
       cardBox.replaceChildren(buildCardEl(base, nm));
       // get the share picture ready in the background, so tapping Share can open the share sheet right away
       pfShare = null;
       clearTimeout(shareTimer);
       if (!base.empty) shareTimer = setTimeout(() => { pfShare = renderCardBlob(base, nm); }, 450);
     };
-    const commit = () => {
-      clearTimeout(saveTimer);
-      const nm = cleanProfileName(inp.value);
-      if (inp.value !== nm) inp.value = nm;
-      if (nm !== profileName) saveProfileName(nm);
-      paint();
-    };
-    inp.addEventListener('input', () => {
-      paint();
-      clearTimeout(saveTimer);
-      const v = inp.value;
-      saveTimer = setTimeout(() => { if (cleanProfileName(v) !== profileName) saveProfileName(v); }, 400);
-    });
-    inp.addEventListener('change', commit);
-    inp.addEventListener('blur', commit);
-    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') inp.blur(); });
-    shareBtn.addEventListener('click', () => shareCard(base, cleanProfileName(inp.value)));
+    shareBtn.addEventListener('click', () => shareCard(base, curName(), pfShare));
     storyBtn.addEventListener('click', () => openWrapped());
-    paint();
+    pfPaint();
   }
 
   function openSettingsMenu(redraw) {
@@ -3365,11 +3428,13 @@
         }
         return entry;
       });
+      let picBlob = null;
+      if (profilePic) { try { picBlob = dataUrlToBlob(profilePic); } catch { /* skip a picture that cannot be read */ } }
       const header = {
         app: 'OXLSP',
         version: 2,
         exported: new Date().toISOString(),
-        profile: profileName ? { name: profileName } : undefined,
+        profile: (profileName || picBlob) ? { name: profileName || undefined, picType: picBlob ? picBlob.type : undefined, picSize: picBlob ? picBlob.size : undefined } : undefined,
         songs: good.map((s) => {
           const st = statOf(s.id);
           return {
@@ -3384,7 +3449,7 @@
       const hbytes = new TextEncoder().encode(JSON.stringify(header));
       const lenBuf = new Uint8Array(4);
       new DataView(lenBuf.buffer).setUint32(0, hbytes.length, true);
-      const blob = new Blob([new TextEncoder().encode(BACKUP_MAGIC), lenBuf, hbytes, ...good.map((s) => s.blob), ...coverBlobs], { type: 'application/octet-stream' });
+      const blob = new Blob([new TextEncoder().encode(BACKUP_MAGIC), lenBuf, hbytes, ...good.map((s) => s.blob), ...coverBlobs, ...(picBlob ? [picBlob] : [])], { type: 'application/octet-stream' });
       const file = new File([blob], 'OXLSP-backup-' + new Date().toISOString().slice(0, 10) + '.oxlsp', { type: 'application/octet-stream' });
       let info = plural(good.length, 'song') + ' and ' + plural(playlists.length, 'playlist') + (coverBlobs.length ? ' (' + plural(coverBlobs.length, 'cover image') + ')' : '') + ', ' + fmtSize(file.size) + '.';
       if (unreadable) info += ' ' + plural(unreadable, 'song') + ' could not be read and ' + (unreadable === 1 ? 'was' : 'were') + ' left out.';
@@ -3558,6 +3623,15 @@
       const impName = header.profile && typeof header.profile.name === 'string' ? cleanProfileName(header.profile.name) : '';
       let nameAdded = false;
       if (impName && !profileName) { await saveProfileName(impName); nameAdded = true; }
+      // the profile picture sits right after the last playlist cover in the file; an existing picture is kept
+      let picAdded = false;
+      const ip = header.profile || {};
+      if (typeof ip.picSize === 'number' && ip.picSize > 0 && !profilePic) {
+        try {
+          const du = await blobToDataUrl(await ownedBlob(file.slice(off, off + ip.picSize), ip.picType || 'image/jpeg'));
+          if (await imageWorks(du)) { await saveProfilePic(du); picAdded = true; }
+        } catch { /* ignore a bad picture */ }
+      }
       await loadAll();
       let msg = 'Imported ' + plural(added, 'song');
       if (skipped) msg += ' (' + skipped + ' already there)';
@@ -3566,6 +3640,7 @@
       if (plMerged) msg += ', ' + plMerged + ' merged';
       if (coversAdded) msg += ', ' + plural(coversAdded, 'cover');
       if (nameAdded) msg += ', profile name';
+      if (picAdded) msg += ', profile picture';
       if (failed) msg += '. ' + failed + ' failed (storage full?)';
       toast(msg);
     } catch (err) {
@@ -5173,6 +5248,34 @@
   // ---------- buttons ----------
   $('#addBtn').addEventListener('click', () => $('#fileInput').click());
   $('#menuBtn').addEventListener('click', openMainMenu);
+  // profile picture + name boxes in the header
+  (() => {
+    const inp = $('#pfName');
+    let saveTimer = 0;
+    const changed = () => { paintProfileHeader(true); if (pfPaint) pfPaint(); };
+    const commit = () => {
+      clearTimeout(saveTimer);
+      const nm = cleanProfileName(inp.value);
+      if (inp.value !== nm) inp.value = nm;
+      if (nm !== profileName) saveProfileName(nm);
+      changed();
+    };
+    inp.addEventListener('input', () => {
+      changed();
+      clearTimeout(saveTimer);
+      const v = inp.value;
+      saveTimer = setTimeout(() => { if (cleanProfileName(v) !== profileName) saveProfileName(v); }, 400);
+    });
+    inp.addEventListener('change', commit);
+    inp.addEventListener('blur', commit);
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') inp.blur(); });
+    $('#pfAvatar').addEventListener('click', openPicMenu);
+    $('#pfPicInput').addEventListener('change', (e) => {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (f) setProfilePic(f);
+    });
+  })();
   $('#coverInput').addEventListener('change', (e) => {
     const f = e.target.files && e.target.files[0];
     e.target.value = '';
