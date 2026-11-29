@@ -4427,28 +4427,163 @@
   // ----- downloading videos that are only on YouTube -----
   // Every download button goes through downloadYtVideos below. videos = the YouTube-only videos to fetch.
   const DL_ICON = '<svg class="dl" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg>';
-  // Hands the videos to the OXYTDL downloader (Program.cs) running on this Windows PC, as MP3s named
-  // "Artist+=+Song.mp3" in its Downloads folder. It talks to the program through the oxytdl:// link, which
-  // the program registers once with `--register`. Big lists go in batches of 100 (links have a length limit);
-  // the program queues the batches so they run one after another.
+  // Hands the videos to the OXYTDL downloader (Program.cs) running on this Windows PC. It makes MP3s named
+  // "Artist+=+Song.mp3" in <Downloads>\OXLSP-Inbox, which the app then watches (see "automatic import" below).
+  // The app talks to the program through the oxytdl:// link that the program registers once with `--register`.
+  // Big lists go in batches of 100 (links have a length limit); the program queues the batches.
   const DL_BATCH = 100;
-  function downloadYtVideos(pl, videos) {
-    void pl;
-    const ids = [...new Set((videos || []).map((v) => v && v.id).filter((id) => typeof id === 'string' && /^[A-Za-z0-9_-]{11}$/.test(id)))];
-    if (!ids.length) { toast('Nothing to download'); return; }
+  async function downloadYtVideos(pl, videos) {
+    const list = [], seen = new Set();
+    for (const v of videos || []) {
+      if (v && typeof v.id === 'string' && /^[A-Za-z0-9_-]{11}$/.test(v.id) && !seen.has(v.id)) { seen.add(v.id); list.push(v); }
+    }
+    if (!list.length) { toast('Nothing to download'); return; }
     if (!/Windows/i.test(navigator.userAgent)) { toast('Downloading only works on the Windows PC that has the downloader'); return; }
+    // first time only: connect the folder the downloader saves into. Picking it uses up the tap, so start again after.
+    if (window.showDirectoryPicker && !(await inboxGet())) { await inboxPick(); return; }
+    // remember which playlist each video was asked for, so its song lands there once it arrives
+    const pend = pendingRead().filter((p) => !seen.has(p.id));
+    list.forEach((v) => pend.push({ id: v.id, title: v.title || '', channel: v.channel || '', pl: pl ? pl.id : null, t: Date.now() }));
+    pendingWrite(pend);
+    const ids = list.map((v) => v.id);
     for (let i = 0, n = 0; i < ids.length; i += DL_BATCH, n++) {
-      const batch = ids.slice(i, i + DL_BATCH);
-      setTimeout(() => {
+      const href = 'oxytdl://download?mp3=1&ids=' + ids.slice(i, i + DL_BATCH).join(',');
+      const go = () => {
         const a = document.createElement('a');
-        a.href = 'oxytdl://download?mp3=1&ids=' + batch.join(',');
+        a.href = href;
         a.style.display = 'none';
         document.body.appendChild(a);
         a.click();
         a.remove();
-      }, n * 1200);
+      };
+      if (n === 0) go(); else setTimeout(go, n * 1200); // the first one goes out while the tap is still fresh
     }
-    toast('Sent ' + ids.length + (ids.length === 1 ? ' song' : ' songs') + ' to the downloader');
+    toast('Sent ' + plural(ids.length, 'song') + ' to the downloader');
+    inboxPollUntil = Date.now() + 20 * 60 * 1000;
+    inboxReconnect().then(() => inboxKick());
+  }
+
+  // ----- automatic import of the downloaded songs -----
+  // The app is given the OXLSP-Inbox folder once (File System Access API, Chrome or Edge) and then watches it:
+  // each finished mp3 is stored in the library, added to the playlist it was requested from, and deleted from the
+  // folder so it does not waste space. The folder is only ever read and cleared of songs that are safely stored.
+  const INBOX_NAME = 'OXLSP-Inbox';
+  const INBOX_AUDIO = /\.(mp3|m4a|aac|wav|flac|ogg|opus)$/i;
+  const DL_PENDING_KEY = 'oxlsp-dl-pending';
+  const RW = { mode: 'readwrite' };
+  let inboxBusy = false, inboxTimer = 0, inboxPollUntil = 0, inboxNeedsTap = false;
+  const inboxFailed = new Set(); // files that could not be stored or removed: left alone until the app reloads
+
+  const inboxDb = () => new Promise((resolve, reject) => {
+    const r = indexedDB.open('oxlsp-inbox', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('h');
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+  async function inboxGet() {
+    try {
+      const db = await inboxDb();
+      return await new Promise((res, rej) => { const q = db.transaction('h').objectStore('h').get('dir'); q.onsuccess = () => res(q.result || null); q.onerror = () => rej(q.error); });
+    } catch { return null; }
+  }
+  async function inboxSet(handle) {
+    const db = await inboxDb();
+    await new Promise((res, rej) => { const t = db.transaction('h', 'readwrite'); t.objectStore('h').put(handle, 'dir'); t.oncomplete = res; t.onerror = () => rej(t.error); });
+  }
+  const pendingRead = () => {
+    try { const a = JSON.parse(localStorage.getItem(DL_PENDING_KEY) || '[]'); return Array.isArray(a) ? a.filter((p) => p && Date.now() - p.t < 24 * 3600 * 1000) : []; } catch { return []; }
+  };
+  const pendingWrite = (a) => { try { localStorage.setItem(DL_PENDING_KEY, JSON.stringify(a)); } catch { /* ignore */ } };
+
+  async function inboxPick() {
+    toast('Pick the ' + INBOX_NAME + ' folder inside Downloads', { instant: true });
+    try {
+      const dir = await showDirectoryPicker({ id: 'oxlsp-inbox', mode: 'readwrite', startIn: 'downloads' });
+      if (dir.name !== INBOX_NAME) { toast('That was not the ' + INBOX_NAME + ' folder. Tap download to try again'); return false; }
+      await inboxSet(dir);
+      toast('Folder connected. Tap download again to start');
+      return true;
+    } catch { return false; } // cancelled
+  }
+  // asks for the folder permission again when a new session starts (Chrome forgets it unless you chose "every visit")
+  async function inboxReconnect() {
+    try {
+      const dir = await inboxGet();
+      if (dir && (await dir.queryPermission(RW)) !== 'granted') await dir.requestPermission(RW);
+    } catch { /* needs a tap: inboxScan notices and asks on the next one */ }
+  }
+  function inboxKick(ms = 4000) {
+    clearTimeout(inboxTimer);
+    inboxTimer = setTimeout(async () => {
+      await inboxScan();
+      if (Date.now() < inboxPollUntil) inboxKick();
+    }, ms);
+  }
+  async function inboxScan() {
+    if (inboxBusy || !window.showDirectoryPicker || !libraryLoaded) return;
+    inboxBusy = true;
+    let waiting = false;
+    try {
+      const dir = await inboxGet();
+      if (!dir) return;
+      if ((await dir.queryPermission(RW)) !== 'granted') { if (pendingRead().length) inboxNeedsTap = true; return; }
+      const ready = [];
+      for await (const [name, entry] of dir.entries()) {
+        if (entry.kind !== 'file' || !INBOX_AUDIO.test(name) || name.startsWith('ytdl_tmp_') || inboxFailed.has(name)) continue;
+        const f = await entry.getFile();
+        // a file the downloader is still writing keeps changing, so wait until it has been still for a few seconds
+        if (f.size > 0 && Date.now() - f.lastModified > 5000) ready.push(f); else waiting = true;
+      }
+      if (ready.length) await inboxImport(dir, ready);
+    } catch (err) {
+      if (err && err.name === 'NotFoundError') { try { await inboxSet(null); } catch { /* ignore */ } } // folder was deleted or moved
+    } finally {
+      inboxBusy = false;
+      if (waiting) inboxKick(5000);
+    }
+  }
+  async function inboxImport(dir, files) {
+    const r = await addFiles(files, { targetId: null, quiet: true });
+    // only files that are safely in the library (or were already there) are deleted
+    let removed = 0;
+    for (const f of r.okFiles) {
+      try { await dir.removeEntry(f.name); removed++; } catch { inboxFailed.add(f.name); }
+    }
+    for (const f of files) if (!r.okFiles.includes(f)) inboxFailed.add(f.name);
+    // put each new song in the playlist its video was asked for from
+    const match = makeMatcher(r.ids);
+    const byPl = new Map(), left = [];
+    for (const p of pendingRead()) {
+      const sid = match({ title: p.title, channel: p.channel });
+      if (sid == null) { left.push(p); continue; }
+      if (!byPl.has(p.pl)) byPl.set(p.pl, []);
+      byPl.get(p.pl).push(sid);
+    }
+    pendingWrite(left);
+    for (const [plId, sids] of byPl) {
+      const pl = playlists.find((x) => x.id === plId);
+      if (!pl) continue;
+      const fresh = [...new Set(sids)].filter((id) => !pl.songIds.includes(id));
+      if (!fresh.length) continue;
+      pl.songIds = [...pl.songIds, ...fresh];
+      markAdded(pl, fresh);
+      await savePlaylist(pl);
+      refreshQueue(pl);
+    }
+    render();
+    if (r.okFiles.length) toast('Imported ' + plural(r.okFiles.length, 'song') + ' from the downloader' + (removed ? ', and cleared them from the folder' : ''));
+  }
+  function inboxStart() {
+    if (!window.showDirectoryPicker) return;
+    inboxScan();
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) inboxScan(); });
+    window.addEventListener('focus', () => inboxScan());
+    // downloads are waiting but the folder permission lapsed: the next tap is allowed to ask for it again
+    document.addEventListener('pointerdown', async () => {
+      if (!inboxNeedsTap) return;
+      inboxNeedsTap = false;
+      try { const dir = await inboxGet(); if (dir && (await dir.requestPermission(RW)) === 'granted') inboxScan(); } catch { /* ignore */ }
+    }, true);
   }
   function mkYtDownloadAllBtn(pl) {
     const n = ytMissing(pl).length;
@@ -5410,13 +5545,15 @@
     await loadAll();
   }
 
-  async function addFiles(files) {
+  // opts.targetId: playlist to add to (null = none), instead of the playlist that happens to be open.
+  // opts.quiet: no summary toast. Returns the song ids and the files that are safely in the library.
+  async function addFiles(files, opts = {}) {
     let added = 0, skipped = 0, failed = 0;
-    const ids = [];
-    const targetId = (tab === 'playlists' && openPl !== null) ? openPl : null;
+    const ids = [], okFiles = [];
+    const targetId = 'targetId' in opts ? opts.targetId : ((tab === 'playlists' && openPl !== null) ? openPl : null);
     for (const f of files) {
       const dup = songs.find((x) => x.name === f.name && x.size === f.size);
-      if (dup) { skipped++; ids.push(dup.id); continue; }
+      if (dup) { skipped++; ids.push(dup.id); okFiles.push(f); continue; }
       const ext = (f.name.split('.').pop() || '').toLowerCase();
       const type = MIME[ext] || f.type || 'audio/mpeg';
       try {
@@ -5425,6 +5562,7 @@
         const art = await readArtistTag(blob, f.name); // the artist written inside the file, else the one in the file name
         if (art) { try { await saveSongMeta(id, { artist: art }); } catch { /* ignore */ } }
         ids.push(id);
+        okFiles.push(f);
         added++;
       } catch (err) {
         failed++;
@@ -5448,7 +5586,8 @@
       if (skipped) msg += ', ' + skipped + ' already there';
     }
     if (failed) msg += ', ' + failed + ' failed (storage full?)';
-    toast(msg);
+    if (!opts.quiet) toast(msg);
+    return { ids, okFiles };
   }
 
   // ---------- seek bar (footer + full screen player) ----------
@@ -6915,7 +7054,7 @@
     panel.appendChild(back);
   }
 
-  loadAll().then(() => { libraryLoaded = true; return repairSongs(); }).then(() => autoScanArtists()).catch(() => toast('Could not open storage'));
+  loadAll().then(() => { libraryLoaded = true; return repairSongs(); }).then(() => autoScanArtists()).then(() => inboxStart()).catch(() => toast('Could not open storage'));
 })();
 </script>
 </body>
