@@ -439,6 +439,37 @@
   main.compact li:is([data-sid], [data-yt]) .idx { font-size: 12px; }
   main.compact li:is([data-sid], [data-yt]) .handle { padding-top: 5px; padding-bottom: 5px; }
   main.compact li:is([data-sid], [data-yt]) .act.plus, main.compact li:is([data-sid], [data-yt]) .act.more { padding-top: 3px; padding-bottom: 3px; }
+  /* playlist screen: expanded by default (bigger covers and names, YouTube mark on the cover's corner);
+     compact (pinch in, or the button beside New playlist) brings back the dense rows with the mark next to the name */
+  li.plitem .art { position: relative; width: 72px; height: 72px; border-radius: 12px; }
+  li.plitem .art > svg { width: 30px; height: 30px; }
+  li.plitem .pick { padding-top: 10px; padding-bottom: 10px; }
+  li.plitem .title { font-size: 20px; }
+  li.plitem .meta { font-size: 14px; }
+  li.plitem .title .ytbadge { max-width: 0; margin-right: 0; opacity: 0; transform: scale(0); overflow: hidden; }
+  li.plitem .art .ytbadge.corner { position: absolute; right: 4px; bottom: 4px; margin: 0; padding: 2px 4px; font-size: 15px; line-height: 1;
+    background: rgba(0, 0, 0, .6); border-radius: 7px; transform-origin: right bottom; }
+  main.plcompact li.plitem .art { width: 44px; height: 44px; border-radius: 8px; }
+  main.plcompact li.plitem .art > svg { width: 22px; height: 22px; }
+  main.plcompact li.plitem .pick { padding-top: 13px; padding-bottom: 13px; }
+  main.plcompact li.plitem .title { font-size: 16px; }
+  main.plcompact li.plitem .meta { font-size: 12px; }
+  main.plcompact li.plitem .title .ytbadge { max-width: 1.5em; margin-right: .3em; opacity: 1; transform: none; }
+  main.plcompact li.plitem .art .ytbadge.corner { opacity: 0; transform: scale(0); }
+  .plbar { display: flex; gap: 8px; align-items: stretch; }
+  .plbar .newpl { flex: 1; width: auto; }
+  .plbar .cmpbtn { border-radius: 12px; padding: 0 16px; }
+  .plbar .cmpbtn svg { width: 20px; height: 20px; }
+  @media (prefers-reduced-motion: no-preference) {
+    li.plitem .art { transition: width .3s cubic-bezier(.2, .8, .3, 1), height .3s cubic-bezier(.2, .8, .3, 1), border-radius .3s cubic-bezier(.2, .8, .3, 1); }
+    li.plitem .art > svg { transition: width .3s cubic-bezier(.2, .8, .3, 1), height .3s cubic-bezier(.2, .8, .3, 1); }
+    li.plitem .pick { transition: padding .3s cubic-bezier(.2, .8, .3, 1), background-color .12s; }
+    li.plitem .title { transition: font-size .3s cubic-bezier(.2, .8, .3, 1), color .15s; }
+    li.plitem .meta { transition: font-size .3s cubic-bezier(.2, .8, .3, 1); }
+    li.plitem .title .ytbadge { transition: max-width .3s cubic-bezier(.2, .8, .3, 1), margin .3s cubic-bezier(.2, .8, .3, 1), opacity .22s ease, transform .3s cubic-bezier(.3, 1.5, .5, 1); }
+    li.plitem .art .ytbadge.corner { transition: transform .4s cubic-bezier(.3, 1.6, .5, 1) .1s, opacity .2s ease .1s; }
+    main.plcompact li.plitem .art .ytbadge.corner { transition-delay: 0s; transition-duration: .2s; }
+  }
   /* every part of a compact row is centred in the row's full height, whatever its own height is */
   main.compact li:is([data-sid], [data-yt]) { align-items: stretch; }
   main.compact li:is([data-sid], [data-yt]) .slide { align-items: stretch; }
@@ -661,6 +692,7 @@
   let recoveredFor = null;
   let recovering = false;
   let listCompact = false; // song lists start expanded; pinching in (or the button left of Sort) compacts them
+  let plCompact = false;   // the playlist screen starts expanded too (bigger covers and names)
   let pinchActive = false; // two fingers are on the list, so row swipes and long presses stand down
 
   // ---------- storage (IndexedDB) ----------
@@ -1308,9 +1340,11 @@
   // icon button left of Sort: switches between compact and expanded song rows. The icon shows the current view.
   const ICON_DENSE = '<svg viewBox="0 0 24 24"><path d="M4 5h16v2H4zM4 9h16v2H4zM4 13h16v2H4zM4 17h16v2H4z"/></svg>';
   const ICON_SPACED = '<svg viewBox="0 0 24 24"><path d="M4 4h16v2.4H4zM4 8h10v2H4zM4 14h16v2.4H4zM4 18h10v2H4z"/></svg>';
+  const onPlLists = () => tab === 'playlists' && openPl === null; // the screen listing the playlists themselves
+  const curCompact = () => (onPlLists() ? plCompact : listCompact);
   function paintCompactBtn(b) {
-    b.innerHTML = listCompact ? ICON_DENSE : ICON_SPACED;
-    b.setAttribute('aria-label', listCompact ? 'Expanded view' : 'Compact view');
+    b.innerHTML = curCompact() ? ICON_DENSE : ICON_SPACED;
+    b.setAttribute('aria-label', curCompact() ? 'Expanded view' : 'Compact view');
   }
   function mkCompactBtn() {
     const b = document.createElement('button');
@@ -1319,7 +1353,7 @@
     paintCompactBtn(b);
     b.addEventListener('click', () => {
       const r = $('main').getBoundingClientRect();
-      setCompact(!listCompact, r.top + r.height / 2);
+      setCompact(!curCompact(), r.top + r.height / 2);
     });
     return b;
   }
@@ -1854,7 +1888,10 @@
     if (openPl === null) {
       const shownPl = playlists.filter((p) => matchesQuery(p.name));
       count.textContent = playlists.length ? countText(shownPl.length, playlists.length, 'playlist') : '';
-      head.appendChild(mkBtn('newpl', '+ New playlist', null, openNewPlaylistMenu)); // above the count
+      const bar = document.createElement('div');
+      bar.className = 'plbar';
+      bar.append(mkCompactBtn(), mkBtn('newpl', '+ New playlist', null, openNewPlaylistMenu)); // above the count
+      head.appendChild(bar);
       head.classList.remove('hidden');
       if (!playlists.length) {
         empty.innerHTML = '<strong>No playlists yet.</strong><br>Make one here, then go to <strong>Songs</strong> and tap the <strong>+</strong> next to a song to add it.';
@@ -1864,15 +1901,25 @@
         empty.classList.remove('hidden');
       }
       for (const pl of shownPl) {
-        list.appendChild(mkRow({
+        const row = mkRow({
           title: pl.name,
           meta: plural(validIds(pl).length, 'song'),
           current: pl.id === queuePlId && curId !== null,
           art: covers.get(pl.id) || null,
-          yt: !!pl.youtube,
           onPick: () => { openPl = pl.id; render(); },
           actions: [mkBtn('act more', '\u22ef', 'Options for ' + pl.name, () => openPlaylistMenu(pl))]
-        }));
+        });
+        row.classList.add('plitem');
+        if (pl.youtube) {
+          // two marks: beside the name in compact view, on the cover's lower-right corner in expanded view
+          row.querySelector('.title').prepend(mkYtIcon());
+          const corner = mkYtIcon();
+          corner.classList.add('corner');
+          corner.removeAttribute('role');
+          corner.setAttribute('aria-hidden', 'true');
+          row.querySelector('.art').appendChild(corner);
+        }
+        list.appendChild(row);
       }
       return;
     }
@@ -4649,15 +4696,16 @@
   // Pinch in: hide subtitles, smaller text, shorter rows. Spread out: back to normal.
   // Works in the Songs tab and inside a playlist. The row under your fingers stays in place while the rows resize.
   function setCompact(on, cy) {
-    if (on === listCompact) return;
+    const pls = onPlLists(); // the playlist screen has its own setting
+    if (on === (pls ? plCompact : listCompact)) return;
     const main = $('main');
     let anchor = null, top0 = 0;
-    for (const r of main.querySelectorAll('#list li[data-sid], #list li[data-yt]')) {
+    for (const r of main.querySelectorAll(pls ? '#list li.plitem' : '#list li[data-sid], #list li[data-yt]')) {
       const b = r.getBoundingClientRect();
       if (b.bottom >= cy) { anchor = r; top0 = b.top; break; }
     }
-    listCompact = on;
-    main.classList.toggle('compact', on);
+    if (pls) { plCompact = on; main.classList.toggle('plcompact', on); }
+    else { listCompact = on; main.classList.toggle('compact', on); }
     document.querySelectorAll('.cmpbtn').forEach(paintCompactBtn);
     try { if (navigator.vibrate) navigator.vibrate(8); } catch { /* ignore */ }
     if (!anchor) return;
@@ -4673,7 +4721,7 @@
     const main = $('main');
     let d0 = 0, done = false;
     const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
-    const songView = () => tab === 'songs' || openPl !== null;
+    const songView = () => tab === 'songs' || openPl !== null || onPlLists();
     main.addEventListener('touchstart', (e) => {
       if (e.touches.length < 2) return;
       pinchActive = true;
