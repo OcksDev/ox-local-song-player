@@ -1551,7 +1551,16 @@
 
   // ---------- helpers ----------
   const cleanName = (n) => n.replace(/\.[^.]+$/, '');
-  const songTitle = (x) => x.title || cleanName(x.name);
+  // Files from the downloader are named "Artist+=+Song.mp3": the part before the splitter is the artist.
+  const NAME_SPLIT = '+=+';
+  function nameParts(name) {
+    const base = cleanName(String(name || ''));
+    const i = base.indexOf(NAME_SPLIT);
+    if (i < 0) return null;
+    const artist = base.slice(0, i).replace(/\s+/g, ' ').trim(), song = base.slice(i + NAME_SPLIT.length).replace(/\s+/g, ' ').trim();
+    return artist && song ? { artist, song } : null;
+  }
+  const songTitle = (x) => x.title || (nameParts(x.name) || {}).song || cleanName(x.name);
   const songArtist = (x) => (x && x.artist) || '';
   const cleanArtist = (a) => (typeof a === 'string' ? a.replace(/\s+/g, ' ').trim().slice(0, 200) : '');
   // what the search box looks at: the title and the artist
@@ -2736,6 +2745,7 @@
     if (pl.youtube) {
       const ob = sheetOpt(panel, 'Open on YouTube', () => { closeSheet(); window.open(pl.youtube.url, '_blank', 'noopener'); });
       ob.prepend(mkYtIcon(''));
+      sheetOpt(panel, 'Full refresh from YouTube', () => { closeSheet(); syncYoutube(pl, { full: true }); });
       sheetOpt(panel, 'Edit YouTube link\u2026', () => { closeSheet(); editYoutubeLink(pl); });
     }
     sheetOpt(panel, 'Delete playlist', () => { closeSheet(); deletePlaylist(pl); }, true);
@@ -3011,7 +3021,7 @@
     return '';
   }
 
-  async function readArtistTag(blob) {
+  async function readArtistTag(blob, fileName) {
     try {
       const rd = async (off, len) => new Uint8Array(await blob.slice(off, off + len).arrayBuffer());
       const head = await rd(0, 12);
@@ -3020,8 +3030,8 @@
       else if (tagAscii(head, 0, 4) === 'fLaC') a = await flacArtist(rd, blob.size);
       else if (tagAscii(head, 4, 4) === 'ftyp') a = await mp4Artist(rd, blob.size);
       if (!a && tagAscii(head, 0, 4) !== 'fLaC' && tagAscii(head, 4, 4) !== 'ftyp') a = await id3v1Artist(rd, blob.size);
-      return cleanArtist(a);
-    } catch { return ''; }
+      return cleanArtist(a) || cleanArtist((nameParts(fileName) || {}).artist);
+    } catch { return cleanArtist((nameParts(fileName) || {}).artist); }
   }
   // TAGS_END
 
@@ -3033,7 +3043,7 @@
       const s = todo[i];
       if (onProgress) onProgress(i + 1, todo.length);
       if ((await songBlobState(s)) !== 'ok') continue;
-      const a = await readArtistTag(s.blob);
+      const a = await readArtistTag(s.blob, s.name);
       if (!a) continue;
       try { await saveSongMeta(s.id, { artist: a }); found++; } catch { /* ignore */ }
     }
@@ -3862,7 +3872,7 @@
           const blob = await ownedBlob(file.slice(start, start + m.size), type);
           const id = await dbRun('songs', 'readwrite', (st) => st.add({ name: m.name, size: m.size, type, blob, added: m.added || Date.now() }));
           // the backup's artist, or (for backups made before artists existed) the one inside the audio file
-          const art = cleanArtist(m.artist) || await readArtistTag(blob);
+          const art = cleanArtist(m.artist) || await readArtistTag(blob, m.name);
           if (m.title || art) await saveSongMeta(id, { title: m.title || undefined, artist: art || undefined });
           await mergeStat(id, m);
           idMap.set(m.id, id);
@@ -3996,6 +4006,7 @@
     if (!out) return null;
     if (typeof y.author === 'string' && y.author) out.author = y.author.slice(0, 200);
     if (typeof y.synced === 'number' && y.synced > 0) out.synced = y.synced;
+    if (typeof y.total === 'number' && y.total > 0) out.total = y.total; // size of the playlist at the last refresh, used to check quick refreshes
     if (Array.isArray(y.videos)) {
       out.videos = y.videos
         .filter((v) => v && typeof v.id === 'string' && /^[A-Za-z0-9_-]{6,20}$/.test(v.id))
@@ -4099,7 +4110,16 @@
   async function fetchPage(url) {
     return (await fetchJson(url, 12000)) || (await fetchJson(url, 15000));
   }
-  async function ytViaApi(id, key) {
+  // YouTube's page tokens are a tiny protobuf of the offset ("CAUQAA" = start at item 5). Every use is checked
+  // against the item's reported position, so a token that does not behave simply leads to a full refresh.
+  const ytOffsetToken = (off) => {
+    const b = [0x08];
+    let n = off;
+    while (n > 127) { b.push((n & 127) | 128); n = Math.floor(n / 128); }
+    b.push(n, 0x10, 0x00);
+    return btoa(String.fromCharCode(...b)).replace(/=+$/, '');
+  };
+  async function ytViaApi(id, key, quick) {
     const base = 'https://www.googleapis.com/youtube/v3/';
     const k = '&key=' + encodeURIComponent(key);
     const info = await fetchJson(base + 'playlists?part=snippet,contentDetails&id=' + id + k, 10000);
@@ -4107,6 +4127,23 @@
     const it0 = info.items[0] || {};
     const sn = it0.snippet || null;
     const total = it0.contentDetails ? it0.contentDetails.itemCount : 0;
+    if (quick && total > 50) {
+      // quick look: one page of 50 from whichever end has the newest videos (judged by "date added")
+      const conv = (j) => j.items.map((it) => { const sn2 = it.snippet || {}; return { id: sn2.resourceId && sn2.resourceId.videoId, title: sn2.title, channel: sn2.videoOwnerChannelTitle || '' }; });
+      const first = await fetchPage(base + 'playlistItems?part=snippet&maxResults=50&playlistId=' + id + k);
+      if (!first || !Array.isArray(first.items)) throw new Error('key');
+      let vids = conv(first), headN = vids.length;
+      const dates = first.items.map((it) => Date.parse((it.snippet || {}).publishedAt) || 0);
+      if (dates.length > 1 && dates[0] <= dates[dates.length - 1]) { // oldest first, so the newest are at the end
+        const off = total - 50;
+        const tail = await fetchPage(base + 'playlistItems?part=snippet&maxResults=50&playlistId=' + id + k + '&pageToken=' + ytOffsetToken(off));
+        if (tail && Array.isArray(tail.items) && tail.items.length && (tail.items[0].snippet || {}).position === off) { vids = conv(tail); headN = 0; }
+      }
+      const r = ytFinish(sn ? sn.title : '', sn ? sn.channelTitle : '', vids, total);
+      r.quick = true;
+      r.headIds = vids.slice(0, headN).map((v) => v.id);
+      return r;
+    }
     const vids = [];
     let token = '';
     for (let page = 0; page < 200 && vids.length < MAX_YT_VIDEOS; page++) {
@@ -4128,7 +4165,7 @@
       : [];
     return [...new Set([...live, 'https://inv.nadeko.net', 'https://invidious.nerdvpn.de', 'https://yewtu.be'])].slice(0, 5);
   }
-  async function ytViaInvidious(host, id) {
+  async function ytViaInvidious(host, id, quick) {
     const first = await fetchPage(host + '/api/v1/playlists/' + id);
     if (!first || !Array.isArray(first.videos) || first.error) return null;
     const vids = [];
@@ -4144,6 +4181,19 @@
     };
     add(first.videos);
     const total = Number(first.videoCount) || 0;
+    if (quick) {
+      // quick look: the first page, plus the last page where the newest videos usually are
+      const headIds = first.videos.map((v) => v && v.videoId).filter(Boolean);
+      const lastPage = Math.ceil(total / 100);
+      if (total && lastPage >= 2) {
+        const j = await fetchPage(host + '/api/v1/playlists/' + id + '?page=' + lastPage);
+        if (j && Array.isArray(j.videos)) add(j.videos);
+      }
+      const r = ytFinish(first.title, first.author, vids, total);
+      r.quick = true;
+      r.headIds = headIds;
+      return r;
+    }
     const want = Math.min(total || MAX_YT_VIDEOS, MAX_YT_VIDEOS);
     // Invidious pages are ~100 videos each; keep going until every video is in, giving up only
     // after several pages in a row bring nothing new
@@ -4161,7 +4211,7 @@
     const live = Array.isArray(list) ? list.map((x) => x && x.api_url).filter((u) => typeof u === 'string' && u.startsWith('https://')) : [];
     return [...new Set([...live, 'https://pipedapi.kavin.rocks'])].slice(0, 4);
   }
-  async function ytViaPiped(host, id) {
+  async function ytViaPiped(host, id, quick) {
     const first = await fetchPage(host + '/playlists/' + id);
     if (!first || !Array.isArray(first.relatedStreams) || first.error) return null;
     const vids = [];
@@ -4170,6 +4220,12 @@
       vids.push({ id: m && m[1], title: v.title, channel: v.uploaderName });
     });
     add(first.relatedStreams);
+    if (quick) { // pages can only be read in order, so the quick look is the first page
+      const r = ytFinish(first.name, first.uploader, vids, first.videos);
+      r.quick = true;
+      r.headIds = vids.map((v) => v.id);
+      return r;
+    }
     let next = first.nextpage;
     for (let page = 0; next && page < 300 && vids.length < MAX_YT_VIDEOS * 2; page++) {
       const j = await fetchPage(host + '/nextpage/playlists/' + id + '?nextpage=' + encodeURIComponent(next));
@@ -4182,11 +4238,12 @@
   // returns { title, author, videos, total, via } or null when nothing could be reached.
   // Public servers sometimes stop partway through a long playlist, so if one returns a short list
   // the next server is tried, and the longest list wins.
-  async function fetchYtPlaylist(yt, onProgress = () => {}) {
+  // quick = only the latest videos (the caller checks that this was enough)
+  async function fetchYtPlaylist(yt, onProgress = () => {}, quick = false) {
     const key = getYtKey();
     let keyFailed = false;
     if (key) {
-      try { return { ...(await ytViaApi(yt.id, key)), via: 'api' }; } catch { keyFailed = true; }
+      try { return { ...(await ytViaApi(yt.id, key, quick)), via: 'api' }; } catch { keyFailed = true; }
     }
     let best = null;
     const consider = (r, via) => {
@@ -4197,7 +4254,8 @@
     const tries = [...(await invidiousHosts()).map((h) => ['invidious', h]), ...(await pipedHosts()).map((h) => ['piped', h])];
     for (const [via, h] of tries) {
       if (best) onProgress('Got ' + best.raw + ' of ' + best.total + ' videos, trying another server...');
-      const r = via === 'invidious' ? await ytViaInvidious(h, yt.id) : await ytViaPiped(h, yt.id);
+      const r = via === 'invidious' ? await ytViaInvidious(h, yt.id, quick) : await ytViaPiped(h, yt.id, quick);
+      if (quick && r && r.videos && r.videos.length) { best = { ...r, via, keyFailed }; break; }
       if (consider(r, via)) break;
     }
     if (best) return best;
@@ -4221,8 +4279,9 @@
       .trim();
   }
   const hasWords = (big, small) => (' ' + big + ' ').includes(' ' + small + ' ');
-  function makeMatcher() {
-    const lib = songs.map((s) => ({ id: s.id, n: normTitle(songTitle(s)) })).filter((x) => x.n.length >= 2);
+  function makeMatcher(ids) {
+    const src = ids ? ids.map(songById).filter(Boolean) : songs;
+    const lib = src.map((s) => ({ id: s.id, n: normTitle(songTitle(s)) })).filter((x) => x.n.length >= 2);
     const exact = new Map();
     lib.forEach((x) => { if (!exact.has(x.n)) exact.set(x.n, x.id); });
     return (v) => {
@@ -4247,19 +4306,43 @@
 
   // ----- refresh a linked playlist from YouTube -----
   const ytSyncing = new Set();
-  async function syncYoutube(pl, { quiet = false } = {}) {
+  // Refreshing normally reads only the latest videos and checks them against the playlist size saved at the last
+  // refresh. If that does not add up (older videos changed, removed videos, anything unclear) the whole playlist is
+  // read. full = true always reads the whole playlist.
+  async function syncYoutube(pl, { quiet = false, full = false } = {}) {
     if (!pl || !pl.youtube || ytSyncing.has(pl.id)) return;
     ytSyncing.add(pl.id);
     render();
     try {
-      if (!quiet) toast('Checking YouTube...', { progress: true });
-      const r = await fetchYtPlaylist(pl.youtube, (msg) => toast(msg, { progress: true }));
+      if (!quiet) toast(full ? 'Reading the whole playlist...' : 'Checking YouTube...', { progress: true });
+      const y0 = pl.youtube;
+      const canQuick = !full && Array.isArray(y0.videos) && y0.videos.length > 0 && typeof y0.total === 'number' && y0.total > 0;
+      const prog = (msg) => toast(msg, { progress: true });
+      let r = await fetchYtPlaylist(y0, prog, canQuick);
       const fresh = playlists.find((p) => p.id === pl.id) || pl; // the list may have reloaded meanwhile
       if (!r || r.failed) {
         toast(r && r.keyFailed ? 'Your YouTube API key was refused, and no public server answered. Try again later.' : 'Could not reach YouTube. Try again later.');
         return;
       }
       const yt = fresh.youtube;
+      let list = Array.isArray(r.videos) ? r.videos : null;
+      let quickOk = false;
+      if (list && r.quick && !ytComplete(r)) {
+        // did the latest videos account for every change? New videos must explain the whole growth of the playlist
+        const known = new Set((yt.videos || []).map((v) => v.id));
+        const head = new Set(r.headIds || []);
+        const newHead = list.filter((v) => !known.has(v.id) && head.has(v.id));
+        const newTail = list.filter((v) => !known.has(v.id) && !head.has(v.id));
+        if (typeof yt.total === 'number' && r.total && r.total - yt.total === newHead.length + newTail.length) {
+          list = [...newHead, ...(yt.videos || []), ...newTail];
+          quickOk = true;
+        } else {
+          toast('The playlist changed beyond its latest videos, reading all of it...', { progress: true });
+          r = await fetchYtPlaylist(yt, prog, false);
+          if (!r || r.failed || !Array.isArray(r.videos)) { toast('Could not read the whole playlist. Try again later.'); return; }
+          list = r.videos;
+        }
+      }
       const parts = [];
       if (r.title && r.title !== fresh.name) {
         fresh.name = r.title;
@@ -4271,16 +4354,21 @@
         }
       }
       if (r.author) yt.author = r.author;
-      if (Array.isArray(r.videos)) {
+      if (list) {
         const match = makeMatcher();
         // a list that came back short must not take songs out that are simply on the missing part
-        const partial = !ytComplete(r);
+        const partial = !quickOk && !ytComplete(r);
         const prevSids = new Set((yt.videos || []).map((v) => v.sid).filter((x) => x != null));
-        const videos = r.videos.map((v) => { const sid = match(v); return sid != null ? { ...v, sid } : v; });
+        // local copies always win: every video is matched to a song in the library, and a video with a song is never shown as YouTube-only
+        const videos = list.map((v) => {
+          const { sid: oldSid, ...rest } = v;
+          const sid = (oldSid != null && songById(oldSid)) ? oldSid : match(rest);
+          return sid != null ? { ...rest, sid } : rest;
+        });
         const newSids = new Set(videos.map((v) => v.sid).filter((x) => x != null));
         // songs this sync added before, whose videos have left the YouTube playlist, are taken out again;
         // songs you added yourself are never touched
-        const gone = partial ? [] : [...prevSids].filter((id) => !newSids.has(id));
+        const gone = (partial || quickOk) ? [] : [...prevSids].filter((id) => !newSids.has(id));
         const ids = fresh.songIds.filter((id) => !gone.includes(id));
         const am = addedMap(fresh);
         const now = Date.now();
@@ -4299,7 +4387,9 @@
         }
         yt.videos = videos;
         yt.synced = now;
-        const missing = videos.filter((v) => v.sid == null).length;
+        // the playlist size is only trusted after a read that covered everything
+        if ((quickOk || ytComplete(r)) && r.total) yt.total = r.total; else delete yt.total;
+        const missing = ytMissing(fresh).length;
         parts.unshift(plural(videos.length, 'video'));
         if (addedN) parts.push(plural(addedN, 'song') + ' added');
         if (gone.length) parts.push(plural(gone.length, 'song') + ' removed');
@@ -4360,9 +4450,23 @@
     return li;
   }
   // videos with no matching song in this playlist
-  const ytMissing = (pl) => (pl.youtube && Array.isArray(pl.youtube.videos))
-    ? pl.youtube.videos.filter((v) => v.sid == null || !songById(v.sid))
-    : [];
+  // A video also counts as covered when a song already in this playlist matches it, even if the last refresh
+  // saw it as YouTube-only. Local copies win, so nothing is listed twice. The matching is remembered per playlist.
+  const ytCovered = new Map();
+  const ytMissing = (pl) => {
+    if (!pl.youtube || !Array.isArray(pl.youtube.videos)) return [];
+    const vids = pl.youtube.videos.filter((v) => v.sid == null || !songById(v.sid));
+    if (!vids.length) return [];
+    const own = validIds(pl);
+    const key = own.map((id) => id + ':' + songTitle(songById(id))).join('\n') + '|' + vids.length + ':' + (pl.youtube.synced || 0);
+    let c = ytCovered.get(pl.id);
+    if (!c || c.key !== key) {
+      const match = makeMatcher(own);
+      c = { key, ids: new Set(vids.filter((v) => match(v) != null).map((v) => v.id)) };
+      ytCovered.set(pl.id, c);
+    }
+    return vids.filter((v) => !c.ids.has(v.id));
+  };
 
   // ---------- playlists ----------
   async function newPlaylist() {
@@ -5266,7 +5370,7 @@
       try {
         const blob = await ownedBlob(f, type); // the song's own copy of the bytes, not a link to the picked file
         const id = await dbRun('songs', 'readwrite', (st) => st.add({ name: f.name, size: f.size, type, blob, added: Date.now() }));
-        const art = await readArtistTag(blob); // the artist written inside the file, if any
+        const art = await readArtistTag(blob, f.name); // the artist written inside the file, else the one in the file name
         if (art) { try { await saveSongMeta(id, { artist: art }); } catch { /* ignore */ } }
         ids.push(id);
         added++;
