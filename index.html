@@ -74,6 +74,8 @@
   .plnamerow.hasyt { margin-bottom: 0; }
   .ytsub { display: block; margin: -8px auto 6px; padding: 2px 10px; line-height: 1.2; background: none; border: 0; font: inherit; font-size: 12px; color: var(--muted); }
   .ytsub b { color: var(--accent); font-weight: 600; }
+  .ytsub { position: relative; }
+  .ytsub::after { content: ''; position: absolute; inset: -10px -8px; } /* a bigger area to tap, without moving anything */
   .plnamerow .more { padding: 8px 0; text-align: center; justify-self: end; width: 44px; }
   .idx { flex: none; text-align: right; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; padding-right: 2px; }
   li.plrow.current .idx { color: var(--accent); }
@@ -223,6 +225,7 @@
   input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--text);
     transform: scale(var(--ts, 1)); transition: transform .22s cubic-bezier(.3, 1.7, .5, 1); }
   input[type=range].hold { --ts: 1.6; }
+  @media (prefers-reduced-motion: reduce) { input[type=range]::-webkit-slider-thumb { transition: none; } }
   input[type=range].rw::-webkit-slider-thumb { transition: none; }
   .controls { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
   .controls button { background: none; border: 0; color: var(--text); width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; }
@@ -4599,6 +4602,7 @@
       if (!scrubbing) u.el.value = dur ? (t / dur) * 1000 : 0;
       u.cur.textContent = fmtTime(t);
       u.dur.textContent = fmtTime(dur);
+      u.el.setAttribute('aria-valuetext', fmtTime(t) + ' of ' + fmtTime(dur));
     }
   }
   function resetSeek() {
@@ -4631,6 +4635,7 @@
         if (userPaused) pausePos = t; else audio.currentTime = t;
       }
       scrubbing = false;
+      u.el.classList.remove('hold');
       paintSeek();
     });
   }
@@ -4788,6 +4793,36 @@
     const f = e.target.files && e.target.files[0];
     e.target.value = '';
     if (f) importLibrary(f);
+  });
+  // keyboard shortcuts (handy with a keyboard on iPad or desktop): Space play/pause, arrows seek 5 s,
+  // Shift + arrows previous/next song, Esc closes the open menu or the full screen player
+  function seekBy(delta) {
+    if (curId === null) return;
+    const dur = userPaused ? pauseDur : audio.duration;
+    if (!dur || !isFinite(dur)) return;
+    const t = Math.max(0, Math.min(dur - 0.5, (userPaused ? pausePos : audio.currentTime) + delta));
+    if (userPaused) pausePos = t; else { audio.currentTime = t; updatePosition(); }
+    paintSeek();
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+    const sheetOpen = !$('#sheet').classList.contains('hidden');
+    if (e.key === 'Escape') {
+      if (sheetOpen) { e.preventDefault(); closeSheet(); }
+      else if (fullOpen) { e.preventDefault(); closeFull(); }
+      return;
+    }
+    const t = e.target, tag = t && t.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
+    if (sheetOpen || !$('#alarmOverlay').classList.contains('hidden')) return;
+    if (e.key === ' ' || e.code === 'Space') {
+      if (tag === 'BUTTON' || (t && t.getAttribute && t.getAttribute('role') === 'button')) return; // let a focused button use its own key
+      e.preventDefault(); togglePlay();
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault(); if (e.shiftKey) next(false); else seekBy(5);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault(); if (e.shiftKey) prev(); else seekBy(-5);
+    }
   });
   // lets :active press effects work on iOS
   document.addEventListener('touchstart', () => {}, { passive: true });
