@@ -4542,6 +4542,8 @@
   ];
   const seek = seekUIs[0].el;
   let scrubbing = false;
+  let scrubUI = null;      // the bar being dragged; its purple fill follows your finger, not the song
+  let seekHold = null;     // { t, until } a just-made seek, shown until the player catches up to it
   // the right-hand time can show what is left instead of the length (tap it to switch; remembered)
   let showRemain = false;
   try { showRemain = localStorage.getItem('oxlsp-remaining') === '1'; } catch { /* ignore */ }
@@ -4628,11 +4630,19 @@
   function paintSeek() {
     if (seekTweening) return;
     const dur = userPaused ? pauseDur : audio.duration;
-    const t = userPaused ? pausePos : audio.currentTime;
+    let t = userPaused ? pausePos : audio.currentTime;
+    // right after a seek some browsers still report the old spot for a moment; keep showing where you let go
+    if (seekHold && !userPaused) {
+      if (Math.abs(t - seekHold.t) < 1 || performance.now() > seekHold.until) seekHold = null;
+      else t = seekHold.t;
+    }
     const pct = dur ? (t / dur) * 100 : 0;
     for (const u of seekUIs) {
-      u.el.style.setProperty('--pct', pct + '%');
-      if (!scrubbing) u.el.value = dur ? (t / dur) * 1000 : 0;
+      const held = scrubbing && (u === scrubUI || !scrubUI);
+      if (!held) {
+        u.el.style.setProperty('--pct', pct + '%');
+        u.el.value = dur ? (t / dur) * 1000 : 0;
+      }
       u.cur.textContent = fmtTime(t);
       u.dur.textContent = durText(t, dur);
       if (u.bubble.classList.contains('on')) placeBubble(u);
@@ -4640,7 +4650,7 @@
     }
   }
   function resetSeek() {
-    seekTweenGen++; seekTweening = false; clearRewindFx();
+    seekTweenGen++; seekTweening = false; clearRewindFx(); seekHold = null;
     for (const u of seekUIs) {
       u.el.value = 0;
       u.el.style.setProperty('--pct', '0%');
@@ -4649,9 +4659,14 @@
     }
   }
   // the thumb grows while you hold it and springs back when you let go
-  const releaseThumbs = () => { for (const u of seekUIs) { u.el.classList.remove('hold'); u.bubble.classList.remove('on'); } };
+  const releaseThumbs = () => {
+    for (const u of seekUIs) { u.el.classList.remove('hold'); u.bubble.classList.remove('on'); }
+    // let go without moving (no change event): hand the bar back to the song
+    if (scrubUI) setTimeout(() => { if (scrubbing && scrubUI) { scrubbing = false; scrubUI = null; paintSeek(); } }, 0);
+  };
   for (const u of seekUIs) {
     u.el.addEventListener('pointerdown', () => {
+      scrubbing = true; scrubUI = u;
       u.el.classList.add('hold');
       haptic('light');
       placeBubble(u);
@@ -4670,11 +4685,10 @@
   window.addEventListener('pointercancel', releaseThumbs);
   for (const u of seekUIs) {
     u.el.addEventListener('input', () => {
-      scrubbing = true;
+      scrubbing = true; scrubUI = u;
       const dur = userPaused ? pauseDur : audio.duration;
       if (dur) {
         u.el.style.setProperty('--pct', (u.el.value / 10) + '%');
-        u.cur.textContent = fmtTime((u.el.value / 1000) * dur);
         u.dur.textContent = durText((u.el.value / 1000) * dur, dur);
       }
       placeBubble(u);
@@ -4683,9 +4697,9 @@
       const dur = userPaused ? pauseDur : audio.duration;
       if (dur) {
         const t = (u.el.value / 1000) * dur;
-        if (userPaused) pausePos = t; else audio.currentTime = t;
+        if (userPaused) pausePos = t; else { seekHold = { t, until: performance.now() + 1500 }; audio.currentTime = t; }
       }
-      scrubbing = false;
+      scrubbing = false; scrubUI = null;
       u.el.classList.remove('hold');
       u.bubble.classList.remove('on');
       paintSeek();
