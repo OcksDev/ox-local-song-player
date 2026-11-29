@@ -25,6 +25,9 @@
   }
   /* touch-action: manipulation turns off double-tap zoom everywhere (rows that set their own touch-action keep it) */
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  /* no scrollbars anywhere (desktop browsers would otherwise show a wide grey bar); wheel, trackpad and touch still scroll */
+  * { scrollbar-width: none; }
+  *::-webkit-scrollbar { display: none; width: 0; height: 0; }
   html { height: 100%; margin: 0; background: var(--panel); overflow: hidden; overscroll-behavior: none; }
   body {
     margin: 0;
@@ -5158,7 +5161,10 @@
     const full = Math.max(screen.width, screen.height);
     const standalone = navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
     const landscape = window.matchMedia && matchMedia('(orientation: landscape)').matches;
-    if (standalone && !landscape) {
+    // iPhone / iPad only: an installed desktop app window that happens to be taller than wide must not be
+    // stretched to the monitor's height (that pushed the player bar off the bottom of the window)
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (ios && standalone && !landscape) {
       html.style.setProperty('--full', full + 'px');
       html.classList.add('gapfix');
     } else {
