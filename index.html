@@ -20,6 +20,7 @@
     --muted: #9a8bb8;
     --accent: #a86bff;
     --accent-ink: #0a0612;
+    --search-icon: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='%239a8bb8'%3E%3Cpath%20d='M15.5%2014h-.79l-.28-.27A6.47%206.47%200%200%200%2016%209.5%206.5%206.5%200%201%200%209.5%2016c1.61%200%203.09-.59%204.23-1.57l.27.28v.79l5%204.99L20.49%2019l-4.99-5zm-6%200C7.01%2014%205%2011.99%205%209.5S7.01%205%209.5%205%2014%207.01%2014%209.5%2011.99%2014%209.5%2014z'/%3E%3C/svg%3E"); /* the magnifier in the search bar; themes recolour it */
     --accent-rgb: 168, 107, 255; /* the accent as r, g, b for see-through glows; themes change it too */
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   }
@@ -59,7 +60,7 @@
   header { gap: 10px; }
   .search {
     flex: 1; min-width: 0; height: 42px; color: var(--text); border: 0; border-radius: 999px;
-    background: var(--panel) url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='%239a8bb8'%3E%3Cpath%20d='M15.5%2014h-.79l-.28-.27A6.47%206.47%200%200%200%2016%209.5%206.5%206.5%200%201%200%209.5%2016c1.61%200%203.09-.59%204.23-1.57l.27.28v.79l5%204.99L20.49%2019l-4.99-5zm-6%200C7.01%2014%205%2011.99%205%209.5S7.01%205%209.5%205%2014%207.01%2014%209.5%2011.99%2014%209.5%2014z'/%3E%3C/svg%3E") no-repeat 14px center; background-size: 20px;
+    background: var(--panel) var(--search-icon) no-repeat 14px center; background-size: 20px;
     padding: 0 16px 0 42px; font: inherit; font-size: 16px; -webkit-appearance: none; appearance: none;
   }
   .search:focus { background-color: var(--panel-2); }
@@ -169,7 +170,7 @@
   .pfstats h3 { margin: 0 8px 6px; font-size: 17px; }
   .pfstats .sheet-sec { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin: 14px 10px 4px; }
   .wcard { position: relative; overflow: hidden; max-width: 440px; margin: 0 auto; border-radius: 24px; padding: 26px 22px 20px; color: #fff;
-    background: linear-gradient(155deg, #1d0540 0%, #6b2cf5 55%, #d96bff 100%); box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
+    background: var(--wg0, linear-gradient(155deg, #1d0540 0%, #6b2cf5 55%, #d96bff 100%)); box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
   .wcard::before, .wcard::after { content: ''; position: absolute; width: 420px; height: 420px; border-radius: 50%; pointer-events: none;
     background: radial-gradient(circle, rgba(255, 255, 255, .22), transparent 65%); }
   .wcard::before { left: -170px; top: -190px; }
@@ -420,12 +421,12 @@
   .wslide::before { left: -45vmax; top: -50vmax; }
   .wslide::after { right: -50vmax; bottom: -55vmax; }
   .wslide > * { position: relative; z-index: 1; }
-  .wslide.g0 { background: linear-gradient(155deg, #1d0540 0%, #6b2cf5 55%, #d96bff 100%); }
-  .wslide.g1 { background: linear-gradient(155deg, #041f3d 0%, #0a6cff 60%, #3fe0ff 100%); }
-  .wslide.g2 { background: linear-gradient(155deg, #3d0a1f 0%, #e8325f 60%, #ff9a5a 100%); }
-  .wslide.g3 { background: linear-gradient(155deg, #052b22 0%, #0fa37a 60%, #9bf56a 100%); }
-  .wslide.g4 { background: linear-gradient(155deg, #2b1a05 0%, #f08a0b 60%, #ffd84d 100%); }
-  .wslide.g5 { background: linear-gradient(155deg, #2a0540 0%, #c21fd1 55%, #ff7ac8 100%); }
+  .wslide.g0 { background: var(--wg0, linear-gradient(155deg, #1d0540 0%, #6b2cf5 55%, #d96bff 100%)); }
+  .wslide.g1 { background: var(--wg1, linear-gradient(155deg, #041f3d 0%, #0a6cff 60%, #3fe0ff 100%)); }
+  .wslide.g2 { background: var(--wg2, linear-gradient(155deg, #3d0a1f 0%, #e8325f 60%, #ff9a5a 100%)); }
+  .wslide.g3 { background: var(--wg3, linear-gradient(155deg, #052b22 0%, #0fa37a 60%, #9bf56a 100%)); }
+  .wslide.g4 { background: var(--wg4, linear-gradient(155deg, #2b1a05 0%, #f08a0b 60%, #ffd84d 100%)); }
+  .wslide.g5 { background: var(--wg5, linear-gradient(155deg, #2a0540 0%, #c21fd1 60%, #ff7ac8 100%)); }
   .wk { font-size: 13px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; opacity: .85; }
   .wtitle { font-size: 30px; font-weight: 800; line-height: 1.15; max-width: 100%; overflow-wrap: anywhere; }
   .wtitle.big { font-size: 40px; }
@@ -2947,7 +2948,7 @@
         if (reduceMotion()) return;
         const st = root.querySelector('.wslide.on');
         const box = mk('div', 'wconf');
-        const cols = ['#ffd84d', '#ff6ba0', '#3fe0ff', '#9bf56a', '#ffffff', '#c59bff'];
+        const cols = activeTheme ? themeStars() : ['#ffd84d', '#ff6ba0', '#3fe0ff', '#9bf56a', '#ffffff', '#c59bff'];
         for (let i = 0; i < 30; i++) {
           const p = mk('i');
           const a = Math.random() * Math.PI * 2, r = 120 + Math.random() * 190;
@@ -3139,7 +3140,8 @@
     // the same 155deg gradient as the card
     const a = 155 * Math.PI / 180, dx = Math.sin(a), dy = -Math.cos(a), len = Math.abs(W * dx) + Math.abs(H * dy);
     const g = x.createLinearGradient(W / 2 - dx * len / 2, H / 2 - dy * len / 2, W / 2 + dx * len / 2, H / 2 + dy * len / 2);
-    g.addColorStop(0, '#1d0540'); g.addColorStop(0.55, '#6b2cf5'); g.addColorStop(1, '#d96bff');
+    const wc = wrapCols[0]; // the active theme's colours
+    g.addColorStop(0, wc[0]); g.addColorStop(0.55, wc[1]); g.addColorStop(1, wc[2]);
     x.fillStyle = g; x.fillRect(0, 0, W, H);
     const glow = (cx, cy, r) => {
       const rg = x.createRadialGradient(cx, cy, 0, cx, cy, r);
@@ -5669,6 +5671,43 @@
       stars: ['#f0414f', '#ffffff', '#3ccf7a', '#f2c94c', '#ff8a93', '#c9f2d8'] }
   ];
   const themeById = (id) => THEMES.find((t) => t.id === id) || null;
+  // Wrapped slides use six gradients (dark, bright, light). The usual purple theme keeps its mix of colours;
+  // a seasonal theme builds all six from its own colours.
+  const BASE_WRAP = [['#1d0540', '#6b2cf5', '#d96bff'], ['#041f3d', '#0a6cff', '#3fe0ff'], ['#3d0a1f', '#e8325f', '#ff9a5a'],
+    ['#052b22', '#0fa37a', '#9bf56a'], ['#2b1a05', '#f08a0b', '#ffd84d'], ['#2a0540', '#c21fd1', '#ff7ac8']];
+  let wrapCols = BASE_WRAP; // the gradients now in use
+  function hexHsl(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+    if (!d) return [0, 0, l];
+    const sat = d / (1 - Math.abs(2 * l - 1));
+    let h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h = (h * 60 + 360) % 360;
+    return [h, sat, l];
+  }
+  const hslCss = (h, s, l) => 'hsl(' + Math.round(((h % 360) + 360) % 360) + ', ' + Math.round(Math.min(1, s) * 100) + '%, ' + Math.round(l * 100) + '%)';
+  function wrapTriples(t) {
+    if (!t) return BASE_WRAP;
+    // the theme's own colours, skipping whites, greys and near-duplicate hues
+    const src = [];
+    [t.accent, ...t.stars].forEach((c) => {
+      const hsl = hexHsl(c);
+      if (hsl[1] < 0.35) return;
+      if (src.some((x) => Math.abs(((x[0] - hsl[0] + 540) % 360) - 180) < 14)) return;
+      src.push(hsl);
+    });
+    if (!src.length) src.push(hexHsl(t.accent));
+    return [0, 1, 2, 3, 4, 5].map((i) => {
+      const [h0, s0] = src[i % src.length];
+      const k = Math.floor(i / src.length); // more slides than colours: nudge the hue a little, staying in the theme's family
+      const h = h0 + (k ? (k % 2 ? -1 : 1) * Math.min(18, 12 * Math.ceil(k / 2)) : 0);
+      const s = Math.max(s0, 0.75);
+      return [hslCss(h, s * 0.9, 0.11), hslCss(h, s, 0.46), hslCss(h + 8, s, 0.66)];
+    });
+  }
+  // the search bar's magnifier is an image, so it is rebuilt in the theme's muted colour
+  const searchIcon = (hex) => `url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='%23${hex.replace('#', '')}'%3E%3Cpath%20d='M15.5%2014h-.79l-.28-.27A6.47%206.47%200%200%200%2016%209.5%206.5%206.5%200%201%200%209.5%2016c1.61%200%203.09-.59%204.23-1.57l.27.28v.79l5%204.99L20.49%2019l-4.99-5zm-6%200C7.01%2014%205%2011.99%205%209.5S7.01%205%209.5%205%2014%207.01%2014%209.5%2011.99%2014%209.5%2014z'/%3E%3C/svg%3E")`;
   // Western Easter Sunday (anonymous Gregorian algorithm)
   function easterOf(y) {
     const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
@@ -5715,6 +5754,9 @@
     r.setProperty('--accent', p.accent);
     r.setProperty('--accent-ink', p.accentInk);
     r.setProperty('--accent-rgb', hexRgb(p.accent));
+    r.setProperty('--search-icon', searchIcon(p.muted));
+    wrapCols = wrapTriples(t);
+    wrapCols.forEach((c, i) => r.setProperty('--wg' + i, 'linear-gradient(155deg, ' + c[0] + ' 0%, ' + c[1] + (i ? ' 60%, ' : ' 55%, ') + c[2] + ' 100%)'));
     document.documentElement.dataset.theme = t ? t.id : '';
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', p.ink);
