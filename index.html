@@ -327,6 +327,60 @@
     footer .controls button.play.pulse { position: relative; animation: playBounce .7s cubic-bezier(.2, 1.8, .4, 1); }
     footer .controls button.play.pulse::after { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--accent); pointer-events: none; animation: fRing .8s ease-out .12s both; }
   }
+  /* Wrapped: full-screen story slides */
+  #wrapped { position: fixed; inset: 0; z-index: 40; color: #fff; background: #12062a; overflow: hidden; user-select: none; -webkit-user-select: none; }
+  .wstage, .wslide { position: absolute; inset: 0; }
+  .wslide { display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 10px;
+    padding: calc(env(safe-area-inset-top, 0px) + 70px) 28px calc(env(safe-area-inset-bottom, 0px) + 40px);
+    opacity: 0; pointer-events: none; transition: opacity .35s ease; overflow: hidden; }
+  .wslide.on { opacity: 1; pointer-events: auto; }
+  .wslide::before, .wslide::after { content: ''; position: absolute; width: 90vmax; height: 90vmax; border-radius: 50%; pointer-events: none;
+    background: radial-gradient(circle, rgba(255, 255, 255, .2), transparent 65%); }
+  .wslide::before { left: -45vmax; top: -50vmax; }
+  .wslide::after { right: -50vmax; bottom: -55vmax; }
+  .wslide > * { position: relative; z-index: 1; }
+  .wslide.g0 { background: linear-gradient(155deg, #1d0540 0%, #6b2cf5 55%, #d96bff 100%); }
+  .wslide.g1 { background: linear-gradient(155deg, #041f3d 0%, #0a6cff 60%, #3fe0ff 100%); }
+  .wslide.g2 { background: linear-gradient(155deg, #3d0a1f 0%, #e8325f 60%, #ff9a5a 100%); }
+  .wslide.g3 { background: linear-gradient(155deg, #052b22 0%, #0fa37a 60%, #9bf56a 100%); }
+  .wslide.g4 { background: linear-gradient(155deg, #2b1a05 0%, #f08a0b 60%, #ffd84d 100%); }
+  .wslide.g5 { background: linear-gradient(155deg, #2a0540 0%, #c21fd1 55%, #ff7ac8 100%); }
+  .wk { font-size: 13px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; opacity: .85; }
+  .wtitle { font-size: 30px; font-weight: 800; line-height: 1.15; max-width: 100%; overflow-wrap: anywhere; }
+  .wtitle.big { font-size: 40px; }
+  .wtitle.wsong { font-size: clamp(28px, 9vw, 44px); }
+  .wbig { font-size: clamp(64px, 24vw, 120px); font-weight: 900; line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+  .wsub { font-size: 16px; opacity: .88; line-height: 1.4; max-width: 340px; overflow-wrap: anywhere; }
+  .whint { position: absolute !important; bottom: calc(env(safe-area-inset-bottom, 0px) + 34px); font-size: 13px; opacity: .7; }
+  .wnote { font-size: 12px; opacity: .75; line-height: 1.4; max-width: 320px; margin-top: 8px; }
+  .wrows { width: 100%; max-width: 420px; text-align: left; margin-top: 8px; }
+  .wrow { display: flex; align-items: center; gap: 14px; padding: 13px 0; border-bottom: 1px solid rgba(255, 255, 255, .22); }
+  .wrank { font-size: 28px; font-weight: 900; width: 30px; flex: none; opacity: .9; }
+  .wname { flex: 1; min-width: 0; font-weight: 700; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wnum { font-size: 13px; opacity: .85; white-space: nowrap; flex: none; }
+  .wstat { margin: 6px 0; }
+  .wstat .wval { font-size: 34px; font-weight: 800; line-height: 1.15; }
+  .wdone { margin-top: 18px; background: #fff; color: #2a0b57; border: 0; border-radius: 999px; padding: 13px 38px; font: inherit; font-size: 16px; font-weight: 700; }
+  .wprog { position: absolute; z-index: 3; top: calc(env(safe-area-inset-top, 0px) + 10px); left: 14px; right: 58px; display: flex; gap: 4px; pointer-events: none; }
+  .wprog span { flex: 1; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, .3); overflow: hidden; }
+  .wprog span::after { content: ''; display: block; height: 100%; width: 0; background: #fff; transition: width .35s ease; }
+  .wprog span.done::after { width: 100%; }
+  .wclose { position: absolute; z-index: 3; top: calc(env(safe-area-inset-top, 0px) + 20px); right: 14px; width: 36px; height: 36px; border-radius: 50%;
+    border: 0; background: rgba(0, 0, 0, .28); color: #fff; font-size: 16px; line-height: 1; }
+  .wconf { position: absolute !important; inset: 0; pointer-events: none; z-index: 2; }
+  .wconf i { position: absolute; left: 50%; top: 42%; width: 8px; height: 14px; border-radius: 2px; background: var(--c); }
+  .wslide .wrise { opacity: 0; }
+  .wslide.leaving .wrise { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { .wslide.on .wrise { opacity: 1; } }
+  @media (prefers-reduced-motion: no-preference) {
+    #wrapped { animation: wOpen .45s cubic-bezier(.2, .9, .3, 1) both; }
+    #wrapped.closing { animation: wClose .26s ease-in both; pointer-events: none; }
+    .wslide.on .wrise { animation: wRise .65s cubic-bezier(.2, 1.2, .4, 1) both; animation-delay: calc(var(--i, 0) * 110ms + 120ms); }
+    .wslide.on::before { animation: wDrift 9s ease-in-out infinite alternate; }
+    .wslide.on::after { animation: wDrift 11s ease-in-out infinite alternate-reverse; }
+    .wconf i { animation: wConf 1.5s cubic-bezier(.1, .7, .3, 1) both; animation-delay: var(--d, 0ms); }
+    .wdone:active, .wclose:active { transform: scale(.92); }
+  }
   /* the sheet's own shadow fills the gap under it while it overshoots upward */
   #sheet .panel { box-shadow: 0 80px 0 0 var(--panel); }
   @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
@@ -360,6 +414,11 @@
   @keyframes nowOutU { from { opacity: 1; transform: none; } 70% { opacity: 0; } to { opacity: 0; transform: translateY(-14px); } }
   @keyframes seekBump { from { opacity: .3; transform: scaleX(.92); } to { opacity: 1; transform: none; } }
   @keyframes playBounce { from { transform: scale(.35); } to { transform: none; } }
+  @keyframes wRise { from { opacity: 0; transform: translateY(28px) scale(.94); } to { opacity: 1; transform: none; } }
+  @keyframes wOpen { from { opacity: 0; transform: scale(1.06); } to { opacity: 1; transform: none; } }
+  @keyframes wClose { from { opacity: 1; transform: none; } to { opacity: 0; transform: scale(.96); } }
+  @keyframes wDrift { from { transform: translate(0, 0); } to { transform: translate(8vmax, 6vmax); } }
+  @keyframes wConf { from { opacity: 1; transform: translate(0, 0) rotate(0); } to { opacity: 0; transform: translate(var(--x), var(--y)) rotate(var(--r)); } }
   button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   /* compact song rows: pinch in on a song list to compact it, spread out to bring the subtitles back.
@@ -645,23 +704,32 @@
   // Importing a backup: keep the bigger numbers, so re-importing your own backup never double-counts.
   async function mergeStat(id, m) {
     const plays = Number(m.plays) || 0, last = Number(m.lastPlayed) || 0, first = Number(m.firstPlayed) || 0, dur = Number(m.dur) || 0, time = Number(m.listenTime) || 0, skips = Number(m.skips) || 0;
-    if (!plays && !last && !first && !dur && !time && !skips) return;
+    const cleanTs = (a) => (Array.isArray(a) ? a.filter((x) => Number.isFinite(x) && x > 0).slice(-20000) : []);
+    const hist = cleanTs(m.hist), shist = cleanTs(m.shist);
+    if (!plays && !last && !first && !dur && !time && !skips && !hist.length && !shist.length) return;
     const cur = statOf(id);
     const firsts = [cur.firstPlayed, first].filter((x) => x > 0);
-    await putStat({
+    // dated listens and skips are merged as sets, so re-importing a backup never doubles them
+    const union = (a, b) => (a && a.length) || b.length ? [...new Set([...(a || []), ...b])].sort((x, y) => x - y) : null;
+    const h = union(cur.hist, hist), sh = union(cur.shist, shist);
+    const rec = {
       id,
-      plays: Math.max(cur.plays || 0, plays),
-      skips: Math.max(cur.skips || 0, skips),
+      plays: Math.max(cur.plays || 0, plays, h ? h.length : 0),
+      skips: Math.max(cur.skips || 0, skips, sh ? sh.length : 0),
       lastPlayed: Math.max(cur.lastPlayed || 0, last),
       firstPlayed: firsts.length ? Math.min(...firsts) : 0,
       dur: cur.dur || dur,
       time: Math.max(cur.time || 0, time)
-    });
+    };
+    if (h) rec.hist = h;
+    if (sh) rec.shist = sh;
+    await putStat(rec);
   }
   async function recordListen(id) {
     const st = { ...statOf(id) };
     const now = Date.now();
     st.plays = (st.plays || 0) + 1;
+    st.hist = (st.hist || []).concat(now); // dated listens, for Wrapped
     st.lastPlayed = now;
     if (!st.firstPlayed) st.firstPlayed = now;
     await putStat(st);
@@ -670,6 +738,7 @@
   function recordSkip(id) {
     const st = { ...statOf(id) };
     st.skips = (st.skips || 0) + 1;
+    st.shist = (st.shist || []).concat(Date.now());
     return putStat(st);
   }
   function maybeRecordSkip() {
@@ -732,10 +801,11 @@
   // ---------- skip silence at the start and end of songs ----------
   // With the setting on, each song is decoded once in the background (at a low sample rate) to find where the sound
   // really starts and ends. The result is remembered, so the next play is instant. Skipped time never counts as listening.
-  const SKIP_SIL_KEY = 'oxlsp-skip-silence', SIL_STORE = 'oxlsp-silence';
+  const SKIP_SIL_KEY = 'oxlsp-skip-silence', SIL_STORE = 'oxlsp-silence-v2';
   let skipSilence = false;
   try { skipSilence = localStorage.getItem(SKIP_SIL_KEY) === '1'; } catch { /* ignore */ }
   const silCache = new Map(); // song id -> { size, inn, tail }: seconds of silence at the start and at the end
+  try { localStorage.removeItem('oxlsp-silence'); } catch { /* ignore */ } // results from the older, tighter start detection
   try {
     const raw = JSON.parse(localStorage.getItem(SIL_STORE) || '{}');
     for (const k of Object.keys(raw)) { const a = raw[k]; if (Array.isArray(a) && a.length === 3) silCache.set(Number(k), { size: a[0], inn: a[1], tail: a[2] }); }
@@ -802,7 +872,7 @@
     const dur = n / rate;
     let inn = 0, tail = 0;
     if (first >= 0) {
-      inn = Math.max(0, first * block / rate - 0.05);
+      inn = Math.max(0, first * block / rate - 0.1); // step back a little so the first note isn't clipped
       tail = Math.max(0, dur - Math.min(dur, (last + 1) * block / rate + 0.15));
       if (inn < 0.3) inn = 0;   // not worth a jump
       if (tail < 0.6) tail = 0;
@@ -2440,6 +2510,7 @@
     h.textContent = 'Library';
     panel.appendChild(h);
     sheetOpt(panel, 'Listening stats', () => { closeSheet(); afterSheet(openLibraryStats); });
+    sheetOpt(panel, 'Wrapped: your last year', () => { closeSheet(); afterSheet(openWrapped); });
     sheetOpt(panel, sleep ? 'Sleep timer (on)\u2026' : 'Sleep timer\u2026', () => { closeSheet(); afterSheet(openSleepMenu); });
     sheetOpt(panel, 'Export library & playlists', () => { closeSheet(); exportLibrary(); });
     sheetOpt(panel, 'Import library & playlists', () => {
@@ -2452,6 +2523,236 @@
     sheetOpt(panel, 'Clear all data', () => { closeSheet(); clearAllData(); }, true);
     sheetCancel(panel, 'Cancel');
     showSheet();
+  }
+
+  // ---------- Wrapped: a look back at the last 12 months ----------
+  // Listens and skips are logged with timestamps from now on. Older listens that have no date are spread across the
+  // time between a song's first and last listen, so they are estimates.
+  function playsIn(st, W) {
+    const H = st.hist || [];
+    const inH = H.reduce((n, t) => n + (t >= W ? 1 : 0), 0);
+    const legacy = Math.max(0, (st.plays || 0) - H.length);
+    const F = st.firstPlayed || 0;
+    if (!legacy || !F) return { n: inH, est: false };
+    const T0 = H.length ? H.reduce((a, b) => Math.min(a, b), Infinity) : (st.lastPlayed || F);
+    if (T0 <= W) return { n: inH, est: false };
+    if (F >= W) return { n: inH + legacy, est: false };
+    return { n: inH + Math.round(legacy * Math.min(1, (T0 - W) / Math.max(1, T0 - F))), est: true };
+  }
+  function skipsIn(st, W) {
+    const H = st.shist || [];
+    // skips only started being counted recently, so undated ones count as recent
+    return H.reduce((n, t) => n + (t >= W ? 1 : 0), 0) + Math.max(0, (st.skips || 0) - H.length);
+  }
+  function wrappedData() {
+    flushTime();
+    const now = Date.now(), W = now - 365 * 86400000;
+    let estimated = false, totalPlays = 0, totalMin = 0, anyHist = false;
+    const ts = [];
+    const rows = songs.map((s) => {
+      const st = statOf(s.id);
+      const pw = playsIn(st, W);
+      if (pw.est) estimated = true;
+      if (st.hist && st.hist.length) anyHist = true;
+      (st.hist || []).forEach((t) => { if (t >= W) ts.push(t); });
+      const minutes = st.plays ? (timeOf(s.id) * (pw.n / st.plays)) / 60 : 0;
+      totalPlays += pw.n; totalMin += minutes;
+      return { id: s.id, title: songTitle(s), plays: pw.n, skips: skipsIn(st, W), minutes, first: st.firstPlayed || 0 };
+    });
+    const heard = rows.filter((r) => r.plays > 0).sort((a, b) => b.plays - a.plays || b.minutes - a.minutes || a.title.localeCompare(b.title));
+    const fresh = heard.filter((r) => r.first >= W);
+    const stinker = rows.filter((r) => r.skips > 0).sort((a, b) => b.skips - a.skips || a.plays - b.plays)[0] || null;
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const pls = playlists.map((pl) => {
+      let plays = 0;
+      validIds(pl).forEach((id) => { plays += (byId.get(id) || { plays: 0 }).plays; });
+      return { name: pl.name, plays };
+    }).filter((x) => x.plays > 0).sort((a, b) => b.plays - a.plays).slice(0, 3);
+    // when you listen (only from listens that have a date)
+    let rhythm = null;
+    if (ts.length >= 15) {
+      const months = new Map(), hours = new Array(24).fill(0), days = new Set();
+      const dn = (t) => Math.floor((t - new Date(t).getTimezoneOffset() * 60000) / 86400000);
+      ts.forEach((t) => {
+        const d = new Date(t);
+        const mk = d.getFullYear() * 12 + d.getMonth();
+        months.set(mk, (months.get(mk) || 0) + 1);
+        hours[d.getHours()]++;
+        days.add(dn(t));
+      });
+      let bm = null; for (const [k, v] of months) if (!bm || v > bm.v) bm = { k, v };
+      const bh = hours.indexOf(Math.max(...hours));
+      const sorted = [...days].sort((a, b) => a - b);
+      let best = 1, run = 1;
+      for (let i = 1; i < sorted.length; i++) { run = sorted[i] === sorted[i - 1] + 1 ? run + 1 : 1; if (run > best) best = run; }
+      const persona = bh >= 5 && bh < 11 ? 'Early bird' : bh >= 11 && bh < 17 ? 'Daytime listener' : bh >= 17 && bh < 22 ? 'Evening listener' : 'Night owl';
+      rhythm = {
+        month: new Date(Math.floor(bm.k / 12), bm.k % 12, 1).toLocaleString(undefined, { month: 'long' }), monthPlays: bm.v,
+        hour: new Date(2000, 0, 1, bh).toLocaleTimeString(undefined, { hour: 'numeric' }), persona,
+        streak: best, activeDays: days.size
+      };
+    }
+    return { now, W, rows, heard, fresh, stinker, pls, rhythm, totalPlays, totalMin, estimated, anyHist };
+  }
+
+  function openWrapped() {
+    const d = wrappedData();
+    const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+    const rise = (e, i) => { e.classList.add('wrise'); e.style.setProperty('--i', i); return e; };
+    const fmtN = (n) => n.toLocaleString();
+    const countUp = (node, to) => {
+      if (reduceMotion()) { node.textContent = fmtN(to); return; }
+      const t0 = performance.now(), dur = 1400;
+      node.textContent = fmtN(0);
+      const tick = (now) => {
+        const k = Math.min(1, (now - t0) / dur);
+        node.textContent = fmtN(Math.round(to * (1 - Math.pow(1 - k, 3))));
+        if (k < 1 && node.isConnected) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    };
+    const rows = (items) => {
+      const box = mk('div', 'wrows');
+      items.forEach((it, i) => {
+        const r = rise(mk('div', 'wrow'), i + 2);
+        r.append(mk('span', 'wrank', String(i + 1)), mk('span', 'wname', it.name), mk('span', 'wnum', it.num));
+        box.appendChild(r);
+      });
+      return box;
+    };
+    const stat = (k, v, sub, i) => {
+      const r = rise(mk('div', 'wstat'), i);
+      r.append(mk('div', 'wk', k), mk('div', 'wval', v));
+      if (sub) r.appendChild(mk('div', 'wsub', sub));
+      return r;
+    };
+    const fmtD = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    const slides = [];
+    const add = (bg, nodes, onShow) => slides.push({ bg, nodes, onShow });
+    const doneBtn = () => { const b = rise(mk('button', 'wdone', 'Done'), 6); b.type = 'button'; b.addEventListener('click', () => close()); return b; };
+
+    if (!d.totalPlays) {
+      add(0, [rise(mk('div', 'wk', 'OXLSP Wrapped'), 0), rise(mk('div', 'wtitle', 'Nothing to wrap up yet'), 1),
+        rise(mk('div', 'wsub', 'Listen to some songs and come back. A listen counts after 30 seconds of playing.'), 2), doneBtn()]);
+    } else {
+      const top = d.heard[0];
+      add(0, [rise(mk('div', 'wk', 'OXLSP Wrapped'), 0), rise(mk('div', 'wtitle big', 'Your last 12 months in music'), 1),
+        rise(mk('div', 'wsub', fmtD(d.W) + ' \u2013 ' + fmtD(d.now)), 2), rise(mk('div', 'whint', 'Tap to continue'), 4)]);
+
+      const mins = mk('div', 'wbig');
+      add(1, [rise(mk('div', 'wk', 'You listened for'), 0), rise(mins, 1), rise(mk('div', 'wtitle', 'minutes'), 2),
+        rise(mk('div', 'wsub', 'About ' + fmtLong(d.totalMin * 60) + ' of music'), 3),
+        rise(mk('div', 'wsub', plural(d.totalPlays, 'listen') + ' across ' + plural(d.heard.length, 'song')), 4)],
+        () => countUp(mins, Math.round(d.totalMin)));
+
+      add(2, [rise(mk('div', 'wk', 'Your #1 song'), 0), rise(mk('div', 'wtitle big wsong', top.title), 1),
+        rise(mk('div', 'wsub', plural(top.plays, 'listen') + ' \u00b7 ' + fmtN(Math.round(top.minutes)) + ' min'), 2),
+        rise(mk('div', 'wsub', top.plays >= 10 ? 'You really couldn\u2019t get enough.' : 'A true favourite.'), 3)]);
+
+      if (d.heard.length > 1) {
+        add(3, [rise(mk('div', 'wk', 'Your top songs'), 0),
+          rows(d.heard.slice(0, 5).map((r) => ({ name: r.title, num: plural(r.plays, 'listen') })))]);
+      }
+      if (d.pls.length) {
+        add(4, [rise(mk('div', 'wk', 'Your top playlists'), 0),
+          rows(d.pls.map((p) => ({ name: p.name, num: plural(p.plays, 'listen') })))]);
+      }
+      if (d.fresh.length) {
+        const n = mk('div', 'wbig');
+        add(5, [rise(mk('div', 'wk', 'Fresh finds'), 0), rise(n, 1), rise(mk('div', 'wtitle', d.fresh.length === 1 ? 'new song you tried' : 'new songs you tried'), 2),
+          rise(mk('div', 'wsub', 'Most played new find: ' + d.fresh[0].title + ' (' + plural(d.fresh[0].plays, 'listen') + ')'), 3)],
+          () => countUp(n, d.fresh.length));
+      }
+      if (d.stinker) {
+        const s = d.stinker;
+        add(2, [rise(mk('div', 'wk', 'Potential stinker'), 0), rise(mk('div', 'wtitle big wsong', s.title), 1),
+          rise(mk('div', 'wsub', 'Skipped ' + plural(s.skips, 'time') + ' \u00b7 listened ' + plural(s.plays, 'time')), 2),
+          rise(mk('div', 'wsub', s.skips > s.plays ? 'You skip it more than you play it.' : 'Yet it stays in your library.'), 3)]);
+      }
+      if (d.rhythm) {
+        const r = d.rhythm;
+        add(3, [rise(mk('div', 'wk', 'Your rhythm'), 0),
+          stat('Busiest month', r.month, plural(r.monthPlays, 'listen'), 1),
+          stat('Favourite time', r.hour, r.persona, 2),
+          stat('Longest streak', plural(r.streak, 'day') + ' in a row', plural(r.activeDays, 'day') + ' with music', 3)]);
+      }
+      const note = [];
+      if (d.estimated) note.push('Listens from before dates were tracked are estimated.');
+      if (!d.rhythm) note.push('Busiest month, favourite time and streaks will appear as you keep listening.');
+      const last = [rise(mk('div', 'wk', 'That\u2019s a wrap'), 0),
+        stat('Listens', fmtN(d.totalPlays), null, 1), stat('Minutes', fmtN(Math.round(d.totalMin)), null, 2),
+        stat('Songs heard', fmtN(d.heard.length), d.fresh.length ? plural(d.fresh.length, 'new find') : null, 3)];
+      if (note.length) last.push(rise(mk('div', 'wnote', note.join(' ')), 4));
+      last.push(doneBtn());
+      add(0, last, () => {
+        if (reduceMotion()) return;
+        const st = root.querySelector('.wslide.on');
+        const box = mk('div', 'wconf');
+        const cols = ['#ffd84d', '#ff6ba0', '#3fe0ff', '#9bf56a', '#ffffff', '#c59bff'];
+        for (let i = 0; i < 30; i++) {
+          const p = mk('i');
+          const a = Math.random() * Math.PI * 2, r = 120 + Math.random() * 190;
+          p.style.setProperty('--x', Math.round(Math.cos(a) * r) + 'px');
+          p.style.setProperty('--y', Math.round(Math.sin(a) * r - 60) + 'px');
+          p.style.setProperty('--r', Math.round(Math.random() * 720 - 360) + 'deg');
+          p.style.setProperty('--c', cols[i % cols.length]);
+          p.style.setProperty('--d', Math.round(Math.random() * 180) + 'ms');
+          box.appendChild(p);
+        }
+        st.appendChild(box);
+        setTimeout(() => box.remove(), 2200);
+      });
+    }
+
+    const root = mk('div');
+    root.id = 'wrapped';
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-label', 'Wrapped');
+    const prog = mk('div', 'wprog');
+    const stage = mk('div', 'wstage');
+    slides.forEach((sl, i) => {
+      prog.appendChild(mk('span'));
+      const el = mk('div', 'wslide g' + sl.bg);
+      sl.nodes.forEach((n) => el.appendChild(n));
+      sl.el = el;
+      stage.appendChild(el);
+    });
+    const x = mk('button', 'wclose', '\u2715');
+    x.type = 'button';
+    x.setAttribute('aria-label', 'Close');
+    root.append(stage, prog, x);
+    let cur = -1, closing = false;
+    const go = (i) => {
+      if (closing || i === cur) return;
+      i = Math.max(0, Math.min(slides.length - 1, i));
+      if (i === cur) return;
+      const prev = cur >= 0 ? slides[cur] : null;
+      if (prev) { prev.el.classList.remove('on'); prev.el.classList.add('leaving'); setTimeout(() => prev.el.classList.remove('leaving'), 450); }
+      cur = i;
+      slides[i].el.classList.add('on');
+      Array.from(prog.children).forEach((p, j) => p.classList.toggle('done', j <= i));
+      if (slides[i].onShow) slides[i].onShow();
+    };
+    function close() {
+      if (closing) return;
+      closing = true;
+      root.classList.add('closing');
+      setTimeout(() => root.remove(), reduceMotion() ? 0 : 260);
+    }
+    x.addEventListener('click', (e) => { e.stopPropagation(); close(); });
+    // tap the right side for next, the left side for previous; swiping works too
+    let sx = null;
+    root.addEventListener('pointerdown', (e) => { sx = e.clientX; });
+    root.addEventListener('pointerup', (e) => {
+      if (sx === null || e.target.closest('button')) { sx = null; return; }
+      const dx = e.clientX - sx;
+      sx = null;
+      if (Math.abs(dx) > 50) go(cur + (dx < 0 ? 1 : -1));
+      else if (e.clientX < window.innerWidth * 0.3) go(cur - 1);
+      else if (cur < slides.length - 1) go(cur + 1);
+    });
+    document.body.appendChild(root);
+    go(0);
   }
 
   function openSettingsMenu(redraw) {
@@ -2574,7 +2875,8 @@
           return {
             id: s.id, name: s.name, title: s.title || null, type: s.type || s.blob.type || 'audio/mpeg', size: s.blob.size, added: s.added || null,
             plays: st.plays || 0, skips: st.skips || 0, lastPlayed: st.lastPlayed || null, firstPlayed: st.firstPlayed || null, dur: st.dur || null,
-            listenTime: Math.round(timeOf(s.id)) || 0
+            listenTime: Math.round(timeOf(s.id)) || 0,
+            hist: st.hist && st.hist.length ? st.hist : undefined, shist: st.shist && st.shist.length ? st.shist : undefined
           };
         }),
         playlists: plHeaders
