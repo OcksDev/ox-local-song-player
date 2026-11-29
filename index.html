@@ -331,6 +331,10 @@
   /* the circle that grows out of the "Updated to ..." message */
   .upd-ring { position: fixed; z-index: 29; border-radius: 50%; background: var(--accent); pointer-events: none; transform: scale(0); opacity: 0; }
   @media (prefers-reduced-motion: no-preference) { .upd-ring { animation: updRing .8s cubic-bezier(.2, .75, .3, 1) both; } }
+  .upd-stars { position: fixed; inset: 0; z-index: 31; pointer-events: none; overflow: hidden; }
+  .upd-stars i { position: absolute; left: var(--cx); top: var(--cy); width: var(--s); height: var(--s); opacity: 0; will-change: transform, opacity;
+    animation: updStar var(--life) var(--d) both; }
+  .upd-stars svg { display: block; width: 100%; height: 100%; fill: var(--c); filter: drop-shadow(0 0 5px rgba(168, 107, 255, .9)); }
   /* Wrapped: full-screen story slides */
   #wrapped { position: fixed; inset: 0; z-index: 40; color: #fff; background: #12062a; overflow: hidden; user-select: none; -webkit-user-select: none; }
   .wstage, .wslide { position: absolute; inset: 0; }
@@ -423,6 +427,13 @@
     35% { opacity: .5; }
     100% { transform: scale(1); opacity: 0; }
   }
+  @keyframes updStar {
+    0% { opacity: 0; transform: translate(-50%, -50%) scale(0) rotate(0deg); animation-timing-function: cubic-bezier(.1, .8, .3, 1); }
+    8% { opacity: 1; }
+    30% { opacity: 1; transform: translate(calc(-50% + var(--x)), calc(-50% + var(--y))) scale(1.15) rotate(var(--r)); animation-timing-function: ease-out; }
+    70% { opacity: 1; }
+    100% { opacity: 0; transform: translate(calc(-50% + var(--x) * 1.12), calc(-50% + var(--y) * 1.12 + 24px)) scale(.7) rotate(calc(var(--r) * 1.4)); }
+  }
   @keyframes wRise { from { opacity: 0; transform: translateY(28px) scale(.94); } to { opacity: 1; transform: none; } }
   @keyframes wOpen { from { opacity: 0; transform: scale(1.06); } to { opacity: 1; transform: none; } }
   @keyframes wClose { from { opacity: 1; transform: none; } to { opacity: 0; transform: scale(.96); } }
@@ -443,6 +454,7 @@
      compact (pinch in, or the button beside New playlist) brings back the dense rows with the mark next to the name */
   li.plitem .art { position: relative; width: 72px; height: 72px; border-radius: 12px; }
   li.plitem .art > svg { width: 30px; height: 30px; }
+  li.plitem { margin-bottom: 10px; }
   li.plitem .pick { padding-top: 10px; padding-bottom: 10px; }
   li.plitem .title { font-size: 20px; }
   li.plitem .meta { font-size: 14px; }
@@ -451,7 +463,8 @@
     background: rgba(0, 0, 0, .6); border-radius: 7px; transform-origin: right bottom; }
   main.plcompact li.plitem .art { width: 44px; height: 44px; border-radius: 8px; }
   main.plcompact li.plitem .art > svg { width: 22px; height: 22px; }
-  main.plcompact li.plitem .pick { padding-top: 13px; padding-bottom: 13px; }
+  main.plcompact li.plitem { margin-bottom: 1px; }
+  main.plcompact li.plitem .pick { padding-top: 9px; padding-bottom: 9px; }
   main.plcompact li.plitem .title { font-size: 16px; }
   main.plcompact li.plitem .meta { font-size: 12px; }
   main.plcompact li.plitem .title .ytbadge { max-width: 1.5em; margin-right: .3em; opacity: 1; transform: none; }
@@ -461,6 +474,7 @@
   .plbar .cmpbtn { border-radius: 12px; padding: 0 16px; }
   .plbar .cmpbtn svg { width: 20px; height: 20px; }
   @media (prefers-reduced-motion: no-preference) {
+    li.plitem { transition: margin .3s cubic-bezier(.2, .8, .3, 1); }
     li.plitem .art { transition: width .3s cubic-bezier(.2, .8, .3, 1), height .3s cubic-bezier(.2, .8, .3, 1), border-radius .3s cubic-bezier(.2, .8, .3, 1); }
     li.plitem .art > svg { transition: width .3s cubic-bezier(.2, .8, .3, 1), height .3s cubic-bezier(.2, .8, .3, 1); }
     li.plitem .pick { transition: padding .3s cubic-bezier(.2, .8, .3, 1), background-color .12s; }
@@ -1497,6 +1511,29 @@
     document.body.appendChild(ring);
     ring.addEventListener('animationend', () => ring.remove());
     setTimeout(() => ring.remove(), 1600);
+    // purple stars fly out from the message, hang around for a second or two, then fade
+    const box = document.createElement('div');
+    box.className = 'upd-stars';
+    box.setAttribute('aria-hidden', 'true');
+    box.style.setProperty('--cx', cx + 'px');
+    box.style.setProperty('--cy', cy + 'px');
+    const cols = ['#a86bff', '#c59bff', '#8a4dff', '#d9b8ff', '#b57bff', '#9a5cff'];
+    const reach = Math.min(window.innerWidth, window.innerHeight);
+    for (let i = 0; i < 24; i++) {
+      const st = document.createElement('i');
+      const a = Math.random() * Math.PI * 2, r = reach * (0.18 + Math.random() * 0.4);
+      st.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 2l2.9 6.6 7.1.6-5.4 4.7 1.7 7-6.3-3.8-6.3 3.8 1.7-7L2 9.2l7.1-.6z"/></svg>';
+      st.style.setProperty('--x', Math.round(Math.cos(a) * r) + 'px');
+      st.style.setProperty('--y', Math.round(Math.sin(a) * r) + 'px');
+      st.style.setProperty('--r', Math.round(Math.random() * 300 - 150) + 'deg');
+      st.style.setProperty('--s', Math.round(12 + Math.random() * 16) + 'px');
+      st.style.setProperty('--c', cols[i % cols.length]);
+      st.style.setProperty('--d', Math.round(Math.random() * 160) + 'ms');
+      st.style.setProperty('--life', (1.7 + Math.random() * 0.6).toFixed(2) + 's');
+      box.appendChild(st);
+    }
+    document.body.appendChild(box);
+    setTimeout(() => box.remove(), 2800);
   }
   function holdToast() {
     const el = $('#toast');
