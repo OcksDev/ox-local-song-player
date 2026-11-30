@@ -12,6 +12,8 @@
 //                                         devices normally connect straight to each other.
 //   node relay.js --autostart             start the relay by itself, hidden, every time you log in to this PC
 //   node relay.js --autostart-remove      undo that
+//   node relay.js --install-launcher      let the app's "Start relay on this PC" button start the relay (one time; needs --key too)
+//   node relay.js --uninstall-launcher    undo that
 //
 // No packages to install, Node 18 or newer. The relay never stores anything: it forwards each message from one device
 // to the other and forgets it. A link only works with the secret token. The current link is always saved in relay-link.txt
@@ -97,8 +99,62 @@ function autostart(remove) {
     if ((cfg.tunnel || 'quick') === 'quick' && !cfg.url) console.log('Tip: the free quick tunnel gets a NEW address at every start. For a link that never changes run once:  node relay.js --tunnel tailscale');
   } catch (e) { console.log('Could not set up autostart: ' + e.message); process.exitCode = 1; }
 }
+// ----- "Start relay on this PC" in the app: an oxlsp-relay:// link handler that starts this script hidden -----
+// A web app cannot start programs, but it can open a link, and the system hands links it knows to the program registered for them.
+const SCHEME = 'oxlsp-relay';
+const LAUNCHED = args.some((a) => a.toLowerCase().startsWith(SCHEME + ':')); // started by the app's button
+function launcher(remove) {
+  const node = process.execPath, script = __filename, dir = __dirname, plat = process.platform;
+  const sq = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+  const sh = '#!/bin/sh\nexport PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"\ncd ' + sq(dir) + ' || exit 1\nnohup ' + sq(node) + ' ' + sq(script) + ' ' + SCHEME + '://start >/dev/null 2>&1 &\n';
+  if (!remove && !cfg.key) {
+    console.log('Add your sync key so the app can find the relay by itself:  node relay.js --key YOURKEY --install-launcher');
+    console.log('(The key is shown in the app under Sync > Sync key.)');
+    process.exitCode = 1; return;
+  }
+  try {
+    if (plat === 'win32') {
+      const k = 'HKCU\\Software\\Classes\\' + SCHEME;
+      const vbsF = path.join(dir, 'relay-launch.vbs');
+      if (remove) { try { execFileSync('reg', ['delete', k, '/f'], { stdio: 'ignore' }); } catch { /* not there */ } try { fs.unlinkSync(vbsF); } catch { /* ignore */ } console.log('Launcher removed.'); return; }
+      const q = (s) => s.replace(/"/g, '""');
+      fs.writeFileSync(vbsF, 'Set s = CreateObject("WScript.Shell")\r\ns.CurrentDirectory = "' + q(dir) + '"\r\ns.Run "' + q('"' + node + '" "' + script + '" ' + SCHEME + '://start') + '", 0, False\r\n');
+      execFileSync('reg', ['add', k, '/ve', '/d', 'URL:OXLSP relay', '/f'], { stdio: 'ignore' });
+      execFileSync('reg', ['add', k, '/v', 'URL Protocol', '/d', '', '/f'], { stdio: 'ignore' });
+      execFileSync('reg', ['add', k + '\\shell\\open\\command', '/ve', '/d', 'wscript.exe "' + vbsF + '"', '/f'], { stdio: 'ignore' });
+    } else if (plat === 'darwin') {
+      const app = path.join(os.homedir(), 'Applications', 'OXLSP Relay Launcher.app');
+      const lsreg = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
+      if (remove) { try { execFileSync(lsreg, ['-u', app], { stdio: 'ignore' }); } catch { /* ignore */ } fs.rmSync(app, { recursive: true, force: true }); console.log('Launcher removed.'); return; }
+      fs.mkdirSync(path.join(app, 'Contents', 'MacOS'), { recursive: true });
+      fs.writeFileSync(path.join(app, 'Contents', 'Info.plist'), '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n'
+        + '<key>CFBundleIdentifier</key><string>com.oxlsp.relay.launcher</string>\n<key>CFBundleName</key><string>OXLSP Relay Launcher</string>\n'
+        + '<key>CFBundleExecutable</key><string>launch</string>\n<key>CFBundlePackageType</key><string>APPL</string>\n<key>LSUIElement</key><true/>\n'
+        + '<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>OXLSP relay</string><key>CFBundleURLSchemes</key><array><string>' + SCHEME + '</string></array></dict></array>\n'
+        + '</dict></plist>\n');
+      const exe = path.join(app, 'Contents', 'MacOS', 'launch');
+      fs.writeFileSync(exe, sh, { mode: 0o755 });
+      execFileSync(lsreg, ['-f', app]);
+    } else {
+      const apps = path.join(os.homedir(), '.local', 'share', 'applications');
+      const desk = path.join(apps, 'oxlsp-relay.desktop');
+      const shF = path.join(dir, 'relay-launch.sh');
+      if (remove) { for (const f of [desk, shF]) { try { fs.unlinkSync(f); } catch { /* ignore */ } } try { execFileSync('update-desktop-database', [apps], { stdio: 'ignore' }); } catch { /* ignore */ } console.log('Launcher removed.'); return; }
+      fs.writeFileSync(shF, sh, { mode: 0o755 });
+      fs.mkdirSync(apps, { recursive: true });
+      const dq = (s) => '"' + s.replace(/(["`$\\])/g, '\\$1') + '"';
+      fs.writeFileSync(desk, '[Desktop Entry]\nType=Application\nName=OXLSP relay\nExec=' + dq(shF) + ' %u\nTerminal=false\nNoDisplay=true\nMimeType=x-scheme-handler/' + SCHEME + ';\n');
+      execFileSync('xdg-mime', ['default', 'oxlsp-relay.desktop', 'x-scheme-handler/' + SCHEME]);
+      try { execFileSync('update-desktop-database', [apps], { stdio: 'ignore' }); } catch { /* optional */ }
+    }
+    console.log('Done. In OXLSP on this PC, Sync > "Start relay on this PC" now starts the relay hidden in the background.');
+    console.log('Your browser may ask once whether to open the link: allow it (and tick "always allow").');
+    console.log('A relay started that way stops by itself after 30 minutes without any syncing.');
+  } catch (e) { console.log('Could not set up the launcher: ' + e.message); process.exitCode = 1; }
+}
+if (args.includes('--install-launcher') || args.includes('--uninstall-launcher')) { launcher(args.includes('--uninstall-launcher')); return; }
 if (args.includes('--autostart') || args.includes('--autostart-remove')) { autostart(args.includes('--autostart-remove')); return; }
-if (args.includes('--help') || args.includes('-h')) { console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(1, 14).join('\n').replace(/^\/\/ ?/gm, '')); return; }
+if (args.includes('--help') || args.includes('-h')) { console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(1, 16).join('\n').replace(/^\/\/ ?/gm, '')); return; }
 
 // ----- secret token (kept in a file next to this script so the link in the app stays valid between runs) -----
 function loadToken() {
@@ -253,6 +309,11 @@ server.on('upgrade', (req, sock) => {
     log('room ' + code + ': both devices connected, relaying');
   }
 });
+
+// a relay started by the app's button stops by itself once nobody has used it for a while
+const IDLE_LIMIT = 30 * 60 * 1000;
+let lastUse = Date.now();
+if (LAUNCHED) setInterval(() => { if (peers.size) lastUse = Date.now(); else if (Date.now() - lastUse > IDLE_LIMIT) { log('No syncing for 30 minutes, stopping.'); shutdown(); } }, 30000).unref();
 
 // keeps connections alive through tunnels and notices devices that vanished
 setInterval(() => {

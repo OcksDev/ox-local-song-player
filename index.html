@@ -4799,12 +4799,10 @@
   // ---------- the sync key: ONE shared secret that both devices know (entered once, never changes) ----------
   // Both devices find each other with it, with no account anywhere: the key is turned into a secret, unguessable "mailbox name" on the
   // free public ntfy.sh message service (no sign-up). The devices leave each other short messages there, encrypted with the key,
-  // so ntfy.sh only ever sees scrambled text. Once they have found each other they connect DIRECTLY (WebRTC, using free public STUN
-  // servers to cross routers). Only if the networks do not allow a direct connection does the sync fall back to the relay on your PC,
-  // whose current address is announced through the same encrypted mailbox, so there is no link to copy around either.
+  // so ntfy.sh only ever sees scrambled text. The relay on your PC announces its current address through that encrypted mailbox,
+  // and both devices connect straight to it, so there is no link to copy around.
   const KEY_KEY = 'oxlsp-sync-key', AUTO_KEY = 'oxlsp-autosync';
   const NTFY = 'https://ntfy.sh';
-  const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
   const KEY_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 symbols, no look-alikes (0/O, 1/I)
   const syncKey = () => { try { return localStorage.getItem(KEY_KEY) || ''; } catch { return ''; } };
   const autoSyncOn = () => { try { return localStorage.getItem(AUTO_KEY) !== '0'; } catch { return true; } };
@@ -4850,130 +4848,58 @@
     } catch { return null; } finally { clearTimeout(t); }
   }
 
-  // A channel that looks like the one relayChannel gives, but first tries to connect straight to the other device.
-  // hooks: onPhase('wait' | 'connect' | 'relay'), onWait, onRetry (the last two are for the relay fallback), log
-  function p2pChannel(key, hooks) {
+  // A channel that looks like the one relayChannel gives. It finds the relay through the sync key (the relay announces its current
+  // address, encrypted, in the key's mailbox) and connects straight to it: no direct device-to-device attempt first.
+  // While no relay has announced itself yet (for example it was just started from the app) it keeps looking for up to waitMs.
+  // hooks: onPhase('find' | 'relay'), onWait, onRetry, log
+  function keyRelayChannel(key, hooks, waitMs) {
     const ch = new EventTarget();
     ch.readyState = 'connecting'; ch.binaryType = 'arraybuffer'; ch.bufferedAmountLowThreshold = 0; ch.why = '';
     const fire = (type, extra) => { const ev = Object.assign(new Event(type), extra || {}); ch.dispatchEvent(ev); const h = ch['on' + type]; if (typeof h === 'function') h.call(ch, ev); };
-    let km = null, target = null, poll = null, es = null, hello = null, eng = null, ended = false, userClosed = false, opened = false, chain = Promise.resolve(), relayDetail = '';
-    const sid = b64u(crypto.getRandomValues(new Uint8Array(9))); // names this run of the app in the mailbox
-    const ignore = new Map(), seen = new Set();
+    let target = null, poll = null, findTimer = null, ended = false, userClosed = false, opened = false;
     const phase = (p) => { if (hooks && hooks.onPhase) hooks.onPhase(p); };
+    const log = (m) => { if (hooks && hooks.log) hooks.log(m); };
     Object.defineProperty(ch, 'bufferedAmount', { get: () => (target ? target.bufferedAmount : 0) });
     ch.send = (d) => target.send(d);
-    const stopSignal = () => { clearInterval(hello); hello = null; if (es) { es.close(); es = null; } };
-    const finish = () => { if (ended) return; ended = true; stopSignal(); clearInterval(poll); if (eng) { try { eng.pc.close(); } catch { /* ignore */ } } ch.readyState = 'closed'; fire('close'); };
-    ch.close = () => { userClosed = true; try { if (target) target.close(); } catch { /* ignore */ } if (!opened) finish(); };
-    // the connection (direct or via the relay) is ready
+    const finish = () => { if (ended) return; ended = true; clearTimeout(findTimer); clearInterval(poll); ch.readyState = 'closed'; fire('close'); };
+    ch.close = () => { userClosed = true; clearTimeout(findTimer); try { if (target) target.close(); } catch { /* ignore */ } if (!opened) finish(); };
     const wire = (t) => {
-      if (target || ended) return; // a channel is already chosen (the first one that opens wins)
       target = t;
       const up = () => {
         if (opened || ended) return;
-        opened = true; stopSignal(); if (eng) clearTimeout(eng.timer);
+        opened = true;
         ch.readyState = 'open'; fire('open');
         poll = setInterval(() => { if (t.bufferedAmount <= ch.bufferedAmountLowThreshold) fire('bufferedamountlow'); }, 40);
       };
       t.addEventListener('message', (e) => { if (opened) fire('message', { data: e.data }); });
-      t.addEventListener('close', () => { if (!opened) ch.why = (relayDetail ? relayDetail + '\n\nThe relay backup did not work either: ' : '') + (t.why || '') || ch.why; finish(); });
+      t.addEventListener('close', () => { if (!opened) ch.why = t.why || ch.why; finish(); });
       t.addEventListener('open', up);
       if (t.readyState === 'open') up();
     };
-    const say = async (k, d, to) => {
-      if (ended || !km) return;
-      try { await ntfyPost(km.sig, await seal(km, { s: sid, to, k, d })); } catch { /* offline for a moment: the next hello tries again */ }
-    };
-    const desc = (pc) => ({ type: pc.localDescription.type, sdp: pc.localDescription.sdp });
-    async function toRelay(reason, detail) {
-      if (ended || userClosed || target) return;
-      stopSignal();
-      if (eng) { clearTimeout(eng.timer); try { eng.pc.close(); } catch { /* ignore */ } eng = null; }
-      phase('relay');
-      if (hooks && hooks.log) hooks.log(reason + '; trying the relay');
-      let link = null;
-      let found = null;
-      try { found = await discoverRelay(km); } catch { /* ignore */ }
-      link = found; // an old saved relay link is not tried here: it is usually dead, and waiting on it only hides the real problem
-      if (hooks && hooks.log) hooks.log(found ? 'relay address found through the sync key' : 'no relay announced through the sync key');
-      if (ended || userClosed) return;
-      if (!link) { ch.why = reason + '.' + (detail ? '\n\n' + detail : '') + '\n\nNo relay is running either. Syncing across networks like these needs a relay somewhere (for example relay.js on your PC, started with node relay.js --key YOURKEY).'; return finish(); }
-      relayDetail = reason + (detail ? '\n\n' + detail : '');
-      wire(relayChannel(link, AUTO_ROOM, hooks && hooks.onWait, hooks && hooks.onRetry, true, 3));
-    }
-    const drop = (e, why) => {
-      if (eng !== e || opened) return;
-      const diag = 'direct connection failed (' + why + '): ice=' + e.pc.iceConnectionState + ', own candidate types: ' + ([...e.types].join(',') || 'none') + ', candidates received from the other device: ' + e.rc + ', other device answered: ' + e.live;
-      if (hooks && hooks.log) hooks.log(diag);
-      const hint = e.rc === 0 ? 'No connection details arrived from the other device. The free mailbox may be limiting this network for a minute; wait and try again.'
-        : (!e.types.has('srflx') && !e.types.has('relay')) ? 'This network seems to block the public address lookup (STUN). That is common with some VPNs, private DNS, content filters and public Wi-Fi. Try another network, or turn those off.'
-        : 'The two networks do not allow a direct path. That is typical when one device is on mobile data, or when the router does not let devices reach each other through their public address.';
-      clearTimeout(e.timer); try { e.pc.close(); } catch { /* ignore */ } eng = null;
-      if (e.live) { say('relay', null, e.peer); return toRelay('Your other device was found, but no direct connection was possible (' + why + ')', hint + '\n\nDetails: ' + diag); }
-      ignore.set(e.peer, Date.now() + 60000); // probably a device that has already been closed
-      phase('wait'); say('hi');
-    };
-    function engage(peer) {
-      const offerer = sid < peer; // the two sides agree on who makes the offer without talking
-      const pc = new RTCPeerConnection({ iceServers: ICE });
-      const e = eng = { peer, pc, offerer, live: false, queue: [], remote: false, types: new Set(), rc: 0, timer: setTimeout(() => drop(e, 'timeout'), 30000) };
-      phase('connect');
-      // candidates are sent in small batches: the free mailbox limits how many messages one network may send per minute
-      const out = []; let outT = null;
-      const flushIce = () => { clearTimeout(outT); outT = null; if (out.length) say('ice', { list: out.splice(0) }, peer); };
-      pc.onicecandidate = (ev) => {
-        const c = ev.candidate;
-        if (!c) return flushIce();
-        const t = / typ (\w+)/.exec(c.candidate || ''); if (t) e.types.add(t[1]);
-        out.push({ candidate: c.candidate, sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex });
-        if (out.length >= 8) flushIce(); else if (!outT) outT = setTimeout(flushIce, 300);
-      };
-      pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') drop(e, 'ice failed'); };
-      const attach = (d) => { d.binaryType = 'arraybuffer'; d.addEventListener('open', () => { if (eng === e) wire(d); }); if (d.readyState === 'open' && eng === e) wire(d); };
-      if (offerer) {
-        attach(pc.createDataChannel('oxlsp'));
-        pc.createOffer().then((o) => pc.setLocalDescription(o)).then(() => say('offer', desc(pc), peer)).catch(() => drop(e, 'offer failed'));
-      } else pc.ondatachannel = (ev) => attach(ev.channel);
-      say('hi'); // so the other side surely notices us
-    }
-    const flush = async (e) => { e.remote = true; for (const c of e.queue) { try { await e.pc.addIceCandidate(c); } catch { /* ignore */ } } e.queue = []; };
-    async function onSignal(o) {
-      if (!o || ended || o.s === sid || (o.to && o.to !== sid)) return;
-      const from = o.s;
-      if (o.k === 'hi') { if (!eng && !opened && !target && (ignore.get(from) || 0) <= Date.now()) engage(from); return; }
-      if (opened || target) return;
-      if (o.k === 'relay') { if (o.to === sid) toRelay('The other device switched to the relay'); return; }
-      if (o.k === 'offer') {
-        if (!eng) { if ((ignore.get(from) || 0) > Date.now()) return; engage(from); }
-        const e = eng;
-        if (e.peer !== from || e.offerer) return;
-        e.live = true;
-        try {
-          await e.pc.setRemoteDescription(o.d); await flush(e);
-          await e.pc.setLocalDescription(await e.pc.createAnswer());
-          say('answer', desc(e.pc), from);
-        } catch { drop(e, 'answer failed'); }
-        return;
-      }
-      if (!eng || eng.peer !== from) return;
-      const e = eng; e.live = true;
-      if (o.k === 'answer' && e.offerer) { try { await e.pc.setRemoteDescription(o.d); await flush(e); } catch { drop(e, 'bad answer'); } }
-      else if (o.k === 'ice') { for (const c of (o.d && o.d.list ? o.d.list : [o.d])) { e.rc++; if (e.remote) e.pc.addIceCandidate(c).catch(() => {}); else e.queue.push(c); } }
-    }
     (async () => {
+      let km;
       try { km = await keyMaterial(key); } catch { ch.why = 'This browser cannot do the secure pairing here (it needs https).'; return finish(); }
-      if (ended) return;
-      if (typeof RTCPeerConnection === 'undefined' || typeof EventSource === 'undefined') return toRelay('Direct connections are not available in this browser');
-      es = new EventSource(NTFY + '/' + km.sig + '/sse?since=90s');
-      es.addEventListener('message', (ev) => {
-        let m; try { m = JSON.parse(ev.data); } catch { return; }
-        if (!m || seen.has(m.id)) return;
-        seen.add(m.id);
-        chain = chain.then(() => unseal(km, m.message)).then(onSignal).catch(() => {});
-      });
-      hello = setInterval(() => { if (!eng) say('hi'); }, 20000);
-      phase('wait');
-      say('hi');
+      const t0 = Date.now();
+      let tries = 0;
+      const look = async () => {
+        if (ended || userClosed) return finish();
+        tries++;
+        let link = null;
+        try { link = await discoverRelay(km); } catch { /* ignore */ }
+        if (ended || userClosed) return finish();
+        if (link) {
+          log('relay address found through the sync key');
+          phase('relay');
+          wire(relayChannel(link, AUTO_ROOM, hooks && hooks.onWait, hooks && hooks.onRetry, true, 12));
+          return;
+        }
+        if (tries === 1) log('no relay announced yet, waiting for one');
+        phase('find');
+        if (Date.now() - t0 < (waitMs || 0)) { findTimer = setTimeout(look, 5000); return; }
+        ch.why = 'No relay is running.\n\nStart it on your PC: open OXLSP there and tap Sync > Start relay on this PC (one-time setup under Sync > Set up "Start relay"), or run  node relay.js --key YOURKEY.';
+        finish();
+      };
+      look();
     })();
     return ch;
   }
@@ -5499,11 +5425,10 @@
   }
   const waitText = (s) => {
     const secs = Math.round((Date.now() - (s.since || Date.now())) / 1000);
-    if (s.phase === 'wait') return 'Waiting for your other device to open OXLSP (' + secs + 's). The sync starts by itself when it does. Keep this app open.';
-    if (s.phase === 'connect') return 'Found your other device, connecting... (' + secs + 's)';
+    if (s.phase === 'find') return (s.starting ? 'Starting the relay on this PC' : 'Looking for your relay') + '... (' + secs + 's) If it is not running, start it on your PC with Sync > Start relay on this PC. This keeps checking by itself.';
     if (s.busy) return 'The relay is busy with another sync. Trying again by itself... (' + secs + 's)';
-    if (!s.relayOk && s.retry) return (s.phase === 'relay' ? 'A direct connection did not work, so it is trying the relay. ' : '') + 'Cannot reach the relay address yet' + (s.retry >= 2 ? ' (try ' + s.retry + ')' : '') + '. A brand-new tunnel address can take a minute or two to appear on some networks, so this keeps retrying by itself... (' + secs + 's)';
-    if (!s.relayOk) return (s.phase === 'relay' ? 'A direct connection did not work. Looking for the relay backup... (' : 'Connecting to your PC relay... (') + secs + 's)';
+    if (!s.relayOk && s.retry) return 'Cannot reach the relay address yet' + (s.retry >= 2 ? ' (try ' + s.retry + ')' : '') + '. A brand-new tunnel address can take a minute or two to appear on some networks, so this keeps retrying by itself... (' + secs + 's)';
+    if (!s.relayOk) return 'Connecting to your PC relay... (' + secs + 's)';
     if (s.auto) return 'Connected to the relay. Waiting for your other device to tap Sync now... (' + secs + 's)';
     return 'Connected to the relay. Waiting for the other device to join with code ' + s.code + '... (' + secs + 's)';
   };
@@ -5514,7 +5439,6 @@
     s.timer = setTimeout(() => {
       if (syncSess !== s || s.open) return;
       if (s.quiet) { slog('auto sync: nobody else showed up, stopped listening'); syncTeardown(); return; }
-      if (s.phase === 'wait' || s.phase === 'connect') { syncReport('Your other device did not open OXLSP within 15 minutes. Open it there (or tap Sync now) and try again.', 'Could not connect'); return; }
       syncReport(s.relayOk ? (s.auto ? 'The other device did not tap Sync now within 15 minutes. Start again, and tap Sync now on the other device too.' : 'The other device did not join with code ' + s.code + '. Start again and enter the code there quickly.') : 'Could not reach the relay.\n\nCheck that relay.js is running on your PC and the relay link is current.', 'Could not connect');
     }, ms);
     const tick = setInterval(() => {
@@ -5536,9 +5460,11 @@
     if (ioBusy || normBusy) { toast('Please wait, still working...'); return; }
     syncPanel((panel) => {
       syncHead(panel, 'Sync with another device');
-      syncNote(panel, 'Keeps songs, playlists, covers, titles and listening stats the same on two devices, from any network. The data passes through the relay program running on your own PC (nothing goes to anyone else’s server) and is not kept there. Run relay.js on the PC first, set its link on both devices once, then keep both screens on until it finishes. Only what one device lacks is copied, so after the first long sync it takes seconds.');
+      syncNote(panel, 'Keeps songs, playlists, covers, titles and listening stats the same on two devices, from any network. The data passes through the relay program running on your own PC (nothing goes to anyone else’s server) and is not kept there. On the PC, tap Start relay on this PC (set it up once first), then Sync now on both devices and keep both screens on until it finishes. Only what one device lacks is copied, so after the first long sync it takes seconds.');
       sheetOpt(panel, 'Sync now', () => (syncKey() || relayUrl() ? syncAuto() : openKeyMenu('Create a sync key on one device and enter it on the other (one time only).')));
+      sheetOpt(panel, 'Start relay on this PC', () => startRelayHere());
       sheetOpt(panel, 'Sync key' + (syncKey() ? ' (set)' : ' (not set)') + '\u2026', () => openKeyMenu());
+      sheetOpt(panel, 'Set up \u201cStart relay\u201d on this PC\u2026', () => openLauncherMenu());
       sheetOpt(panel, 'Use a pairing code instead\u2026', () => (relayUrl() ? openCodeMenu() : openRelayMenu('Set the relay link first.')));
       sheetOpt(panel, 'Relay link (backup)' + (relayUrl() ? ' (set)' : ' (not set)') + '…', () => openRelayMenu());
       sheetOpt(panel, 'Message log…', () => openLogMenu(false));
@@ -5615,7 +5541,7 @@
     if (!key && !base) { openRelayMenu('Set the relay link first.'); return; }
     if (base && location.protocol === 'https:' && /^ws:/i.test(base) && !/^ws:\/\/(localhost|127\.0\.0\.1|\[::1\])/i.test(base)) { syncReport('This page is on https, so the relay link must start with wss://. Set it again under Sync > Relay link.'); return; }
     const auto = code === AUTO_ROOM;
-    const s = { ch: null, status: '', statusEl: null, open: false, wake: null, timer: null, code, relayOk: false, since: Date.now(), auto, busy: false, quiet: !!opts.quiet, phase: '' };
+    const s = { ch: null, status: '', statusEl: null, open: false, wake: null, timer: null, code, relayOk: false, since: Date.now(), auto, busy: false, quiet: !!opts.quiet, starting: !!opts.starting, phase: '' };
     syncSess = s;
     slog('sync started (' + (opts.quiet ? 'automatic' : hosting ? 'start' : 'join') + ', ' + (key ? 'sync key' : 'relay ' + base.replace(/^wss?:\/\//, '').split('/')[0]) + ')');
     const onWait = () => { s.relayOk = true; s.busy = false; s.retry = 0; slog('connected to the relay, waiting for the other device'); setStatus(s, waitText(s)); };
@@ -5625,7 +5551,7 @@
       setStatus(s, waitText(s));
     };
     const ch = key
-      ? p2pChannel(key, { onPhase: (p) => { s.phase = p; if (p === 'relay') s.since = Date.now(); setStatus(s, waitText(s)); }, onWait, onRetry, log: slog })
+      ? keyRelayChannel(key, { onPhase: (p) => { s.phase = p; setStatus(s, waitText(s)); }, onWait, onRetry, log: slog }, opts.quiet ? 0 : (opts.starting ? 4 : 2) * 60 * 1000)
       : relayChannel(base, code, onWait, onRetry, auto);
     s.ch = ch;
     armConnect(s, (opts.quiet ? 10 : 15) * 60 * 1000);
@@ -5635,14 +5561,44 @@
   }
 
   // one tap on each device: both join the same fixed room on the relay and the sync starts by itself, no code to read out or type
-  function syncAuto() {
+  function syncAuto(starting) {
     const key = syncKey();
     syncOpen(AUTO_ROOM, false, (panel, s) => {
       syncHead(panel, 'Syncing\u2026');
       syncNote(panel, 'Open OXLSP on your other device (with auto-sync on it finds this one by itself), or tap Sync now there. The sync starts as soon as both are connected. Keep this screen open.');
       s.statusEl = syncNote(panel, s.status);
       syncBtn(panel, 'Stop sync', () => syncStop('Sync stopped'));
-    }, { key });
+    }, { key, starting: !!starting });
+  }
+
+  // ----- starting the relay from inside the app -----
+  // A web app cannot run programs by itself, so relay.js installs a small link handler on the PC once
+  // (node relay.js --key YOURKEY --install-launcher). Opening an oxlsp-relay:// link then starts the relay, hidden, on that PC.
+  // If it is already running, nothing changes. The sync then waits for the relay to announce itself through the sync key.
+  function startRelayHere() {
+    if (!syncKey()) { openKeyMenu('Set a sync key first, then set up "Start relay" on your PC with it.'); return; }
+    slog('asking this PC to start the relay (oxlsp-relay://start)');
+    const a = document.createElement('a');
+    a.href = 'oxlsp-relay://start';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    syncAuto(true);
+  }
+  function openLauncherMenu() {
+    syncPanel((panel) => {
+      syncHead(panel, 'Set up "Start relay"');
+      const k = syncKey();
+      if (!k) { syncNote(panel, 'Set a sync key first (Sync > Sync key). The relay uses it so your devices find it by themselves.'); syncBtn(panel, 'Sync key\u2026', () => openKeyMenu(), true); syncBtn(panel, 'Back', () => openSyncMenu()); return; }
+      syncNote(panel, 'One time only, on the PC that should run the relay (needs Node.js). Open a terminal in the folder with relay.js and run:');
+      const cmd = 'node relay.js --key ' + showKey(k) + ' --install-launcher';
+      const box = syncInput(panel, cmd, '');
+      box.readOnly = true;
+      syncBtn(panel, 'Copy command', async () => { try { await navigator.clipboard.writeText(cmd); toast('Command copied'); } catch { toast('Could not copy. Select the command and copy it by hand.'); } }, true);
+      syncNote(panel, 'After that, "Start relay on this PC" in OXLSP on that PC starts the relay hidden in the background (your browser may ask once whether to open the link: allow it and tick "always"). The relay stops by itself after 30 minutes with no syncing. To undo:  node relay.js --uninstall-launcher\n\nThe button only works on that PC. On your phone, just tap Sync now: it finds the relay once the PC has started it.');
+      syncBtn(panel, 'Back', () => openSyncMenu());
+    });
   }
 
   function openKeyMenu(lead) {
