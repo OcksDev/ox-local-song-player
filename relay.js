@@ -256,7 +256,16 @@ function refuse(sock, status) {
   sock.destroy();
 }
 
+let pubBase = null, lastAnnounce = 'not yet';
+const tokenTag = () => crypto.createHash('sha256').update('tag/' + TOKEN).digest('hex').slice(0, 12);
 const server = http.createServer((req, res) => {
+  // /status, only from this PC itself (not through the tunnel): lets a newly started relay check on this one
+  const local = /^(::ffff:)?127\.0\.0\.1$|^::1$/.test(req.socket.remoteAddress || '') && !req.headers['cf-connecting-ip'] && !req.headers['x-forwarded-for'];
+  if (local && req.url === '/status') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ pid: process.pid, tag: tokenTag(), peers: peers.size, base: pubBase, announced: lastAnnounce }));
+    return;
+  }
   // a plain web request: tells you the relay is alive, nothing else
   res.writeHead(200, { 'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*' });
   res.end('OXLSP relay is running.\n');
@@ -347,8 +356,9 @@ async function announce(base) {
     const ct = Buffer.from(await crypto.webcrypto.subtle.encrypt({ name: 'AES-GCM', iv }, aes, Buffer.from(JSON.stringify({ u: base, t: Date.now() }))));
     const r = await fetch('https://ntfy.sh/' + topic, { method: 'POST', body: Buffer.concat([iv, ct]).toString('base64url'), signal: AbortSignal.timeout(8000) });
     if (!r.ok) throw new Error('ntfy.sh answered ' + r.status);
+    if (base) { lastAnnounce = 'ok ' + new Date().toISOString(); log('announced ' + base + ' through your sync key'); }
     return true;
-  } catch (e) { log('could not announce the relay address (' + e.message + ')'); return false; }
+  } catch (e) { lastAnnounce = 'failed: ' + e.message; log('could not announce the relay address (' + e.message + ')'); return false; }
 }
 let announceTimer = null;
 function startAnnouncing(base) {
@@ -370,6 +380,7 @@ function copyText(t) {
   } catch { return false; }
 }
 function showLink(base) {
+  pubBase = base;
   const link = base + '/' + TOKEN;
   try { fs.writeFileSync(path.join(__dirname, 'relay-link.txt'), link + '\n', { mode: 0o600 }); } catch { /* ignore */ }
   const real = base.indexOf('YOUR-ADDRESS') < 0;
@@ -480,11 +491,44 @@ function relayUp() {
   return startTunnel();
 }
 
+// ----- another relay already has the port: keep it if it works, otherwise replace it -----
+const localGet = (p) => new Promise((resolve) => {
+  const rq = http.get({ host: '127.0.0.1', port: PORT, path: p, timeout: 3000 }, (r) => { let b = ''; r.on('data', (d) => { b += d; }); r.on('end', () => resolve(b)); });
+  rq.on('error', () => resolve(null)); rq.on('timeout', () => { rq.destroy(); resolve(null); });
+});
+async function pidOnPort() {
+  if (process.platform === 'win32') {
+    const r = await run('netstat', ['-ano', '-p', 'tcp'], 10000);
+    for (const line of r.out.split(/\r?\n/)) { const m = /^\s*TCP\s+\S+:(\d+)\s+\S+:0\s+\S+\s+(\d+)\s*$/i.exec(line); if (m && Number(m[1]) === PORT) return Number(m[2]); }
+    return 0;
+  }
+  const r = await run('lsof', ['-t', '-i', 'tcp:' + PORT, '-s', 'TCP:LISTEN'], 10000);
+  return Number((r.out.trim().split(/\s+/)[0]) || 0);
+}
+let takeovers = 0;
+async function portTaken() {
+  const raw = await localGet('/status');
+  let st = null;
+  try { st = JSON.parse(raw); } catch { /* an older relay.js without /status */ }
+  if (st) {
+    console.log('Another relay is already running (pid ' + st.pid + ', address ' + (st.base || 'none') + ', announced: ' + st.announced + ', devices connected: ' + st.peers + ').');
+    const healthy = st.tag === tokenTag() && st.base && /^ok/.test(String(st.announced));
+    if (healthy) { console.log('It is working with your sync key, so it stays and this copy quits.'); process.exit(0); }
+    if (st.peers > 0) { console.log('It is in the middle of a sync, so it stays and this copy quits.'); process.exit(0); }
+  } else {
+    const root = await localGet('/');
+    if (!root || !/OXLSP relay/.test(root)) { console.log('Port ' + PORT + ' is used by another program. Choose another port with  node relay.js --port 9000  (on every start).'); process.exit(1); }
+    console.log('An older relay (from before this update) is running.');
+  }
+  const pid = (st && st.pid) || await pidOnPort();
+  if (!pid || pid === process.pid || takeovers++ >= 2) { console.log('Could not replace it. End node.exe in Task Manager (or restart the PC) and try again.'); process.exit(1); }
+  console.log('It is not working with your current settings, so it is being replaced (stopping pid ' + pid + ').');
+  try { process.kill(pid); } catch (e) { console.log('Could not stop it (' + e.message + '). End node.exe in Task Manager and try again.'); process.exit(1); }
+  setTimeout(() => server.listen(PORT), 2000);
+}
 server.on('error', (e) => {
-  if (e.code === 'EADDRINUSE') {
-    console.log('Port ' + PORT + ' is already in use: the relay is probably already running (for example started at login).');
-    try { console.log('Its link:  ' + fs.readFileSync(path.join(__dirname, 'relay-link.txt'), 'utf8').trim()); } catch { /* none yet */ }
-  } else console.log('Relay problem: ' + e.message);
+  if (e.code === 'EADDRINUSE') { portTaken(); return; }
+  console.log('Relay problem: ' + e.message);
   process.exit(1);
 });
 server.listen(PORT, () => {

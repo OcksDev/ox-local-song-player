@@ -4832,20 +4832,31 @@
   }
   const ntfyPost = (topic, body) => fetch(NTFY + '/' + topic, { method: 'POST', body, cache: 'no-store' });
   // the relay on your PC announces where it currently is (encrypted); this finds the newest announcement
+  let discoverWhy = ''; // why the last look found nothing (for the message log)
   async function discoverRelay(km) {
     const c = new AbortController(), t = setTimeout(() => c.abort(), 8000);
     try {
-      const text = await (await fetch(NTFY + '/' + km.rel + '/json?poll=1&since=all', { cache: 'no-store', signal: c.signal })).text();
-      let best = null;
+      const r = await fetch(NTFY + '/' + km.rel + '/json?poll=1&since=all', { cache: 'no-store', signal: c.signal });
+      if (!r.ok) { discoverWhy = 'ntfy.sh answered ' + r.status; return null; }
+      const text = await r.text();
+      let best = null, total = 0, bad = 0, old = 0;
       for (const line of text.split('\n')) {
         if (!line.trim()) continue;
         let m; try { m = JSON.parse(line); } catch { continue; }
         if (m.event !== 'message') continue;
+        total++;
         const o = await unseal(km, m.message);
-        if (o && 'u' in o && Date.now() / 1000 - m.time < 1500 && (!best || m.time >= best.time)) best = { time: m.time, u: o.u };
+        if (!o || !('u' in o)) { bad++; continue; }
+        if (Date.now() / 1000 - m.time >= 1500) { old++; continue; }
+        if (!best || m.time >= best.time) best = { time: m.time, u: o.u };
       }
-      return best && best.u ? String(best.u).replace(/\/+$/, '') + '/' + km.token : null;
-    } catch { return null; } finally { clearTimeout(t); }
+      if (best && best.u) { discoverWhy = ''; return String(best.u).replace(/\/+$/, '') + '/' + km.token; }
+      discoverWhy = !total ? 'the mailbox is empty: the relay has not announced itself (is it running with this sync key, and can it reach ntfy.sh?)'
+        : best ? 'the relay said it stopped'
+        : bad === total ? total + ' message(s) in the mailbox, but none could be read with this device\u2019s key (the relay uses a different sync key)'
+        : 'only old announcements (' + old + '), nothing from the last 25 minutes';
+      return null;
+    } catch (e) { discoverWhy = 'could not reach ntfy.sh (' + ((e && e.name === 'AbortError') ? 'timed out' : (e && e.message) || 'network error') + ')'; return null; } finally { clearTimeout(t); }
   }
 
   // A channel that looks like the one relayChannel gives. It finds the relay through the sync key (the relay announces its current
@@ -4893,10 +4904,10 @@
           wire(relayChannel(link, AUTO_ROOM, hooks && hooks.onWait, hooks && hooks.onRetry, true, 12));
           return;
         }
-        if (tries === 1) log('no relay announced yet, waiting for one');
+        if (tries === 1 || tries % 6 === 0) log('no relay found yet: ' + discoverWhy);
         phase('find');
         if (Date.now() - t0 < (waitMs || 0)) { findTimer = setTimeout(look, 5000); return; }
-        ch.why = 'No relay is running.\n\nStart it on your PC: open OXLSP there and tap Sync > Start relay on this PC (one-time setup under Sync > Set up "Start relay"), or run  node relay.js --key YOURKEY.';
+        ch.why = 'No relay found (' + discoverWhy + ').\n\nStart it on your PC: open OXLSP there and tap Sync > Start relay on this PC (one-time setup under Sync > Set up "Start relay"), or run  node relay.js --key YOURKEY.';
         finish();
       };
       look();
