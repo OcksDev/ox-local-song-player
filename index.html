@@ -371,6 +371,14 @@
   li.plrow { display: block; position: relative; overflow: hidden; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   li.plrow.current { background: none; }
   .swipe-bg { visibility: hidden; position: absolute; inset: 0; background: #b3304f; color: #fff; font-weight: 600; font-size: 14px; display: flex; align-items: center; justify-content: flex-end; padding-right: 22px; }
+  #ioBar { position: fixed; z-index: 45; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top, 0px) + 12px); width: min(440px, calc(100% - 24px)); box-sizing: border-box;
+    background: var(--panel-2); color: var(--text); border-radius: 14px; padding: 10px 14px 12px; box-shadow: 0 8px 28px rgba(0,0,0,.55); display: none; pointer-events: none; }
+  #ioBar.on { display: block; }
+  #ioBar .iotop { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; margin-bottom: 8px; }
+  #ioBar .iotop span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #ioBar .iopct { font-variant-numeric: tabular-nums; color: var(--muted); flex: none; }
+  #ioBar .iotrack { height: 6px; border-radius: 3px; background: rgba(255,255,255,.12); overflow: hidden; }
+  #ioBar .iofill { height: 100%; width: 0; border-radius: 3px; background: var(--accent); transition: width .25s ease; }
   #dropHint { position: fixed; inset: 10px; z-index: 40; display: none; align-items: center; justify-content: center; text-align: center;
     border: 3px dashed var(--accent); border-radius: 22px; background: rgba(0,0,0,.72); color: var(--text); font-size: 22px; font-weight: 700; pointer-events: none; }
   #dropHint.on { display: flex; }
@@ -4204,19 +4212,50 @@
     }
   }
 
+  // ---------- progress bar for importing, exporting and adding songs ----------
+  // ioProg(label, fraction 0..1) shows or updates the bar; ioProgEnd() fades it away.
+  let ioBarEl = null, ioBarHide = 0;
+  function ioProg(label, frac) {
+    if (!ioBarEl) {
+      ioBarEl = document.createElement('div');
+      ioBarEl.id = 'ioBar';
+      ioBarEl.setAttribute('role', 'progressbar');
+      ioBarEl.setAttribute('aria-valuemin', '0');
+      ioBarEl.setAttribute('aria-valuemax', '100');
+      ioBarEl.innerHTML = '<div class="iotop"><span></span><span class="iopct"></span></div><div class="iotrack"><div class="iofill"></div></div>';
+      document.body.appendChild(ioBarEl);
+    }
+    clearTimeout(ioBarHide);
+    const pct = Math.max(0, Math.min(100, Math.round((frac || 0) * 100)));
+    ioBarEl.querySelector('span').textContent = label;
+    ioBarEl.querySelector('.iopct').textContent = pct + '%';
+    ioBarEl.querySelector('.iofill').style.width = pct + '%';
+    ioBarEl.setAttribute('aria-valuenow', String(pct));
+    ioBarEl.classList.add('on');
+  }
+  function ioProgEnd() {
+    if (!ioBarEl) return;
+    ioProg(ioBarEl.querySelector('span').textContent, 1);
+    clearTimeout(ioBarHide);
+    ioBarHide = setTimeout(() => { if (ioBarEl) ioBarEl.classList.remove('on'); }, 450);
+  }
+
   async function exportLibrary() {
     if (ioBusy) { toast('Please wait, still working...'); return; }
     if (!songs.length && !playlists.length) { toast('Nothing to export yet'); return; }
     ioBusy = true;
     try {
-      toast('Preparing backup...', { progress: true });
+      ioProg('Preparing backup', 0);
       // make sure every song can actually be read before packing it
       const good = [];
       let unreadable = 0;
-      for (const s of songs) {
+      for (let i = 0; i < songs.length; i++) {
+        const s = songs[i];
+        ioProg('Preparing backup: song ' + (i + 1) + ' of ' + songs.length, i / songs.length);
         // skip songs that can't be read or still hold a whole backup file instead of their own audio
         if ((await songBlobState(s)) === 'ok') good.push(s); else unreadable++;
       }
+      ioProgEnd();
       const goodIds = new Set(good.map((s) => s.id));
       const coverBlobs = [];
       const plHeaders = playlists.map((p) => {
@@ -4269,6 +4308,7 @@
       if (unreadable) info += ' ' + plural(unreadable, 'song') + ' could not be read and ' + (unreadable === 1 ? 'was' : 'were') + ' left out.';
       showExportReady(file, info);
     } catch (err) {
+      ioProgEnd();
       toast('Export failed: ' + ((err && err.message) || 'unknown error'));
     } finally {
       ioBusy = false;
@@ -4299,8 +4339,14 @@
       try {
         const handle = await window.showSaveFilePicker({ suggestedName: file.name, types: [{ description: 'OXLSP backup', accept: { 'application/octet-stream': ['.oxlsp'] } }] });
         const w = await handle.createWritable();
-        await w.write(file);
-        await w.close();
+        const CH = 4 * 1048576;
+        try {
+          for (let o = 0; o < file.size; o += CH) {
+            ioProg('Saving backup', o / file.size);
+            await w.write(file.slice(o, o + CH));
+          }
+          await w.close();
+        } finally { ioProgEnd(); }
         toast('Backup saved');
         return;
       } catch (err) {
@@ -4344,7 +4390,7 @@
         const m = list[k];
         const start = off;
         off += m.size;
-        toast('Importing song ' + (k + 1) + ' of ' + list.length + '...', { progress: true });
+        ioProg('Importing song ' + (k + 1) + ' of ' + list.length, (start - (12 + hlen)) / Math.max(1, file.size - 12 - hlen));
         const dup = known.find((x) => x.name === m.name && x.size === m.size);
         if (dup) {
           idMap.set(m.id, dup.id);
@@ -4377,6 +4423,7 @@
           added++;
         } catch { failed++; }
       }
+      ioProg('Importing playlists', 0.97);
       await loadAll();
       const byName = new Map(playlists.map((p) => [p.name, p]));
       let plNew = 0, plMerged = 0;
@@ -4473,6 +4520,7 @@
     } catch (err) {
       toast('Could not read that file');
     } finally {
+      ioProgEnd();
       ioBusy = false;
     }
   }
@@ -5838,6 +5886,7 @@
         if (gen !== pauseGen) return;
         swapping = false;
         try { audio.muted = false; } catch { /* ignore */ }
+        if (userPaused) setPlaybackState('paused'); // playing the silence must not flip the outside controls back to "playing"
       });
       clearTimeout(silenceTimer);
       // let go of the audio session after 30 minutes paused, to save battery
@@ -5887,7 +5936,7 @@
         try { if (pos > 0 && Math.abs(audio.currentTime - pos) > 0.25) audio.currentTime = pos; } catch { /* ignore */ }
       };
       audio.addEventListener('loadedmetadata', onMeta);
-      audio.play().catch((err) => handlePlayError(err, s)).finally(() => { if (gen === pauseGen) swapping = false; });
+      audio.play().catch((err) => handlePlayError(err, s)).finally(() => { if (gen === pauseGen) { swapping = false; if (!userPaused) setPlaybackState('playing'); } });
     };
     if (document.hidden || !audioUnlocked) { play(); ui(); } // lock screen: original order
     else { ui(); afterFrame(play); }
@@ -6342,7 +6391,7 @@
         }
       }
       if (dup) { skipped++; ids.push(dup.id); okFiles.push(f); continue; }
-      toast((opts.quiet ? 'Importing song ' : 'Adding song ') + k + ' of ' + files.length + '...', { progress: true });
+      ioProg((opts.quiet ? 'Importing song ' : 'Adding song ') + k + ' of ' + files.length, (k - 1) / files.length);
       const ext = (f.name.split('.').pop() || '').toLowerCase();
       const type = MIME[ext] || f.type || 'audio/mpeg';
       try {
@@ -6366,6 +6415,7 @@
         failed++;
       }
     }
+    ioProgEnd();
     await loadAll();
     let msg;
     const pl = targetId !== null ? playlists.find((p) => p.id === targetId) : null;
@@ -6685,7 +6735,7 @@
     });
     set('pause', () => {
       // While we play silence, iOS may still show a "playing" state, so a tap there means "resume".
-      if (userPaused) { if (Date.now() - pausedAt > 800) resumeMusic(); }
+      if (userPaused) { if (Date.now() - pausedAt > 250) resumeMusic(); } // only a very quick echo of our own pause is ignored
       else pauseMusic();
     });
     set('previoustrack', prev);
