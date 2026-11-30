@@ -179,20 +179,24 @@ setInterval(() => {
 }, 25000).unref();
 
 // ----- tunnel: a free https address so a phone on any network can reach this PC -----
-// The link is only shown once the tunnel has really connected, then the relay tests itself through it.
-async function selfTest(url) {
+// The link is only shown once the tunnel has really connected. Then we ask Cloudflare's public DNS (not this PC's own DNS, whose
+// "not found" answers get cached and would slow every device on this network down) when the new address becomes visible.
+async function dnsCheck(url) {
   if (typeof fetch !== 'function' || typeof AbortSignal.timeout !== 'function') return;
-  let last = '';
-  for (let i = 0; i < 8; i++) {
+  const host = url.replace(/^https:\/\//, '');
+  const t0 = Date.now();
+  while (Date.now() - t0 < 180000) {
     try {
-      const r = await fetch(url + '/', { signal: AbortSignal.timeout(5000) });
-      const t = await r.text();
-      if (/OXLSP relay/.test(t)) { log('Self-test OK: this PC can reach the relay through the tunnel.'); return; }
-      last = 'unexpected answer (HTTP ' + r.status + ')';
-    } catch (e) { last = (e.cause && (e.cause.code || e.cause.message)) || e.message; }
-    await new Promise((r) => setTimeout(r, 3000));
+      const r = await fetch('https://cloudflare-dns.com/dns-query?name=' + host + '&type=A', { headers: { accept: 'application/dns-json' }, signal: AbortSignal.timeout(5000) });
+      const j = await r.json();
+      if (j && j.Answer && j.Answer.length) {
+        log('The new address is now public. Devices can sync with this link. (A device whose DNS is slow may need a minute or two more: the app keeps retrying by itself.)');
+        return;
+      }
+    } catch { /* try again */ }
+    await new Promise((r) => setTimeout(r, 2000));
   }
-  log('Self-test FAILED (' + last + '). The tunnel is not passing traffic to this relay, so devices will not connect. Restart this program; if it keeps failing, try:  node relay.js --quic');
+  log('The new address is still not visible on public DNS after 3 minutes. Restart this program to get a new one.');
 }
 function startTunnel() {
   const targs = ['tunnel', '--no-autoupdate'];
@@ -202,7 +206,7 @@ function startTunnel() {
   const t = spawn('cloudflared', targs, { stdio: ['ignore', 'pipe', 'pipe'] });
   let url = null, shown = false;
   const tail = [];
-  const finish = () => { if (shown || !url) return; shown = true; showLink('wss://' + url.slice(8)); selfTest(url); };
+  const finish = () => { if (shown || !url) return; shown = true; showLink('wss://' + url.slice(8)); dnsCheck(url); };
   const onLine = (line) => {
     line = line.trim();
     if (!line) return;

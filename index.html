@@ -4722,56 +4722,69 @@
     return u.protocol + '//' + u.host + u.pathname;
   }
   // Wraps the WebSocket so it looks like the data channel the sync engine was written for. It only reports "open" once the relay
-  // says the other device has joined the same code (anything sent earlier would be lost).
-  function relayChannel(base, room, onWait) {
+  // says the other device has joined the same code (anything sent earlier would be lost). While the relay address cannot be
+  // reached yet (a brand-new tunnel address can take a minute or two to become visible on some networks) it keeps retrying.
+  function relayChannel(base, room, onWait, onRetry) {
     const ch = new EventTarget();
     ch.readyState = 'connecting'; ch.binaryType = 'arraybuffer'; ch.bufferedAmountLowThreshold = 0; ch.why = '';
     const fire = (type, extra) => { const ev = Object.assign(new Event(type), extra || {}); ch.dispatchEvent(ev); const h = ch['on' + type]; if (typeof h === 'function') h.call(ch, ev); };
-    let ws, poll = null, paired = false;
-    try { ws = new WebSocket(base + '?room=' + encodeURIComponent(room)); } catch {
-      ch.why = 'The relay link is not valid. Set it again under Sync > Relay link.';
-      setTimeout(() => { ch.readyState = 'closed'; fire('close'); }, 0);
-      return ch;
-    }
-    ws.binaryType = 'arraybuffer';
-    Object.defineProperty(ch, 'bufferedAmount', { get: () => ws.bufferedAmount });
-    ch.send = (d) => ws.send(d);
-    ch.close = () => { try { ws.close(); } catch { /* ignore */ } };
-    ws.onmessage = (e) => {
-      if (!paired) {
-        if (e.data === WAIT_MSG) { if (onWait) onWait(); }
-        else if (e.data === PAIRED_MSG) {
-          paired = true; ch.readyState = 'open'; fire('open');
-          poll = setInterval(() => { if (ws.bufferedAmount <= ch.bufferedAmountLowThreshold) fire('bufferedamountlow'); }, 40);
-        }
-        return;
-      }
-      fire('message', { data: e.data });
-    };
-    let ended = false;
     const host = base.replace(/^wss?:\/\//, '').split('/')[0];
+    const MAX_TRIES = 30, GAP = 5000;
+    let ws = null, poll = null, paired = false, ended = false, userClosed = false, tries = 0, retryTimer = null;
+    Object.defineProperty(ch, 'bufferedAmount', { get: () => (ws ? ws.bufferedAmount : 0) });
+    ch.send = (d) => ws.send(d);
+    const finish = () => { if (ended) return; ended = true; clearInterval(poll); ch.readyState = 'closed'; fire('close'); };
+    ch.close = () => { userClosed = true; clearTimeout(retryTimer); try { if (ws) ws.close(); } catch { /* ignore */ } if (!paired) finish(); };
     // when the connection is refused the browser says nothing about why, so ask the relay address directly to find out
     async function diagnose() {
       const url = base.replace(/^ws/, 'http').replace(/^(https?:\/\/[^/]+).*$/, '$1/');
       const tryFetch = async (opts) => { const c = new AbortController(), t = setTimeout(() => c.abort(), 7000); try { return await fetch(url, Object.assign({ cache: 'no-store', signal: c.signal }, opts)); } finally { clearTimeout(t); } };
-      try { const r = await tryFetch({ mode: 'cors' }); if (/OXLSP relay/.test(await r.text())) return 'The relay on your PC answered, but it refused this connection.\n\nMost likely the secret part of the relay link is wrong or old (copy the full link from the relay window again), or two devices are already using this code.'; } catch { /* try the next probe */ }
-      try { await tryFetch({ mode: 'no-cors' }); return 'This device reached ' + host + ' but it is not connected to the relay on your PC.\n\nThe tunnel may not have finished starting, or relay.js / cloudflared stopped. Look at the relay window for errors, restart relay.js, wait for the link to appear, and paste the new link on both devices.'; } catch { /* nothing reached */ }
-      return 'This device cannot reach ' + host + ' at all.\n\nThat usually means DNS or a network block on this device: a VPN, private DNS, content filter, or a Wi-Fi that blocks trycloudflare.com. Try mobile data or another Wi-Fi, turn off VPN / private DNS, then try again. To check, open https://' + host + '/ in this device’s browser: it should say "OXLSP relay is running."';
+      try { const r = await tryFetch({ mode: 'cors' }); if (/OXLSP relay/.test(await r.text())) return { kind: 'refused', msg: 'The relay on your PC answered, but it refused this connection.\n\nMost likely the secret part of the relay link is wrong or old (copy the full link from the relay window again), or two devices are already using this code.' }; } catch { /* try the next probe */ }
+      try { await tryFetch({ mode: 'no-cors' }); return { kind: 'edge', msg: 'This device reached ' + host + ' but it is not connected to the relay on your PC.\n\nThe tunnel may not have finished starting, or relay.js / cloudflared stopped. Look at the relay window for errors, restart relay.js, wait for the link to appear, and paste the new link on both devices.' }; } catch { /* nothing reached */ }
+      return { kind: 'dns', msg: 'This device cannot reach ' + host + '.\n\nA brand-new tunnel address can take a minute or two to become visible on some networks. If it never does, the cause is usually DNS or a block on this device: a VPN, private DNS, content filter, or a Wi-Fi that blocks trycloudflare.com. Try mobile data or another Wi-Fi, or set this device’s DNS to 1.1.1.1. To check, open https://' + host + '/ in this device’s browser: it should say "OXLSP relay is running."' };
     }
-    const end = (code) => {
+    // one connection attempt ended before the other device joined
+    async function failed(code) {
       if (ended) return;
-      ended = true;
-      clearInterval(poll);
-      const finish = () => { ch.readyState = 'closed'; fire('close'); };
-      if (paired || ch.why) return finish();
+      if (userClosed) return finish();
       if (code === 4002) ch.why = 'Nobody joined within 15 minutes, so the relay dropped this code.';
       else if (code === 4001) ch.why = 'The other device left before the sync started.';
       if (ch.why) return finish();
-      diagnose().then((m) => { ch.why = m; }, () => { ch.why = 'Could not reach the relay.'; }).then(finish);
-    };
-    ws.onclose = (e) => end(e.code);
-    // a refused connection (wrong link, full code, relay down) ends in an error; make sure it is treated as a close even if the browser is slow to say so
-    ws.onerror = () => { if (!paired) setTimeout(() => end(1006), 400); };
+      let d;
+      try { d = await diagnose(); } catch { d = { kind: 'dns', msg: 'Could not reach the relay.' }; }
+      if (ended || userClosed) return finish();
+      if (d.kind !== 'refused' && tries < MAX_TRIES) { if (onRetry) onRetry(tries, d.kind); retryTimer = setTimeout(attempt, GAP); return; }
+      ch.why = d.msg + (tries > 1 ? '\n\n(It kept trying for ' + Math.round(((tries - 1) * GAP) / 1000) + ' seconds.)' : '');
+      finish();
+    }
+    function attempt() {
+      if (ended || userClosed) return;
+      tries++;
+      let sock;
+      try { sock = new WebSocket(base + '?room=' + encodeURIComponent(room)); } catch {
+        ch.why = 'The relay link is not valid. Set it again under Sync > Relay link.';
+        setTimeout(finish, 0);
+        return;
+      }
+      ws = sock; sock.binaryType = 'arraybuffer';
+      let done = false;
+      const over = (code) => { if (done || ws !== sock) return; done = true; if (paired) finish(); else failed(code); };
+      sock.onmessage = (e) => {
+        if (!paired) {
+          if (e.data === WAIT_MSG) { if (onWait) onWait(); }
+          else if (e.data === PAIRED_MSG) {
+            paired = true; ch.readyState = 'open'; fire('open');
+            poll = setInterval(() => { if (sock.bufferedAmount <= ch.bufferedAmountLowThreshold) fire('bufferedamountlow'); }, 40);
+          }
+          return;
+        }
+        fire('message', { data: e.data });
+      };
+      sock.onclose = (e) => over(e.code);
+      // a refused connection (wrong link, full code, relay down) ends in an error; make sure it is treated as a close even if the browser is slow to say so
+      sock.onerror = () => { if (!paired) setTimeout(() => over(1006), 400); };
+    }
+    attempt();
     return ch;
   }
   const FAKE_PC = { sctp: { maxMessageSize: 65536 }, addEventListener() {} }; // the sync engine asks for a few connection details
@@ -5295,6 +5308,7 @@
   }
   const waitText = (s) => {
     const secs = Math.round((Date.now() - (s.since || Date.now())) / 1000);
+    if (!s.relayOk && s.retry) return 'Cannot reach the relay address yet' + (s.retry >= 2 ? ' (try ' + s.retry + ')' : '') + '. A brand-new tunnel address can take a minute or two to appear on some networks, so this keeps retrying by itself... (' + secs + 's)';
     if (!s.relayOk) return 'Connecting to your PC relay... (' + secs + 's)';
     return 'Connected to the relay. Waiting for the other device to join with code ' + s.code + '... (' + secs + 's)';
   };
@@ -5395,7 +5409,7 @@
     const s = { ch: null, status: '', statusEl: null, open: false, wake: null, timer: null, code, relayOk: false, since: Date.now() };
     syncSess = s;
     slog('sync started (' + (hosting ? 'start' : 'join') + ', relay ' + base.replace(/^wss?:\/\//, '').split('/')[0] + ')');
-    const ch = relayChannel(base, code, () => { s.relayOk = true; slog('connected to the relay, waiting for the other device'); setStatus(s, waitText(s)); });
+    const ch = relayChannel(base, code, () => { s.relayOk = true; s.retry = 0; slog('connected to the relay, waiting for the other device'); setStatus(s, waitText(s)); }, (n, kind) => { s.relayOk = false; s.retry = n; if (n === 1 || n % 6 === 0) slog('relay not reachable yet (' + kind + '), retrying'); setStatus(s, waitText(s)); });
     s.ch = ch;
     armConnect(s, 15 * 60 * 1000);
     setStatus(s, waitText(s));
