@@ -328,6 +328,11 @@
     padding: 10px 16px; border-radius: 12px; font-size: 14px; max-width: 88%; text-align: center;
     border: 2px solid var(--accent); cursor: pointer;
   }
+  /* a toast that reports work in progress shows a small spinning ring in front of its text */
+  #toast.busy::before {
+    content: ''; display: inline-block; box-sizing: border-box; width: 13px; height: 13px; margin-right: 9px; vertical-align: -2px;
+    border-radius: 50%; border: 2px solid rgba(var(--accent-rgb), .3); border-top-color: var(--accent); animation: ytspin .8s linear infinite;
+  }
   #toast.big { font-size: 20px; font-weight: 700; padding: 18px 28px; border-radius: 18px; max-width: 90%; }
   #sheet { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,0.6); display: flex; align-items: flex-end; }
   #sheet .panel {
@@ -1701,6 +1706,7 @@
       holdToast();
       return;
     }
+    if (!progress && toastCur.progress && !toastCur.closing && !toastQueue.length) { showToast({ msg, progress: false, closing: false, onShow, big }); return; }
     if (progress && last && last.progress) { last.msg = msg; return; }
     // the same message again: keep the open one up a bit longer, or skip a duplicate in the queue
     if (!toastQueue.length && !toastCur.closing && toastCur.msg === msg) { holdToast(); return; }
@@ -1715,6 +1721,7 @@
     toastCur = item;
     el.textContent = item.msg;
     el.classList.toggle('big', !!item.big);
+    el.classList.toggle('busy', !!item.progress);
     el.classList.remove('hidden', 'closing', 'show');
     void el.offsetWidth;
     el.classList.add('show');
@@ -1770,7 +1777,7 @@
       el.classList.remove('show');
       el.classList.add('closing');
       toastHideTimer = setTimeout(endToast, reduceMotion() ? 0 : 450);
-    }, toastCur && toastCur.big ? 2500 : 1700);
+    }, toastCur && toastCur.big ? 2500 : toastCur && toastCur.progress ? 8000 : 1700);
   }
   function endToast() {
     const el = $('#toast');
@@ -4814,8 +4821,8 @@
   // Hands the videos to the OXYTDL downloader (Program.cs) running on this Windows PC. It makes MP3s named
   // "Artist+=+Song.mp3" in <Downloads>\OXLSP-Inbox, which the app then watches (see "automatic import" below).
   // The app talks to the program through the oxytdl:// link that the program registers once with `--register`.
-  // Big lists go in batches of 100 (links have a length limit); the program queues the batches.
-  const DL_BATCH = 100;
+  // Everything is sent in ONE oxytdl:// link, so the program opens once and gets the whole list. There is no batching,
+  // no queue and no cap in the app.
   async function downloadYtVideos(pl, videos) {
     const list = [], seen = new Set();
     for (const v of videos || []) {
@@ -4829,20 +4836,13 @@
     const pend = pendingRead().filter((p) => !seen.has(p.id));
     list.forEach((v) => pend.push({ id: v.id, title: v.title || '', channel: v.channel || '', pl: pl ? pl.id : null, t: Date.now() }));
     pendingWrite(pend);
-    const ids = list.map((v) => v.id);
-    for (let i = 0, n = 0; i < ids.length; i += DL_BATCH, n++) {
-      const href = 'oxytdl://download?mp3=1&ids=' + ids.slice(i, i + DL_BATCH).join(',');
-      const go = () => {
-        const a = document.createElement('a');
-        a.href = href;
-        a.style.display = 'none';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      };
-      if (n === 0) go(); else setTimeout(go, n * 1200); // the first one goes out while the tap is still fresh
-    }
-    toast('Sent ' + plural(ids.length, 'song') + ' to the downloader');
+    const a = document.createElement('a');
+    a.href = 'oxytdl://download?mp3=1&ids=' + list.map((v) => v.id).join(',');
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast('Sent ' + plural(list.length, 'song') + ' to the downloader');
     inboxPollUntil = Date.now() + 20 * 60 * 1000;
     inboxReconnect().then(() => inboxKick());
   }
@@ -4955,15 +4955,7 @@
       refreshQueue(pl);
     }
     render();
-    // say what really happened: songs that are now in the library are checked, not just counted
-    const inLib = r.ids.filter((id) => songById(id)).length;
-    if (r.okFiles.length) {
-      let msg = r.added ? 'Imported ' + plural(r.added, 'song') + ' from the downloader' : 'Nothing new from the downloader';
-      if (r.skipped) msg += ', ' + r.skipped + ' already in your library';
-      if (r.added && inLib < r.ids.length) msg += ' (library is still refreshing)';
-      if (removed) msg += ', and cleared ' + (removed === 1 ? 'it' : 'them') + ' from the folder';
-      toast(msg);
-    }
+    if (r.added) toast('Imported ' + plural(r.added, 'song'));
     if (r.failed) toast(plural(r.failed, 'downloaded file') + ' could not be added and ' + (r.failed === 1 ? 'was' : 'were') + ' left in the folder');
   }
   function inboxStart() {
@@ -6004,7 +5996,7 @@
         if (x.name === f.name && x.size === f.size && await sameBytes(x.blob, f)) { dup = x; break; }
       }
       if (dup) { skipped++; ids.push(dup.id); okFiles.push(f); continue; }
-      if (!opts.quiet) toast('Adding song ' + k + ' of ' + files.length + '...', { progress: true });
+      toast((opts.quiet ? 'Importing song ' : 'Adding song ') + k + ' of ' + files.length + '...', { progress: true });
       const ext = (f.name.split('.').pop() || '').toLowerCase();
       const type = MIME[ext] || f.type || 'audio/mpeg';
       try {
