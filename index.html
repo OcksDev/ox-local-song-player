@@ -673,7 +673,6 @@
   .fxlayer { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; }
   /* long lists: rows off screen cost almost nothing; while dragging, everything is laid out exactly */
   #list > li.plrow, #list > li[data-sid], #fList > li { content-visibility: auto; contain-intrinsic-size: auto 56px; }
-  #list.reordering > li, #fList.reordering > li { content-visibility: visible; }
   #list.reordering > li:not(.dragging), #fList.reordering > li:not(.dragging) { transition: transform .15s ease !important; }
 </style>
 </head>
@@ -2469,13 +2468,15 @@
         savePlaylist(pl).catch(() => toast('Could not save the new order')); // saved in the background, the screen doesn't wait
         refreshQueue(pl);
       },
-      after: () => {
-        // the row was already moved in place; just fix the numbers and the queue screen
-        let k = 0;
-        for (const r of $('#list').children) {
-          if (!r.classList.contains('plrow')) continue;
+      after: (from, to) => {
+        // the row was already moved in place; only the rows between the old and new spot change number
+        const kids = $('#list').children;
+        const lo = Math.max(0, Math.min(from, to)), hi = Math.min(kids.length - 1, Math.max(from, to));
+        for (let k = lo; k <= hi; k++) {
+          const r = kids[k];
+          if (!r || !r.classList.contains('plrow')) continue;
           const ix = r.querySelector('.idx');
-          const txt = (++k) + '.';
+          const txt = (k + 1) + '.';
           if (ix && ix.textContent !== txt) ix.textContent = txt;
         }
         renderFull();
@@ -2552,15 +2553,19 @@
     e.preventDefault();
     const main = opts.scroller;
     const list = opts.list;
-    list.classList.add('reordering'); // all rows laid out for exact measuring, and they glide while shifting
     const rows = Array.from(list.children);
     const n = rows.length;
     const i = rows.indexOf(li);
-    if (i < 0) { list.classList.remove('reordering'); return; }
+    if (i < 0) return;
+    list.classList.add('reordering'); // rows glide while shifting
     const GAP = 2;
     const startScroll = main.scrollTop;
-    const base = new Array(n), hts = new Array(n);
-    for (let k = 0; k < n; k++) { const r = rows[k].getBoundingClientRect(); base[k] = r.top + startScroll; hts[k] = r.height; }
+    // Nothing is measured up front: a long list used to be laid out and measured row by row before the drag could
+    // start. Now only the rows the pointer is near get measured, when they are needed. offsetTop / offsetHeight
+    // ignore the transforms the shifted rows carry, and rows far off screen are skipped by the browser entirely.
+    const topOf = (k) => rows[k].offsetTop;
+    const hOf = (k) => rows[k].offsetHeight;
+    const hDrag = hOf(i), base_i = topOf(i);
     const mainRect = main.getBoundingClientRect();
     const bottomLimit = opts.bottomEl ? Math.min(mainRect.bottom, opts.bottomEl.getBoundingClientRect().top) : mainRect.bottom;
     const startY = e.clientY;
@@ -2574,17 +2579,30 @@
     const update = () => {
       const dy = (lastY - startY) + (main.scrollTop - startScroll);
       li.style.transform = 'translateY(' + dy + 'px)';
-      const center = base[i] + hts[i] / 2 + dy;
+      const center = base_i + hDrag / 2 + dy;
+      // start the search close to where the row was, so it only has to look at a few rows
       let lo = 0, hi = n - 1;
-      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (center >= base[mid]) lo = mid; else hi = mid - 1; }
+      const near = Math.max(0, Math.min(n - 1, prevTarget));
+      if (topOf(near) <= center) {
+        lo = near;
+        let step = 1;
+        while (lo + step < n && topOf(lo + step) <= center) { lo += step; step *= 2; }
+        hi = Math.min(n - 1, lo + step);
+      } else {
+        hi = near - 1;
+        let step = 1;
+        while (hi - step >= 0 && topOf(hi - step) > center) { hi -= step; step *= 2; }
+        lo = Math.max(0, hi - step);
+      }
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (center >= topOf(mid)) lo = mid; else hi = mid - 1; }
       target = lo;
       if (target === prevTarget) return;
       const a = Math.min(i, target, prevTarget), b = Math.max(i, target, prevTarget);
       for (let k = a; k <= b; k++) {
         if (k === i) continue;
         let shift = 0;
-        if (i < target && k > i && k <= target) shift = -(hts[i] + GAP);
-        else if (i > target && k >= target && k < i) shift = hts[i] + GAP;
+        if (i < target && k > i && k <= target) shift = -(hDrag + GAP);
+        else if (i > target && k >= target && k < i) shift = hDrag + GAP;
         rows[k].style.transform = shift ? 'translateY(' + shift + 'px)' : '';
       }
       prevTarget = target;
@@ -2605,9 +2623,9 @@
       handle.removeEventListener('pointermove', move);
       handle.removeEventListener('pointerup', finish);
       handle.removeEventListener('pointercancel', finish);
-      const finalTop = target > i ? base[target] + hts[target] - hts[i] : base[target];
+      const finalTop = target > i ? topOf(target) + hOf(target) - hDrag : topOf(target);
       li.style.transition = 'transform .15s ease';
-      li.style.transform = 'translateY(' + (finalTop - base[i]) + 'px)';
+      li.style.transform = 'translateY(' + (finalTop - base_i) + 'px)';
       setTimeout(async () => {
         if (target !== i) await opts.onMove(i, target);
         // settle everything in place: no animation, no rebuild of the list
