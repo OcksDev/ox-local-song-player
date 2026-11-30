@@ -4892,13 +4892,17 @@
       phase('relay');
       if (hooks && hooks.log) hooks.log(reason + '; trying the relay');
       let link = null;
-      try { link = (await discoverRelay(km)) || relayUrl(); } catch { link = relayUrl(); }
+      let found = null;
+      try { found = await discoverRelay(km); } catch { /* ignore */ }
+      link = found || relayUrl();
+      if (hooks && hooks.log) hooks.log(found ? 'relay address found through the sync key' : link ? 'no relay announced through the sync key; using the old saved relay link' : 'no relay found');
       if (ended || userClosed) return;
       if (!link) { ch.why = reason + '.\n\nNo relay is reachable either. To sync across networks that block direct connections, run relay.js on your PC with your sync key (node relay.js --key YOURKEY).'; return finish(); }
       wire(relayChannel(link, AUTO_ROOM, hooks && hooks.onWait, hooks && hooks.onRetry, true));
     }
     const drop = (e, why) => {
       if (eng !== e || opened) return;
+      if (hooks && hooks.log) hooks.log('direct connection failed (' + why + '): ice=' + e.pc.iceConnectionState + ', own candidate types: ' + ([...e.types].join(',') || 'none') + ', candidates received from the other device: ' + e.rc + ', other device answered: ' + e.live);
       clearTimeout(e.timer); try { e.pc.close(); } catch { /* ignore */ } eng = null;
       if (e.live) { say('relay', null, e.peer); return toRelay('Your other device was found but no direct connection was possible (' + why + ')'); }
       ignore.set(e.peer, Date.now() + 60000); // probably a device that has already been closed
@@ -4907,9 +4911,18 @@
     function engage(peer) {
       const offerer = sid < peer; // the two sides agree on who makes the offer without talking
       const pc = new RTCPeerConnection({ iceServers: ICE });
-      const e = eng = { peer, pc, offerer, live: false, queue: [], remote: false, timer: setTimeout(() => drop(e, 'timeout'), 25000) };
+      const e = eng = { peer, pc, offerer, live: false, queue: [], remote: false, types: new Set(), rc: 0, timer: setTimeout(() => drop(e, 'timeout'), 30000) };
       phase('connect');
-      pc.onicecandidate = (ev) => { if (ev.candidate) say('ice', { candidate: ev.candidate.candidate, sdpMid: ev.candidate.sdpMid, sdpMLineIndex: ev.candidate.sdpMLineIndex }, peer); };
+      // candidates are sent in small batches: the free mailbox limits how many messages one network may send per minute
+      const out = []; let outT = null;
+      const flushIce = () => { clearTimeout(outT); outT = null; if (out.length) say('ice', { list: out.splice(0) }, peer); };
+      pc.onicecandidate = (ev) => {
+        const c = ev.candidate;
+        if (!c) return flushIce();
+        const t = / typ (\w+)/.exec(c.candidate || ''); if (t) e.types.add(t[1]);
+        out.push({ candidate: c.candidate, sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex });
+        if (out.length >= 8) flushIce(); else if (!outT) outT = setTimeout(flushIce, 300);
+      };
       pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') drop(e, 'ice failed'); };
       const attach = (d) => { d.binaryType = 'arraybuffer'; d.addEventListener('open', () => { if (eng === e) wire(d); }); if (d.readyState === 'open' && eng === e) wire(d); };
       if (offerer) {
@@ -4940,7 +4953,7 @@
       if (!eng || eng.peer !== from) return;
       const e = eng; e.live = true;
       if (o.k === 'answer' && e.offerer) { try { await e.pc.setRemoteDescription(o.d); await flush(e); } catch { drop(e, 'bad answer'); } }
-      else if (o.k === 'ice') { if (e.remote) e.pc.addIceCandidate(o.d).catch(() => {}); else e.queue.push(o.d); }
+      else if (o.k === 'ice') { for (const c of (o.d && o.d.list ? o.d.list : [o.d])) { e.rc++; if (e.remote) e.pc.addIceCandidate(c).catch(() => {}); else e.queue.push(c); } }
     }
     (async () => {
       try { km = await keyMaterial(key); } catch { ch.why = 'This browser cannot do the secure pairing here (it needs https).'; return finish(); }
@@ -5484,7 +5497,7 @@
     if (s.phase === 'wait') return 'Waiting for your other device to open OXLSP (' + secs + 's). The sync starts by itself when it does. Keep this app open.';
     if (s.phase === 'connect') return 'Found your other device, connecting... (' + secs + 's)';
     if (s.busy) return 'The relay is busy with another sync. Trying again by itself... (' + secs + 's)';
-    if (!s.relayOk && s.retry) return 'Cannot reach the relay address yet' + (s.retry >= 2 ? ' (try ' + s.retry + ')' : '') + '. A brand-new tunnel address can take a minute or two to appear on some networks, so this keeps retrying by itself... (' + secs + 's)';
+    if (!s.relayOk && s.retry) return (s.phase === 'relay' ? 'A direct connection did not work, so it is trying the relay. ' : '') + 'Cannot reach the relay address yet' + (s.retry >= 2 ? ' (try ' + s.retry + ')' : '') + '. A brand-new tunnel address can take a minute or two to appear on some networks, so this keeps retrying by itself... (' + secs + 's)';
     if (!s.relayOk) return 'Connecting to your PC relay... (' + secs + 's)';
     if (s.auto) return 'Connected to the relay. Waiting for your other device to tap Sync now... (' + secs + 's)';
     return 'Connected to the relay. Waiting for the other device to join with code ' + s.code + '... (' + secs + 's)';
