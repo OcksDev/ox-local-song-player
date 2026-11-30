@@ -254,6 +254,7 @@
   li.ytrow .ytopen .yt { width: 22px; height: 22px; }
   li.ytrow .ytopen svg.dl { width: 22px; height: 22px; fill: var(--accent); }
   li.ytrow .ytlink svg.lnk { width: 22px; height: 22px; fill: var(--muted); }
+  li.ytrow .ytignore svg.ban { width: 22px; height: 22px; fill: var(--muted); }
   /* search box and rows inside the Link and Duplicates sheets */
   #sheet .sheetsearch-wrap { position: sticky; top: 0; z-index: 2; background: var(--panel); padding: 2px 0 10px; }
   #sheet .sheetsearch {
@@ -369,8 +370,9 @@
   .act.more { font-size: 22px; line-height: 1; padding: 8px 14px; color: var(--muted); }
   li.plrow { display: block; position: relative; overflow: hidden; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   li.plrow.current { background: none; }
-  .swipe-bg { position: absolute; inset: 0; background: #b3304f; color: #fff; font-weight: 600; font-size: 14px; display: flex; align-items: center; justify-content: flex-end; padding-right: 22px; }
-  .slide { position: relative; display: flex; align-items: center; background: var(--ink); touch-action: pan-y; }
+  .swipe-bg { visibility: hidden; position: absolute; inset: 0; background: #b3304f; color: #fff; font-weight: 600; font-size: 14px; display: flex; align-items: center; justify-content: flex-end; padding-right: 22px; }
+  li.plrow.swiping .swipe-bg { visibility: visible; }
+  .slide { border-radius: inherit; position: relative; display: flex; align-items: center; background: var(--ink); touch-action: pan-y; }
   li.plrow.current .slide { background: var(--panel); }
   li.plrow .pick { padding: 11px 8px; }
   .handle { background: none; border: 0; color: var(--muted); padding: 12px 4px 12px 12px; touch-action: none; display: grid; place-items: center; }
@@ -2346,7 +2348,6 @@
     }
     const pos = new Map(ids.map((x, i) => [x, i + 1]));
     const numCh = String(ids.length).length + 1;
-    shownIds.forEach((id) => list.appendChild(mkPlaylistRow(pl, id, shownIds, pos.get(id), numCh)));
     if (shownMissing.length) {
       const sep = document.createElement('li');
       sep.className = 'ytsep';
@@ -2354,7 +2355,14 @@
       sep.prepend(mkYtIcon(''));
       list.appendChild(sep);
       shownMissing.forEach((v) => list.appendChild(mkYtVideoRow(pl, v)));
+      if (shownIds.length) {
+        const sep2 = document.createElement('li');
+        sep2.className = 'ytsep';
+        sep2.textContent = 'In your library (' + shownIds.length + ')';
+        list.appendChild(sep2);
+      }
     }
+    shownIds.forEach((id) => list.appendChild(mkPlaylistRow(pl, id, shownIds, pos.get(id), numCh)));
   }
 
   function mkPlaylistRow(pl, id, queueIds, num, numCh) {
@@ -2446,7 +2454,7 @@
     li.addEventListener('pointermove', (e) => {
       if (pinchActive) {
         // a pinch is not a swipe: put the row back and never remove it
-        if (active) { active = false; slide.style.transition = 'transform .18s ease'; slide.style.transform = ''; }
+        if (active) { active = false; slide.style.transition = 'transform .18s ease'; slide.style.transform = ''; setTimeout(() => li.classList.remove('swiping'), 200); }
         return;
       }
       if (!active || e.pointerId !== pid) return;
@@ -2454,10 +2462,12 @@
       if (!locked) {
         if (Math.abs(mx) > 10 && Math.abs(mx) > Math.abs(my) * 1.5) {
           locked = true;
+          li.classList.add('swiping');
           try { li.setPointerCapture(pid); } catch { /* ignore */ }
         } else if (Math.abs(my) > 10) {
           active = false;
           slide.style.transform = '';
+          li.classList.remove('swiping');
           return;
         } else return;
       }
@@ -2478,6 +2488,7 @@
         setTimeout(onRemove, 180);
       } else {
         slide.style.transform = '';
+        setTimeout(() => li.classList.remove('swiping'), 200);
       }
     };
     li.addEventListener('pointerup', end);
@@ -2584,6 +2595,8 @@
     const viewPl = (tab === 'playlists' && openPl !== null) ? playlists.find((p) => p.id === openPl) : null;
     if (viewPl && viewPl.songIds.includes(s.id)) {
       opt('Remove from this playlist', () => removeFromPlaylist(viewPl, s.id), true);
+      const yv = viewPl.youtube && Array.isArray(viewPl.youtube.videos) ? viewPl.youtube.videos.find((x) => x.sid === s.id) : null;
+      if (yv) opt('Remove and ignore its YouTube video', () => ignoreYtVideo(viewPl, yv, true), true);
     } else {
       opt('Remove from playlist\u2026', () => afterSheet(() => openSongPlaylistPicker(s.id, 'remove')), true);
     }
@@ -2871,6 +2884,8 @@
       ob.prepend(mkYtIcon(''));
       sheetOpt(panel, 'Full refresh from YouTube', () => { closeSheet(); syncYoutube(pl, { full: true }); });
       sheetOpt(panel, 'Edit YouTube link\u2026', () => { closeSheet(); editYoutubeLink(pl); });
+      const nIgn = (pl.youtube.ignored || []).length;
+      if (nIgn) sheetOpt(panel, 'Ignored videos (' + nIgn + ')\u2026', () => { closeSheet(); afterSheet(() => openIgnoredSheet(pl)); });
     }
     sheetOpt(panel, 'Delete playlist', () => { closeSheet(); deletePlaylist(pl); }, true);
     sheetCancel(panel, 'Cancel');
@@ -4377,6 +4392,14 @@
             existing.youtube = impYt;
             if (!fresh.length) await savePlaylist(existing); // otherwise it is saved with the new songs below
           }
+          if (impYt && existing.youtube && existing.youtube.id === impYt.id && (impYt.ignored || []).length) {
+            // videos ignored on either side stay ignored
+            const union = [...new Set([...(existing.youtube.ignored || []), ...impYt.ignored])];
+            if (union.length !== (existing.youtube.ignored || []).length) {
+              existing.youtube.ignored = union;
+              if (!fresh.length) await savePlaylist(existing);
+            }
+          }
           if (fresh.length) {
             existing.songIds = [...existing.songIds, ...fresh];
             const am = addedMap(existing);
@@ -4472,6 +4495,10 @@
     if (typeof y.author === 'string' && y.author) out.author = y.author.slice(0, 200);
     if (typeof y.synced === 'number' && y.synced > 0) out.synced = y.synced;
     if (typeof y.total === 'number' && y.total > 0) out.total = y.total; // size of the playlist at the last refresh, used to check quick refreshes
+    if (Array.isArray(y.ignored)) { // videos this playlist skips
+      const ig = [...new Set(y.ignored.filter((id) => typeof id === 'string' && /^[A-Za-z0-9_-]{6,20}$/.test(id)))].slice(0, 5000);
+      if (ig.length) out.ignored = ig;
+    }
     if (Array.isArray(y.videos)) {
       out.videos = y.videos
         .filter((v) => v && typeof v.id === 'string' && /^[A-Za-z0-9_-]{6,20}$/.test(v.id))
@@ -4907,8 +4934,10 @@
         const partial = !quickOk && !ytComplete(r);
         const prevSids = new Set((yt.videos || []).map((v) => v.sid).filter((x) => x != null));
         // local copies always win: every video is matched to a song in the library, and a video with a song is never shown as YouTube-only
+        const ignoredIds = new Set(yt.ignored || []);
         const videos = list.map((v) => {
           const { sid: oldSid, ...rest } = v;
+          if (ignoredIds.has(rest.id)) return rest; // ignored: never matched, never added
           const known = (oldSid != null && songById(oldSid)) ? oldSid : ytKnownSid(rest.id); // a link made in another playlist counts here too
           const sid = known != null ? known : match(rest);
           return sid != null ? { ...rest, sid } : rest;
@@ -5161,8 +5190,53 @@
     ob.innerHTML = DL_ICON;
     const mb = mkBtn('act more ytopen ytlink', '', 'Link ' + v.title + ' to a song in your library', () => openYtLinkSheet(pl, v));
     mb.innerHTML = LINK_ICON;
-    li.append(art, pick, mb, ob);
+    const ib = mkBtn('act more ytopen ytignore', '', 'Ignore ' + v.title + ' in this playlist', () => ignoreYtVideo(pl, v));
+    ib.innerHTML = BAN_ICON;
+    li.append(art, pick, ib, mb, ob);
     return li;
+  }
+  const BAN_ICON = '<svg class="ban" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM4 12a8 8 0 0 1 8-8c1.85 0 3.55.63 4.9 1.69L5.69 16.9A7.9 7.9 0 0 1 4 12zm8 8c-1.85 0-3.55-.63-4.9-1.69L18.31 7.1A7.9 7.9 0 0 1 20 12a8 8 0 0 1-8 8z"/></svg>';
+  // ----- ignoring a bad video: this playlist stops tracking it (no YouTube-only row, never matched or added again) -----
+  async function ignoreYtVideo(pl, v, alsoRemoveSong) {
+    const cur = playlists.find((p) => p.id === pl.id) || pl;
+    if (!cur.youtube) return;
+    cur.youtube.ignored = [...new Set([...(cur.youtube.ignored || []), v.id])];
+    const vid = Array.isArray(cur.youtube.videos) ? cur.youtube.videos.find((x) => x.id === v.id) : null;
+    if (vid) {
+      if (alsoRemoveSong && vid.sid != null && cur.songIds.includes(vid.sid)) {
+        cur.songIds = cur.songIds.filter((x) => x !== vid.sid);
+        delete addedMap(cur)[vid.sid];
+      }
+      delete vid.sid;
+    }
+    await savePlaylist(cur);
+    refreshQueue(cur);
+    render();
+    toast('Ignored. This playlist will skip it from now on. Undo it from the playlist menu under "Ignored videos".');
+  }
+  async function unignoreYtVideos(pl, ids) {
+    const cur = playlists.find((p) => p.id === pl.id) || pl;
+    if (!cur.youtube) return;
+    const left = (cur.youtube.ignored || []).filter((x) => !ids.includes(x));
+    if (left.length) cur.youtube.ignored = left; else delete cur.youtube.ignored;
+    await savePlaylist(cur);
+    render();
+    toast('Not ignored anymore. Refresh from YouTube to match it again.');
+  }
+  function openIgnoredSheet(pl) {
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'Ignored videos';
+    panel.appendChild(h);
+    const all = (pl.youtube && pl.youtube.ignored) || [];
+    const titles = new Map(((pl.youtube && pl.youtube.videos) || []).map((v) => [v.id, v.title]));
+    all.slice(0, 60).forEach((id) => {
+      sheetOpt(panel, 'Stop ignoring: ' + (titles.get(id) || id), () => { closeSheet(); unignoreYtVideos(pl, [id]); });
+    });
+    if (all.length) sheetOpt(panel, 'Stop ignoring all (' + all.length + ')', () => { closeSheet(); unignoreYtVideos(pl, all.slice()); });
+    sheetCancel(panel, 'Done');
+    showSheet();
   }
   const LINK_ICON = '<svg class="lnk" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7a5 5 0 0 0 0 10h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4a5 5 0 0 0 0-10z"/></svg>';
   // ----- linking a YouTube-only video to a song you already have -----
@@ -5173,7 +5247,7 @@
     for (const p of playlists) {
       const vs = p.youtube && Array.isArray(p.youtube.videos) ? p.youtube.videos : null;
       const v = vs && vs.find((x) => x.id === videoId);
-      if (v && v.sid != null && songById(v.sid)) return v.sid;
+      if (v && v.sid != null && songById(v.sid) && !(p.youtube.ignored || []).includes(videoId)) return v.sid;
     }
     return null;
   }
@@ -5184,7 +5258,7 @@
     // every playlist that has this YouTube video gets the same link, so it only has to be done once
     for (const p of playlists) {
       const vid = p.youtube && Array.isArray(p.youtube.videos) ? p.youtube.videos.find((x) => x.id === v.id) : null;
-      if (!vid) continue;
+      if (!vid || (p.youtube.ignored || []).includes(v.id)) continue;
       vid.sid = songId;
       if (!p.songIds.includes(songId)) {
         p.songIds = [...p.songIds, songId];
@@ -5307,10 +5381,11 @@
   const ytCovered = new Map();
   const ytMissing = (pl) => {
     if (!pl.youtube || !Array.isArray(pl.youtube.videos)) return [];
-    const vids = pl.youtube.videos.filter((v) => v.sid == null || !songById(v.sid)); // a video linked to a song never shows as YouTube-only
+    const ign = new Set(pl.youtube.ignored || []);
+    const vids = pl.youtube.videos.filter((v) => !ign.has(v.id) && (v.sid == null || !songById(v.sid))); // an ignored video never shows; a video linked to a song never shows as YouTube-only
     if (!vids.length) return [];
     const own = validIds(pl);
-    const key = own.map((id) => id + ':' + songTitle(songById(id))).join('\n') + '|' + vids.length + ':' + (pl.youtube.synced || 0);
+    const key = own.map((id) => id + ':' + songTitle(songById(id))).join('\n') + '|' + vids.length + ':' + (pl.youtube.synced || 0) + ':' + (pl.youtube.ignored || []).join(',');
     let c = ytCovered.get(pl.id);
     if (!c || c.key !== key) {
       const match = makeMatcher(own);
