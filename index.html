@@ -3223,7 +3223,8 @@
   }
 
   // ---------- duplicate songs (same title and same artist) ----------
-  const dupKey = (s) => normTitle(songTitle(s)).replace(/ /g, '') + '\u0001' + normTitle(songArtist(s)).replace(/ /g, '');
+  const dupArtist = (s) => songArtist(s) || (nameParts(s.name) || {}).artist || '';
+  const dupKey = (s) => normTitle(songTitle(s)).replace(/ /g, '') + '\u0001' + normTitle(dupArtist(s)).replace(/ /g, '');
   // groups of songs sharing a title and artist. The one to keep is the song that is playing now, otherwise the most played,
   // then the largest file, then the one added first.
   function findDuplicateGroups() {
@@ -4908,7 +4909,8 @@
         // local copies always win: every video is matched to a song in the library, and a video with a song is never shown as YouTube-only
         const videos = list.map((v) => {
           const { sid: oldSid, ...rest } = v;
-          const sid = (oldSid != null && songById(oldSid)) ? oldSid : match(rest);
+          const known = (oldSid != null && songById(oldSid)) ? oldSid : ytKnownSid(rest.id); // a link made in another playlist counts here too
+          const sid = known != null ? known : match(rest);
           return sid != null ? { ...rest, sid } : rest;
         });
         const newSids = new Set(videos.map((v) => v.sid).filter((x) => x != null));
@@ -5066,7 +5068,7 @@
     }
   }
   async function inboxImport(dir, files) {
-    const r = await addFiles(files, { targetId: null, quiet: true });
+    const r = await addFiles(files, { targetId: null, quiet: true, byTitle: true });
     // only files that are safely in the library (or were already there) are deleted
     let removed = 0;
     for (const f of r.okFiles) {
@@ -5166,20 +5168,35 @@
   // ----- linking a YouTube-only video to a song you already have -----
   // The video is tied to that song (and the song joins the playlist), so the video stops showing as only on YouTube.
   // The link is kept with the playlist's video list and in backups.
-  async function linkYtVideo(pl, v, songId) {
-    const cur = playlists.find((p) => p.id === pl.id) || pl;
-    const s = songById(songId);
-    const vid = cur.youtube && Array.isArray(cur.youtube.videos) ? cur.youtube.videos.find((x) => x.id === v.id) : null;
-    if (!s || !vid) { toast('Could not link that video'); return; }
-    vid.sid = songId;
-    if (!cur.songIds.includes(songId)) {
-      cur.songIds = [...cur.songIds, songId];
-      markAdded(cur, [songId]);
+  // a song that some playlist already has linked to this video (a manual link or a match), or null
+  function ytKnownSid(videoId) {
+    for (const p of playlists) {
+      const vs = p.youtube && Array.isArray(p.youtube.videos) ? p.youtube.videos : null;
+      const v = vs && vs.find((x) => x.id === videoId);
+      if (v && v.sid != null && songById(v.sid)) return v.sid;
     }
-    await savePlaylist(cur);
-    refreshQueue(cur);
+    return null;
+  }
+  async function linkYtVideo(pl, v, songId) {
+    const s = songById(songId);
+    if (!s) { toast('Could not link that video'); return; }
+    let n = 0;
+    // every playlist that has this YouTube video gets the same link, so it only has to be done once
+    for (const p of playlists) {
+      const vid = p.youtube && Array.isArray(p.youtube.videos) ? p.youtube.videos.find((x) => x.id === v.id) : null;
+      if (!vid) continue;
+      vid.sid = songId;
+      if (!p.songIds.includes(songId)) {
+        p.songIds = [...p.songIds, songId];
+        markAdded(p, [songId]);
+      }
+      await savePlaylist(p);
+      refreshQueue(p);
+      n++;
+    }
+    if (!n) { toast('Could not link that video'); return; }
     render();
-    toast('Linked to ' + songTitle(s));
+    toast('Linked to ' + songTitle(s) + (n > 1 ? ' in ' + n + ' playlists' : ''));
   }
   // similarity between a video and a song, 0 to 1: shared words in the title/artist plus letter-pair overlap, so small spelling differences still score well
   const bigrams = (t) => { const m = new Map(); const x = t.replace(/ /g, ''); for (let i = 0; i < x.length - 1; i++) { const g = x.slice(i, i + 2); m.set(g, (m.get(g) || 0) + 1); } return m; };
@@ -6212,6 +6229,7 @@
     let added = 0, skipped = 0, failed = 0;
     const ids = [], okFiles = [];
     let notNorm = 0, k = 0;
+    const batchKeys = new Map(); // title+artist -> song id added earlier in this batch
     const targetId = 'targetId' in opts ? opts.targetId : ((tab === 'playlists' && openPl !== null) ? openPl : null);
     for (const f of files) {
       k++;
@@ -6220,6 +6238,16 @@
       let dup = null;
       for (const x of songs) {
         if (x.name === f.name && x.size === f.size && await sameBytes(x.blob, f)) { dup = x; break; }
+      }
+      // downloaded files: the same title and artist as a song already in the library (or earlier in this batch) is the same song
+      let fkey = null;
+      if (!dup && opts.byTitle) {
+        const np = nameParts(f.name);
+        if (np) {
+          fkey = normTitle(np.song).replace(/ /g, '') + '\u0001' + normTitle(np.artist).replace(/ /g, '');
+          if (batchKeys.has(fkey)) dup = songById(batchKeys.get(fkey)) || { id: batchKeys.get(fkey) };
+          else dup = songs.find((x) => dupKey(x) === fkey) || null;
+        }
       }
       if (dup) { skipped++; ids.push(dup.id); okFiles.push(f); continue; }
       toast((opts.quiet ? 'Importing song ' : 'Adding song ') + k + ' of ' + files.length + '...', { progress: true });
@@ -6240,6 +6268,7 @@
         if (art || normed) { try { await saveSongMeta(id, { artist: art || undefined, norm: normed || undefined }); } catch { /* ignore */ } }
         ids.push(id);
         okFiles.push(f);
+        if (fkey) batchKeys.set(fkey, id);
         added++;
       } catch (err) {
         failed++;
