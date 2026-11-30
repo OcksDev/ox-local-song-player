@@ -335,6 +335,7 @@
   .controls .play svg { width: 26px; height: 26px; }
   .storage { text-align: center; font-size: 11px; color: var(--muted); padding: 18px 0 4px; min-height: 14px; }
   .hidden, #sheet.hidden { display: none !important; }
+  .logbox { max-height: 52vh; overflow: auto; margin: 6px 0 12px; padding: 10px; border-radius: 12px; background: var(--panel-2); color: var(--text); font: 12.5px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; user-select: text; -webkit-user-select: text; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
   /* the boxes that show or take a sync code */
   .synccode { display: block; width: 100%; min-height: 88px; resize: none; margin: 6px 0 12px; padding: 10px; border-radius: 12px; border: 1px solid rgba(var(--accent-rgb), .35); background: var(--panel-2); color: var(--text); font: 16px ui-monospace, Menlo, Consolas, monospace; word-break: break-all; user-select: text; -webkit-user-select: text; touch-action: auto; }
   #toast {
@@ -1742,12 +1743,49 @@
   // Haptic feedback is switched off: the calls stay in place but do nothing.
   function haptic() { /* no vibration, no hidden switch tap */ }
   // Toasts are shown one at a time. Extra ones wait in a queue. Tapping the open toast closes it at once.
+  // ---------- message log ----------
+  // Every message shown as a toast (and sync details) is kept here, newest last, so a message that vanished too fast can be read again.
+  // Shown under Menu > Settings > Message log. Kept on this device (localStorage), last 400 entries.
+  const MSG_LOG_KEY = 'oxlsp-message-log';
+  const MSG_LOG_MAX = 400;
+  let msgLog = [];
+  try { const raw = JSON.parse(localStorage.getItem(MSG_LOG_KEY) || '[]'); if (Array.isArray(raw)) msgLog = raw.filter((e) => e && typeof e.m === 'string').slice(-MSG_LOG_MAX); } catch { /* ignore */ }
+  function logMsg(text) {
+    try {
+      msgLog.push({ t: Date.now(), m: String(text).slice(0, 2000) });
+      if (msgLog.length > MSG_LOG_MAX) msgLog.splice(0, msgLog.length - MSG_LOG_MAX);
+      localStorage.setItem(MSG_LOG_KEY, JSON.stringify(msgLog));
+    } catch { /* ignore */ }
+  }
+  const logLine = (e) => {
+    const d = new Date(e.t), same = d.toDateString() === new Date().toDateString();
+    return (same ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ') + d.toLocaleTimeString([], { hour12: false }) + '  ' + e.m;
+  };
+  function openLogMenu(fromSettings) {
+    syncPanel((panel) => {
+      syncHead(panel, 'Message log');
+      const box = document.createElement('div');
+      box.className = 'logbox';
+      box.textContent = msgLog.length ? msgLog.map(logLine).join('\n') : 'Nothing logged yet. Messages that pop up at the bottom of the screen are saved here.';
+      panel.appendChild(box);
+      requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
+      syncBtn(panel, 'Copy log', async () => {
+        const text = msgLog.map(logLine).join('\n');
+        try { await navigator.clipboard.writeText(text); toast('Log copied', { instant: true }); } catch { toast('Could not copy. Press and hold the text to copy it.', { instant: true }); }
+      }, true);
+      syncBtn(panel, 'Clear log', () => { msgLog = []; try { localStorage.removeItem(MSG_LOG_KEY); } catch { /* ignore */ } openLogMenu(fromSettings); });
+      if (fromSettings) syncBtn(panel, 'Back', () => openSettingsMenu(true));
+      else sheetCancel(panel, 'Close');
+    });
+  }
+
   let toastTimer, toastHideTimer;
   let toastCur = null;        // { msg, progress, closing } while one is on screen
   const toastQueue = [];
   // options: progress (updates in place), instant (skips the queue and replaces what's showing, for buttons that
   // can be pressed rapidly), onShow (runs when the toast actually appears)
   function toast(msg, opts) {
+    if (!(opts && opts.progress)) logMsg(msg);
     const progress = !!(opts && opts.progress), onShow = opts && opts.onShow, big = !!(opts && opts.big);
     if (opts && opts.instant) { showToast({ msg, progress: false, closing: false, big }); return; }
     if (!toastCur) { showToast({ msg, progress, closing: false, onShow, big }); return; }
@@ -4301,6 +4339,7 @@
       closeSheet();
       afterSheet(() => { setYtKey(); openSettingsMenu(); });
     });
+    sheetOpt(panel, 'Message log\u2026', () => openLogMenu(true));
     sheetOpt(panel, 'Clear all data', () => { closeSheet(); clearAllData(); }, true);
     sheetCancel(panel, 'Done');
     if (!redraw) showSheet();
@@ -4779,7 +4818,7 @@
       let lock = Promise.resolve(), chain = Promise.resolve();
       const partial = {};
       const exclusive = (fn) => { const r = lock.then(fn); lock = r.catch(() => {}); return r; };
-      const fail = (e) => { if (dead) return; dead = true; reject(e instanceof Error ? e : new Error(String(e))); };
+      const fail = (e) => { if (dead) return; dead = true; slog('stopped: ' + ((e && e.message) || e)); reject(e instanceof Error ? e : new Error(String(e))); };
       const open = () => ch.readyState === 'open';
       const waitLow = () => new Promise((res) => {
         const t = setTimeout(res, 1000);
@@ -4819,7 +4858,7 @@
         const s = snap.keyToRec.get(k);
         let ok = !!s && s.blob && s.blob.size === s.size;
         if (ok) ok = (await songBlobState(s)) === 'ok';
-        if (!ok) { await rawJson({ t: 'skip', k }); return; }
+        if (!ok) { slog('cannot send "' + keyName(k) + '" (missing or unreadable here), skipped'); await rawJson({ t: 'skip', k }); return; }
         await rawJson({ t: 'file', k, size: s.blob.size, type: s.type || s.blob.type || 'audio/mpeg' });
         const step = frame();
         for (let o = 0; o < s.blob.size; o += step) {
@@ -4853,9 +4892,10 @@
           keyToId.set(c.k, id);
           await putMetaRaw(id, { title: r.t ? String(r.t).slice(0, 300) : '', artist: cleanArtist(r.r), norm: r.n, mt: r.mt });
           sum.added++;
-        } catch { sum.failed++; }
+        } catch (err) { sum.failed++; slog('could not store "' + keyName(c.k) + '": ' + ((err && err.message) || err)); }
         c.parts = null;
         got++;
+        if (got % 50 === 0) slog('received ' + got + ' of ' + need.length + ' songs');
         await send({ t: 'ack', n: got + skipped });
         paint(true);
         await maybePhase2();
@@ -4868,6 +4908,7 @@
 
       // ----- once all songs are here: apply deletes, titles, stats, playlists, covers -----
       const phase2 = async () => {
+        slog('all songs received, applying changes');
         ioProg('Syncing: updating your library', 0.97);
         const fresh = await dbRun('songs', 'readonly', (s) => s.getAll());
         const keyToIds = new Map();
@@ -4891,7 +4932,8 @@
             }
             del.forEach((s) => { const a = keyToIds.get(songKey(s)); if (a) { const left = a.filter((x) => !set.has(x)); if (left.length) keyToIds.set(songKey(s), left); else keyToIds.delete(songKey(s)); } });
             sum.deleted = set.size;
-          } else acceptTombs = false;
+            slog('deleted ' + set.size + ' songs the other device had deleted');
+          } else { acceptTombs = false; slog('kept ' + del.length + ' songs the other device had deleted (you chose Cancel)'); }
         }
         const alive = new Set(); keyToIds.forEach((a) => a.forEach((x) => alive.add(x)));
 
@@ -5030,6 +5072,7 @@
           if (sum.playlists) bits.push(plural(sum.playlists, 'playlist') + ' updated');
           if (sum.failed) bits.push(sum.failed + ' failed (storage full?)');
           resolve('Sync done: ' + bits.join(', '));
+          slog('done: ' + bits.join(', '));
         }, 400);
       };
 
@@ -5043,19 +5086,21 @@
             const have = new Set(snap.man.songs.map((s) => s.k));
             need = rem.songs.filter((s) => !have.has(s.k) && !((snap.tombs.songs[s.k] || 0) > (s.a || 0))).map((s) => s.k);
             needBytes = need.reduce((a, k) => a + keySize(k), 0);
+            slog('other device has ' + rem.songs.length + ' songs and ' + rem.playlists.length + ' playlists; this device has ' + snap.man.songs.length + ' songs; receiving ' + need.length + ' songs (' + fmtBig(needBytes) + ')');
             paint(true);
             await send({ t: 'want', keys: need });
             if (!need.length) await maybePhase2();
             break;
           }
           case 'want': {
+            slog('other device asked for ' + o.keys.length + ' songs');
             serveCount = o.keys.length;
             serveBytes = o.keys.reduce((a, k) => a + keySize(k), 0);
             serve(o.keys).catch(fail); // runs on its own: it waits for confirmations that arrive through this same queue
             break;
           }
           case 'file': cur = { k: o.k, size: o.size, type: o.type, parts: [], got: 0 }; if (!o.size) { const c = cur; cur = null; await commit(c); } break;
-          case 'skip': skipped++; await send({ t: 'ack', n: got + skipped }); await maybePhase2(); break;
+          case 'skip': slog('other device could not send "' + keyName(o.k) + '", skipped'); skipped++; await send({ t: 'ack', n: got + skipped }); await maybePhase2(); break;
           case 'ack': acked = Math.max(acked, o.n); if (ackWake) ackWake(); break;
           case 'wantcov': {
             for (const u of o.u || []) {
@@ -5108,6 +5153,7 @@
         else { ch.addEventListener('open', () => res(), { once: true }); ch.addEventListener('close', () => rej(new Error('Connection closed')), { once: true }); }
       });
       const ready = opened.then(async () => {
+        slog('connected, comparing libraries');
         if (hooks && hooks.onOpen) hooks.onOpen();
         snap = await syncSnapshot();
         await send({ t: 'hello', v: SYNC_V, m: snap.man });
@@ -5150,18 +5196,43 @@
     pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
   });
 
-  let syncSess = null; // { pc, ch, status, wake, timer } while a sync is being set up or running
-  function syncStop(msg) {
+  let syncSess = null; // { pc, ch, status, statusEl, open, wake, timer, lc, rc } while a sync is being set up or running
+  const slog = (m) => logMsg('[sync] ' + m);
+  // what kinds of network addresses a device offered: "local network" ones only work on the same Wi-Fi, "internet" ones can cross routers
+  function candSummary(sdp) {
+    const c = { host: 0, mdns: 0, srflx: 0, relay: 0 };
+    String(sdp || '').split(/\r?\n/).forEach((l) => {
+      if (!l.startsWith('a=candidate:')) return;
+      const p = l.split(' '), typ = p[p.indexOf('typ') + 1];
+      if (typ === 'host') { c.host++; if (/\.local$/.test(p[4] || '')) c.mdns++; } else if (typ in c) c[typ]++;
+    });
+    return c;
+  }
+  const candText = (c) => (c ? c.host + ' local-network (' + c.mdns + ' of them hidden as .local names), ' + c.srflx + ' internet, ' + c.relay + ' relay' : 'unknown');
+  function syncTeardown() {
     const s = syncSess;
     syncSess = null;
-    if (s) {
-      clearTimeout(s.timer);
-      try { if (s.ch) s.ch.close(); } catch { /* ignore */ }
-      try { s.pc.close(); } catch { /* ignore */ }
-      if (s.wake) { try { s.wake.release(); } catch { /* ignore */ } }
-    }
+    if (!s) return;
+    clearTimeout(s.timer);
+    try { if (s.ch) s.ch.close(); } catch { /* ignore */ }
+    try { s.pc.close(); } catch { /* ignore */ }
+    if (s.wake) { try { s.wake.release(); } catch { /* ignore */ } }
+  }
+  function syncStop(msg) {
+    syncTeardown();
     closeSheet();
     if (msg) toast(msg);
+  }
+  // a problem stays on screen until it is closed (and is also written to the message log)
+  function syncReport(text, title) {
+    slog(text.replace(/\n+/g, ' '));
+    syncTeardown();
+    syncPanel((panel) => {
+      syncHead(panel, title || 'Sync stopped');
+      syncNote(panel, text);
+      syncBtn(panel, 'Message log', () => openLogMenu(false));
+      sheetCancel(panel, 'Close');
+    });
   }
   function syncPanel(build) {
     const panel = $('#sheetPanel');
@@ -5171,7 +5242,7 @@
     if (wasHidden) showSheet();
   }
   const syncHead = (panel, text) => { const h = document.createElement('h3'); h.textContent = text; panel.appendChild(h); };
-  const syncNote = (panel, text) => { const p = document.createElement('p'); p.className = 'sheet-note'; p.textContent = text; panel.appendChild(p); return p; };
+  const syncNote = (panel, text) => { const p = document.createElement('p'); p.className = 'sheet-note'; p.style.whiteSpace = 'pre-line'; p.textContent = text; panel.appendChild(p); return p; };
   const syncBox = (panel, value, readonly, placeholder) => {
     const t = document.createElement('textarea');
     t.className = 'synccode'; t.value = value || ''; t.readOnly = !!readonly; t.placeholder = placeholder || '';
@@ -5191,13 +5262,37 @@
     try { await navigator.clipboard.writeText(text); toast('Code copied'); return; } catch { /* fall through */ }
     try { box.focus(); box.select(); document.execCommand('copy'); toast('Code copied'); } catch { toast('Press and hold the code to copy it'); }
   }
+  function setStatus(s, text) {
+    s.status = text;
+    if (s.statusEl && s.statusEl.isConnected) s.statusEl.textContent = text;
+  }
+  const waitText = (s) => {
+    const st = s.pc.iceConnectionState;
+    const secs = Math.round((Date.now() - (s.since || Date.now())) / 1000);
+    if (st === 'failed') return 'No connection yet (' + secs + 's). It keeps trying, and this can still work once the other device has the code. If it does not, both devices need to be on the same Wi-Fi.';
+    if (st === 'checking') return 'Connecting... (' + secs + 's)';
+    return 'Waiting for the other device... (' + secs + 's)';
+  };
+  // gives up with an explanation of what each device could offer, which says why two devices could not find each other
+  function armConnect(s, ms) {
+    s.since = Date.now();
+    clearTimeout(s.timer);
+    s.timer = setTimeout(() => {
+      if (syncSess !== s || s.open) return;
+      syncReport('The devices did not manage to connect.\n\nThis device offered: ' + candText(s.lc) + '.\nThe other device offered: ' + candText(s.rc) + '.\nConnection state: ' + s.pc.iceConnectionState + '.\n\nTry: both devices on the same Wi-Fi (not a guest network, no VPN, mobile data off), both screens on, then start again with fresh codes. On iPhone, allow Local Network access if it asks.', 'Could not connect');
+    }, ms);
+    const tick = setInterval(() => {
+      if (syncSess !== s || s.open) { clearInterval(tick); return; }
+      setStatus(s, waitText(s));
+    }, 1000);
+  }
 
   function openSyncMenu() {
     if (!window.RTCPeerConnection) { toast('This browser cannot sync directly between devices'); return; }
     if (syncSess) {
       syncPanel((panel) => {
         syncHead(panel, 'Sync with another device');
-        syncNote(panel, syncSess.status || 'Sync in progress. Keep this screen open.');
+        syncSess.statusEl = syncNote(panel, syncSess.status || 'Sync in progress. Keep this screen open.');
         syncBtn(panel, 'Stop sync', () => syncStop('Sync stopped'));
         sheetCancel(panel, 'Close');
       });
@@ -5209,6 +5304,7 @@
       syncNote(panel, 'Keeps songs, playlists, covers, titles and listening stats the same on two devices. It goes straight from one device to the other: nothing is uploaded anywhere. Open OXLSP on both, ideally on the same Wi-Fi, and keep both screens on until it finishes. Only what one device lacks is copied, so after the first long sync it takes seconds.');
       sheetOpt(panel, 'Start a sync (get a code)', () => syncHost());
       sheetOpt(panel, 'Join a sync (enter a code)', () => syncJoin());
+      sheetOpt(panel, 'Message log\u2026', () => openLogMenu(false));
       sheetCancel(panel, 'Cancel');
     });
   }
@@ -5218,12 +5314,15 @@
     const s = syncSess;
     let took = false;
     s.ch = ch;
-    s.status = 'Connecting...';
+    ch.addEventListener('open', () => slog('channel open'));
+    ch.addEventListener('close', () => slog('channel closed'));
+    ch.addEventListener('error', () => slog('channel error'));
     try {
       const msg = await syncSession(pc, ch, {
         onOpen: () => {
           if (ioBusy || normBusy) throw new Error('Another task is running');
           clearTimeout(s.timer);
+          s.open = true;
           ioBusy = true; took = true;
           s.status = 'Syncing. Keep this screen open until it finishes.';
           closeSheet();
@@ -5233,19 +5332,23 @@
       });
       toast(msg);
     } catch (e) {
-      if (syncSess === s) toast('Sync stopped: ' + ((e && e.message) || 'unknown error') + '. Run it again to continue where it left off.');
+      if (syncSess === s) syncReport('Sync stopped: ' + ((e && e.message) || 'unknown error') + '.\n\nRun it again and it carries on where it left off. Songs that already arrived are kept.');
     } finally {
       if (took) { ioProgEnd(); ioBusy = false; }
-      if (syncSess === s) syncStop();
+      if (syncSess === s) syncTeardown();
       try { await loadAll(); } catch { /* ignore */ }
     }
   }
   function syncMake() {
     const pc = new RTCPeerConnection({ iceServers: SYNC_ICE });
-    const s = { pc, ch: null, status: 'Waiting for the other device...', wake: null, timer: null };
+    const s = { pc, ch: null, status: 'Waiting for the other device...', statusEl: null, open: false, wake: null, timer: null, lc: null, rc: null, since: Date.now() };
     syncSess = s;
-    pc.addEventListener('connectionstatechange', () => { if (syncSess === s && pc.connectionState === 'failed') syncStop('Could not connect. Are both devices online (same Wi-Fi works best)?'); });
-    s.timer = setTimeout(() => { if (syncSess === s) syncStop('Sync timed out before the devices connected'); }, 10 * 60 * 1000);
+    slog('sync started');
+    pc.addEventListener('iceconnectionstatechange', () => { slog('network state: ' + pc.iceConnectionState); if (syncSess === s && !s.open) setStatus(s, waitText(s)); });
+    pc.addEventListener('connectionstatechange', () => slog('connection: ' + pc.connectionState));
+    pc.addEventListener('icegatheringstatechange', () => slog('gathering addresses: ' + pc.iceGatheringState));
+    // a failed state before the channel opens is not final: the other device may simply not have the code yet, and it can still recover
+    armConnect(s, 15 * 60 * 1000);
     return s;
   }
   function showCode(panel, code) {
@@ -5262,6 +5365,8 @@
       await pc.setLocalDescription(await pc.createOffer());
       await iceDone(pc);
       if (syncSess !== s) return;
+      s.lc = candSummary(pc.localDescription.sdp);
+      slog('this device can offer: ' + candText(s.lc));
       const code = await packCode(pc.localDescription);
       syncLaunch(pc, ch); // starts waiting for the channel to open
       syncPanel((panel) => {
@@ -5272,14 +5377,23 @@
         const reply = syncBox(panel, '', false, 'Paste the reply code here');
         syncBtn(panel, 'Connect', async () => {
           try {
-            await pc.setRemoteDescription(await unpackCode(reply.value));
-            s.status = 'Connecting...';
-            syncPanel((q) => { syncHead(q, 'Connecting...'); syncNote(q, 'Syncing starts by itself in a moment. If nothing happens, check that both devices are online.'); syncBtn(q, 'Stop sync', () => syncStop('Sync stopped')); });
+            const desc = await unpackCode(reply.value);
+            if (desc.type !== 'answer') throw new Error('That is the first code. Paste the reply code from the other device.');
+            s.rc = candSummary(desc.sdp);
+            slog('other device offered: ' + candText(s.rc));
+            await pc.setRemoteDescription(desc);
+            armConnect(s, 3 * 60 * 1000);
+            syncPanel((q) => {
+              syncHead(q, 'Connecting...');
+              s.statusEl = syncNote(q, waitText(s));
+              syncNote(q, 'Syncing starts by itself as soon as the devices find each other.');
+              syncBtn(q, 'Stop sync', () => syncStop('Sync stopped'));
+            });
           } catch (e) { toast((e && e.message) || 'That code did not work'); }
         }, true);
         syncBtn(panel, 'Cancel', () => syncStop());
       });
-    } catch (e) { syncStop('Could not start sync: ' + ((e && e.message) || 'unknown error')); }
+    } catch (e) { syncReport('Could not start sync: ' + ((e && e.message) || 'unknown error')); }
   }
 
   async function syncJoin() {
@@ -5293,16 +5407,22 @@
           const offer = await unpackCode(box.value);
           if (offer.type !== 'offer') throw new Error('That is the reply code. Paste the first code here.');
           const s = syncMake(), pc = s.pc;
+          s.rc = candSummary(offer.sdp);
+          slog('other device offered: ' + candText(s.rc));
           pc.addEventListener('datachannel', (e) => syncLaunch(pc, e.channel));
           await pc.setRemoteDescription(offer);
           await pc.setLocalDescription(await pc.createAnswer());
           await iceDone(pc);
           if (syncSess !== s) return;
+          s.lc = candSummary(pc.localDescription.sdp);
+          slog('this device can offer: ' + candText(s.lc));
           const code = await packCode(pc.localDescription);
+          armConnect(s, 5 * 60 * 1000);
           syncPanel((q) => {
             syncHead(q, 'Join a sync: last step');
             syncNote(q, 'Paste this code on the first device and press Connect. Syncing then starts by itself. Keep this screen open.');
             showCode(q, code);
+            s.statusEl = syncNote(q, waitText(s));
             syncBtn(q, 'Cancel', () => syncStop());
           });
         } catch (e) { if (syncSess) syncStop(null); toast((e && e.message) || 'That code did not work'); }
