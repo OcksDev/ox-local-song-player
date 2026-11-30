@@ -29,6 +29,15 @@
   /* no scrollbars anywhere (desktop browsers would otherwise show a wide grey bar); wheel, trackpad and touch still scroll */
   * { scrollbar-width: none; }
   *::-webkit-scrollbar { display: none; width: 0; height: 0; }
+  /* thin, subtle scrollbar drawn by the app (see "custom scrollbar" in the script): it fades in while scrolling */
+  .sbar { position: fixed; z-index: 90; width: 16px; margin: 0; padding: 0; border: 0; background: transparent; opacity: 0; pointer-events: none; transition: opacity .25s ease; touch-action: none; }
+  .sbar::after { content: ''; position: absolute; top: 0; bottom: 0; right: 3px; width: 3px; border-radius: 3px; background: rgba(var(--accent-rgb), .5); transition: width .15s ease, background .15s ease; }
+  .sbar.show { opacity: 1; }
+  .sbar.drag { pointer-events: auto; }
+  /* only with a mouse: the thumb can be grabbed there; on touch screens it never gets in the way of the buttons at the row ends */
+  @media (hover: hover) and (pointer: fine) { .sbar.show { pointer-events: auto; } }
+  .sbar.drag::after, .sbar:hover::after { width: 5px; right: 2px; background: rgba(var(--accent-rgb), .75); }
+  .sbar.hide { display: none; }
   html { height: 100%; margin: 0; background: var(--panel); overflow: hidden; overscroll-behavior: none; }
   /* Desktop installed app with the manifest's "window-controls-overlay": the page fills the title bar, which then
      shows only this title and the window buttons. Everywhere else the strip stays hidden. */
@@ -820,6 +829,61 @@
   let plCompact = false;   // the playlist screen starts expanded too (bigger covers and names)
   let pinchActive = false; // two fingers are on the list, so row swipes and long presses stand down
 
+
+  // ---------- custom scrollbar ----------
+  // The native scrollbars are hidden everywhere, so each scrolling area (song lists, playlists, Up Next, menus) gets a thin,
+  // subtle thumb of its own. It fades in while the area scrolls and fades out again; on a desktop it can be dragged.
+  function attachScrollbar(el) {
+    if (!el || el._sbar) return;
+    const bar = document.createElement('div');
+    bar.className = 'sbar hide';
+    document.body.appendChild(bar);
+    el._sbar = bar;
+    let hideT = null, dragging = null;
+    const thumbMin = 36;
+    function metrics() {
+      const ch = el.clientHeight, sh = el.scrollHeight;
+      return { ch, sh, can: ch > 0 && sh > ch + 2 };
+    }
+    function place() {
+      const r = el.getBoundingClientRect();
+      const m = metrics();
+      if (!m.can || r.width === 0 || r.height === 0 || getComputedStyle(el).visibility === 'hidden') { bar.classList.add('hide'); return false; }
+      bar.classList.remove('hide');
+      const pad = 4, track = r.height - pad * 2;
+      const th = Math.max(thumbMin, Math.round(track * m.ch / m.sh));
+      const max = m.sh - m.ch;
+      const top = r.top + pad + (track - th) * (max ? Math.min(1, Math.max(0, el.scrollTop / max)) : 0);
+      bar.style.cssText = 'left:' + (r.right - 16) + 'px;top:' + Math.round(top) + 'px;height:' + th + 'px';
+      return true;
+    }
+    function flash() {
+      if (!place()) return;
+      bar.classList.add('show');
+      clearTimeout(hideT);
+      hideT = setTimeout(() => { if (!dragging) bar.classList.remove('show'); }, 900);
+    }
+    el.addEventListener('scroll', flash, { passive: true });
+    bar.addEventListener('pointerdown', (e) => {
+      const r = el.getBoundingClientRect(), m = metrics();
+      dragging = { y: e.clientY, st: el.scrollTop, track: r.height - 8 - bar.offsetHeight, max: m.sh - m.ch };
+      bar.classList.add('drag', 'show');
+      try { bar.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      e.preventDefault();
+    });
+    bar.addEventListener('pointermove', (e) => {
+      if (!dragging || dragging.track <= 0) return;
+      el.scrollTop = dragging.st + (e.clientY - dragging.y) * dragging.max / dragging.track;
+    });
+    const stop = () => { if (!dragging) return; dragging = null; bar.classList.remove('drag'); flash(); };
+    bar.addEventListener('pointerup', stop);
+    bar.addEventListener('pointercancel', stop);
+    // lists change length (search, switching tabs): keep the thumb right when that happens
+    if (window.ResizeObserver) { const ro = new ResizeObserver(() => { if (bar.classList.contains('show')) place(); }); ro.observe(el); }
+    window.addEventListener('resize', () => bar.classList.remove('show'));
+  }
+  ['main', '#fScroll', '#sheetPanel'].forEach((q) => attachScrollbar(document.querySelector(q)));
+
   // ---------- storage (IndexedDB) ----------
   // NOTE: database name stays 'pocket-player' so songs imported before the rename are kept.
   const dbReady = new Promise((resolve, reject) => {
@@ -848,8 +912,18 @@
     });
   }
 
+  // Several things reload the library at about the same time (downloads, YouTube refreshes, adding songs). Only the call that
+  // started last may apply its result, otherwise an older, slower read could put an outdated song list back on screen.
+  let loadSeq = 0, loadLatest = Promise.resolve();
   async function loadAll() {
-    songs = await dbRun('songs', 'readonly', (s) => s.getAll());
+    const mySeq = ++loadSeq;
+    let p = loadRun(mySeq);
+    loadLatest = p;
+    await p;
+    while (p !== loadLatest) { p = loadLatest; await p; } // an older call returns only once the newest one is on screen
+  }
+  async function loadRun(mySeq) {
+    const songsNow = await dbRun('songs', 'readonly', (s) => s.getAll());
     // Renamed titles and artist names are kept in their own store. Re-saving a song record would rewrite its audio blob,
     // which is what used to break playback after a rename.
     const metas = await dbRun('meta', 'readonly', (s) => s.getAll());
@@ -858,7 +932,7 @@
     profileName = pm && typeof pm.name === 'string' ? pm.name : '';
     const pp = metas.find((m) => m.id === 'profilePic');
     profilePic = pp && typeof pp.dataUrl === 'string' ? pp.dataUrl : '';
-    songs.forEach((s) => {
+    songsNow.forEach((s) => {
       const m = metaById.get(s.id);
       if (!m) return;
       if (m.title) s.title = m.title;
@@ -866,10 +940,14 @@
       if (m.norm) s.norm = true; // its audio has been volume-normalized
     });
     const st = await dbRun('stats', 'readonly', (s) => s.getAll());
-    stats = new Map(st.map((x) => [x.id, x]));
-    songs.sort((a, b) => songTitle(a).localeCompare(songTitle(b), undefined, { numeric: true, sensitivity: 'base' }));
-    playlists = await dbRun('playlists', 'readonly', (s) => s.getAll());
+    const statsNow = new Map(st.map((x) => [x.id, x]));
+    songsNow.sort((a, b) => songTitle(a).localeCompare(songTitle(b), undefined, { numeric: true, sensitivity: 'base' }));
+    const playlistsNow = await dbRun('playlists', 'readonly', (s) => s.getAll());
     const cv = await dbRun('covers', 'readonly', (s) => s.getAll());
+    if (mySeq !== loadSeq) return; // a newer reload is already on its way
+    songs = songsNow;
+    stats = statsNow;
+    playlists = playlistsNow;
     covers = new Map(cv.map((c) => [c.id, c.dataUrl]));
     playlists.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
     render();
@@ -4260,9 +4338,10 @@
     }
     return out;
   }
-  async function fetchJson(url, ms) {
+  async function fetchJson(url, ms, sig) {
     const ctl = new AbortController();
     const t = setTimeout(() => ctl.abort(), ms);
+    if (sig) { if (sig.aborted) ctl.abort(); else sig.addEventListener('abort', () => ctl.abort(), { once: true }); }
     try {
       const r = await fetch(url, { signal: ctl.signal });
       if (!r.ok) return null;
@@ -4347,8 +4426,11 @@
   // a few videos can be hidden from public servers (region locks etc.), so allow a small gap
   const ytComplete = (r) => !!r && Array.isArray(r.videos) && (!r.total || r.raw >= r.total - Math.max(2, Math.ceil(r.total * 0.01)));
   // fetch a page, trying once more if the first attempt fails
-  async function fetchPage(url) {
-    return (await fetchJson(url, 12000)) || (await fetchJson(url, 15000));
+  // o.sig stops the request when another server already answered; o.once = a single short attempt (dead servers are skipped fast)
+  async function fetchPage(url, o = {}) {
+    const first = await fetchJson(url, o.once ? 8000 : 12000, o.sig);
+    if (first || o.once || (o.sig && o.sig.aborted)) return first;
+    return fetchJson(url, 15000, o.sig);
   }
   // YouTube's page tokens are a tiny protobuf of the offset ("CAUQAA" = start at item 5). Every use is checked
   // against the item's reported position, so a token that does not behave simply leads to a full refresh.
@@ -4362,7 +4444,11 @@
   async function ytViaApi(id, key, quick) {
     const base = 'https://www.googleapis.com/youtube/v3/';
     const k = '&key=' + encodeURIComponent(key);
-    const info = await fetchJson(base + 'playlists?part=snippet,contentDetails&id=' + id + k, 10000);
+    // the playlist info and (for a quick look) its first page of videos are asked for at the same time
+    const [info, firstQ] = await Promise.all([
+      fetchJson(base + 'playlists?part=snippet,contentDetails&id=' + id + k, 10000),
+      quick ? fetchPage(base + 'playlistItems?part=snippet&maxResults=50&playlistId=' + id + k, { once: true }) : null
+    ]);
     if (!info || !Array.isArray(info.items)) throw new Error('key');
     const it0 = info.items[0] || {};
     const sn = it0.snippet || null;
@@ -4370,7 +4456,7 @@
     if (quick && total > 50) {
       // quick look: one page of 50 from whichever end has the newest videos (judged by "date added")
       const conv = (j) => j.items.map((it) => { const sn2 = it.snippet || {}; return { id: sn2.resourceId && sn2.resourceId.videoId, title: sn2.title, channel: sn2.videoOwnerChannelTitle || '' }; });
-      const first = await fetchPage(base + 'playlistItems?part=snippet&maxResults=50&playlistId=' + id + k);
+      const first = firstQ || await fetchPage(base + 'playlistItems?part=snippet&maxResults=50&playlistId=' + id + k);
       if (!first || !Array.isArray(first.items)) throw new Error('key');
       let vids = conv(first), headN = vids.length;
       const dates = first.items.map((it) => Date.parse((it.snippet || {}).publishedAt) || 0);
@@ -4399,14 +4485,14 @@
     return ytFinish(sn ? sn.title : '', sn ? sn.channelTitle : '', vids, total);
   }
   async function invidiousHosts() {
-    const list = await fetchJson('https://api.invidious.io/instances.json?sort_by=health', 6000);
+    const list = await fetchJson('https://api.invidious.io/instances.json?sort_by=health', 4000);
     const live = Array.isArray(list)
       ? list.map((x) => x && x[1]).filter((m) => m && m.type === 'https' && m.api === true && m.cors === true && m.uri).map((m) => m.uri.replace(/\/$/, ''))
       : [];
     return [...new Set([...live, 'https://inv.nadeko.net', 'https://invidious.nerdvpn.de', 'https://yewtu.be'])].slice(0, 5);
   }
-  async function ytViaInvidious(host, id, quick) {
-    const first = await fetchPage(host + '/api/v1/playlists/' + id);
+  async function ytViaInvidious(host, id, quick, o = {}) {
+    const first = await fetchPage(host + '/api/v1/playlists/' + id, { ...o, once: true });
     if (!first || !Array.isArray(first.videos) || first.error) return null;
     const vids = [];
     const ids = new Set(); // distinct videos so far; pages can overlap, so duplicates must not count
@@ -4426,7 +4512,7 @@
       const headIds = first.videos.map((v) => v && v.videoId).filter(Boolean);
       const lastPage = Math.ceil(total / 100);
       if (total && lastPage >= 2) {
-        const j = await fetchPage(host + '/api/v1/playlists/' + id + '?page=' + lastPage);
+        const j = await fetchPage(host + '/api/v1/playlists/' + id + '?page=' + lastPage, o);
         if (j && Array.isArray(j.videos)) add(j.videos);
       }
       const r = ytFinish(first.title, first.author, vids, total);
@@ -4439,7 +4525,7 @@
     // after several pages in a row bring nothing new
     let dry = 0;
     for (let page = 2; page <= 120 && ids.size < want && dry < 3; page++) {
-      const j = await fetchPage(host + '/api/v1/playlists/' + id + '?page=' + page);
+      const j = await fetchPage(host + '/api/v1/playlists/' + id + '?page=' + page, o);
       const fresh = j && Array.isArray(j.videos) ? add(j.videos) : 0;
       dry = fresh ? 0 : dry + 1;
       if (!total && j && Array.isArray(j.videos) && !j.videos.length) break; // unknown size: an empty page is the end
@@ -4447,12 +4533,12 @@
     return ytFinish(first.title, first.author, vids, total);
   }
   async function pipedHosts() {
-    const list = await fetchJson('https://piped-instances.kavin.rocks/', 6000);
+    const list = await fetchJson('https://piped-instances.kavin.rocks/', 4000);
     const live = Array.isArray(list) ? list.map((x) => x && x.api_url).filter((u) => typeof u === 'string' && u.startsWith('https://')) : [];
     return [...new Set([...live, 'https://pipedapi.kavin.rocks'])].slice(0, 4);
   }
-  async function ytViaPiped(host, id, quick) {
-    const first = await fetchPage(host + '/playlists/' + id);
+  async function ytViaPiped(host, id, quick, o = {}) {
+    const first = await fetchPage(host + '/playlists/' + id, { ...o, once: true });
     if (!first || !Array.isArray(first.relatedStreams) || first.error) return null;
     const vids = [];
     const add = (arr) => arr.forEach((v) => {
@@ -4468,7 +4554,7 @@
     }
     let next = first.nextpage;
     for (let page = 0; next && page < 300 && vids.length < MAX_YT_VIDEOS * 2; page++) {
-      const j = await fetchPage(host + '/nextpage/playlists/' + id + '?nextpage=' + encodeURIComponent(next));
+      const j = await fetchPage(host + '/nextpage/playlists/' + id + '?nextpage=' + encodeURIComponent(next), o);
       if (!j || !Array.isArray(j.relatedStreams)) break;
       add(j.relatedStreams);
       next = j.nextpage;
@@ -4479,26 +4565,83 @@
   // Public servers sometimes stop partway through a long playlist, so if one returns a short list
   // the next server is tried, and the longest list wins.
   // quick = only the latest videos (the caller checks that this was enough)
+  // The lists of public servers are kept for a few hours (and the server that worked last is tried first), so a refresh
+  // no longer starts by downloading two server lists.
+  const YT_HOSTS_STORE = 'oxlsp-ythosts';
+  let ytHostMem = null;
+  const ytHostSave = () => { try { localStorage.setItem(YT_HOSTS_STORE, JSON.stringify(ytHostMem)); } catch { /* ignore */ } };
+  async function ytHostLists() {
+    if (!ytHostMem) { try { ytHostMem = JSON.parse(localStorage.getItem(YT_HOSTS_STORE) || 'null'); } catch { ytHostMem = null; } }
+    const ok = ytHostMem && Array.isArray(ytHostMem.inv) && Array.isArray(ytHostMem.pip) && Date.now() - (ytHostMem.t || 0) < 6 * 3600 * 1000;
+    if (!ok) {
+      const [inv, pip] = await Promise.all([invidiousHosts(), pipedHosts()]); // both lists at once
+      ytHostMem = { t: Date.now(), inv, pip, good: ytHostMem && ytHostMem.good ? ytHostMem.good : null };
+      ytHostSave();
+    }
+    return ytHostMem;
+  }
+  function ytHostOrder(h) {
+    const out = [];
+    for (let i = 0; i < Math.max(h.inv.length, h.pip.length); i++) {
+      if (h.inv[i]) out.push(['invidious', h.inv[i]]);
+      if (h.pip[i]) out.push(['piped', h.pip[i]]);
+    }
+    const g = h.good;
+    if (Array.isArray(g)) { const i = out.findIndex((x) => x[0] === g[0] && x[1] === g[1]); if (i > 0) out.unshift(out.splice(i, 1)[0]); else if (i < 0) out.unshift(g); }
+    return out;
+  }
+  function ytHostGood(via, host) { if (ytHostMem) { ytHostMem.good = [via, host]; ytHostSave(); } }
+  // Asks several servers at once: the best-known one right away, another every 1.5 s (or at once when one fails).
+  // The first usable answer wins and the requests still running are cancelled.
+  function ytRace(tries, run) {
+    return new Promise((resolve) => {
+      let idx = 0, active = 0, done = false, timer = null;
+      const ctls = [];
+      const finish = (r) => { if (done) return; done = true; clearInterval(timer); ctls.forEach((c) => c.abort()); resolve(r); };
+      const launch = () => {
+        if (done || idx >= tries.length) return;
+        const [via, host] = tries[idx++];
+        const ctl = new AbortController();
+        ctls.push(ctl);
+        active++;
+        Promise.resolve().then(() => run(via, host, ctl.signal)).then((r) => {
+          if (r && Array.isArray(r.videos) && r.videos.length) finish({ ...r, via, host });
+        }).catch(() => {}).finally(() => {
+          active--;
+          if (done) return;
+          if (idx < tries.length) launch(); else if (active === 0) finish(null);
+        });
+      };
+      launch();
+      timer = setInterval(launch, 1500);
+    });
+  }
   async function fetchYtPlaylist(yt, onProgress = () => {}, quick = false) {
     const key = getYtKey();
     let keyFailed = false;
     if (key) {
       try { return { ...(await ytViaApi(yt.id, key, quick)), via: 'api' }; } catch { keyFailed = true; }
     }
+    const hosts = await ytHostLists();
+    const tries = ytHostOrder(hosts);
     let best = null;
-    const consider = (r, via) => {
-      if (!r || !(r.title || r.videos.length)) return false;
-      if (!best || r.raw > best.raw) best = { ...r, via, keyFailed };
-      return ytComplete(best);
-    };
-    const tries = [...(await invidiousHosts()).map((h) => ['invidious', h]), ...(await pipedHosts()).map((h) => ['piped', h])];
-    for (const [via, h] of tries) {
-      if (best) onProgress('Got ' + best.raw + ' of ' + best.total + ' videos, trying another server...');
-      const r = via === 'invidious' ? await ytViaInvidious(h, yt.id, quick) : await ytViaPiped(h, yt.id, quick);
-      if (quick && r && r.videos && r.videos.length) { best = { ...r, via, keyFailed }; break; }
-      if (consider(r, via)) break;
+    if (quick) {
+      const r = await ytRace(tries, (via, h, sig) => via === 'invidious' ? ytViaInvidious(h, yt.id, true, { sig, once: true }) : ytViaPiped(h, yt.id, true, { sig, once: true }));
+      if (r) { ytHostGood(r.via, r.host); return { ...r, keyFailed }; }
+    } else {
+      const consider = (r, via) => {
+        if (!r || !(r.title || r.videos.length)) return false;
+        if (!best || r.raw > best.raw) best = { ...r, via, keyFailed };
+        return ytComplete(best);
+      };
+      for (const [via, h] of tries) {
+        if (best) onProgress('Got ' + best.raw + ' of ' + best.total + ' videos, trying another server...');
+        const r = via === 'invidious' ? await ytViaInvidious(h, yt.id, false) : await ytViaPiped(h, yt.id, false);
+        if (consider(r, via)) { ytHostGood(via, h); break; }
+      }
     }
     if (best) return best;
+    if (ytHostMem) { ytHostMem.t = 0; ytHostSave(); } // nothing worked: look for fresh servers next time
     // last resort: the name alone, straight from YouTube
     const title = await ytPlaylistTitle(yt);
     return title ? { title, author: '', videos: null, via: 'oembed', keyFailed } : (keyFailed ? { keyFailed, failed: true } : null);
@@ -4524,6 +4667,14 @@
     const lib = src.map((s) => ({ id: s.id, n: normTitle(songTitle(s)) })).filter((x) => x.n.length >= 2);
     const exact = new Map();
     lib.forEach((x) => { if (!exact.has(x.n)) exact.set(x.n, x.id); });
+    // word index, so a video is only compared with the songs that share words with it instead of the whole library
+    const firstWord = new Map(), anyWord = new Map();
+    const push = (m, k, i) => { const l = m.get(k); if (l) l.push(i); else m.set(k, [i]); };
+    lib.forEach((x, i) => {
+      const w = x.n.split(' ');
+      push(firstWord, w[0], i);
+      new Set(w).forEach((t) => push(anyWord, t, i));
+    });
     return (v) => {
       const t = normTitle(v.title);
       const ch = normTitle(v.channel);
@@ -4531,13 +4682,20 @@
       const forms = [t, ch && ch + ' ' + t, dash.length > 1 ? normTitle(dash.slice(1).join(' ')) : '', dash.length > 1 ? normTitle(dash[0]) : ''].filter((f) => f && f.length >= 2);
       for (const f of forms) if (exact.has(f)) return exact.get(f);
       // otherwise the closest song whose title sits inside the video title (or the other way round)
-      let best = null, bestScore = 0;
-      for (const x of lib) {
-        for (const f of forms) {
+      let best = null, bestScore = 0, bestI = -1;
+      for (const f of forms) {
+        const fw = f.split(' ');
+        const cand = new Set();
+        for (const w of fw) { const l = firstWord.get(w); if (l) l.forEach((i) => cand.add(i)); } // a song title inside the form
+        let rare = null; // the form inside a song title: every word of it is in that title, so the rarest word's list is enough
+        for (const w of fw) { const l = anyWord.get(w); if (!l) { rare = null; break; } if (!rare || l.length < rare.length) rare = l; }
+        if (rare) rare.forEach((i) => cand.add(i));
+        for (const i of cand) {
+          const x = lib[i];
           const [big, small] = f.length >= x.n.length ? [f, x.n] : [x.n, f];
           if (small.length < 4 || !hasWords(big, small)) continue;
           const score = small.length / big.length;
-          if (score > bestScore) { bestScore = score; best = x.id; }
+          if (score > bestScore || (score === bestScore && i < bestI)) { bestScore = score; best = x.id; bestI = i; }
         }
       }
       return bestScore >= 0.5 ? best : null;
@@ -4552,6 +4710,7 @@
   async function syncYoutube(pl, { quiet = false, full = false } = {}) {
     if (!pl || !pl.youtube || ytSyncing.has(pl.id)) return;
     ytSyncing.add(pl.id);
+    let needReload = false; // only a renamed playlist changes the sort order, so only then is a full reload needed
     render();
     try {
       if (!quiet) toast(full ? 'Reading the whole playlist...' : 'Checking YouTube...', { progress: true });
@@ -4586,6 +4745,7 @@
       const parts = [];
       if (r.title && r.title !== fresh.name) {
         fresh.name = r.title;
+        needReload = true;
         parts.push('renamed');
         if (queuePlId === fresh.id) {
           queueName = r.title;
@@ -4645,7 +4805,7 @@
       toast('Could not update from YouTube');
     } finally {
       ytSyncing.delete(pl.id);
-      await loadAll();
+      if (needReload) await loadAll(); else render();
     }
   }
   // ----- downloading videos that are only on YouTube -----
@@ -4795,7 +4955,16 @@
       refreshQueue(pl);
     }
     render();
-    if (r.okFiles.length) toast('Imported ' + plural(r.okFiles.length, 'song') + ' from the downloader' + (removed ? ', and cleared them from the folder' : ''));
+    // say what really happened: songs that are now in the library are checked, not just counted
+    const inLib = r.ids.filter((id) => songById(id)).length;
+    if (r.okFiles.length) {
+      let msg = r.added ? 'Imported ' + plural(r.added, 'song') + ' from the downloader' : 'Nothing new from the downloader';
+      if (r.skipped) msg += ', ' + r.skipped + ' already in your library';
+      if (r.added && inLib < r.ids.length) msg += ' (library is still refreshing)';
+      if (removed) msg += ', and cleared ' + (removed === 1 ? 'it' : 'them') + ' from the folder';
+      toast(msg);
+    }
+    if (r.failed) toast(plural(r.failed, 'downloaded file') + ' could not be added and ' + (r.failed === 1 ? 'was' : 'were') + ' left in the folder');
   }
   function inboxStart() {
     if (!window.showDirectoryPicker) return;
@@ -5806,6 +5975,19 @@
     await loadAll();
   }
 
+  // true when both files hold exactly the same bytes (compared in slices, so nothing big is held in memory)
+  async function sameBytes(a, b) {
+    try {
+      if (a.size !== b.size) return false;
+      const step = 1 << 20;
+      for (let o = 0; o < a.size; o += step) {
+        const x = new Uint8Array(await a.slice(o, o + step).arrayBuffer()), y = new Uint8Array(await b.slice(o, o + step).arrayBuffer());
+        if (x.length !== y.length) return false;
+        for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+      }
+      return true;
+    } catch { return false; } // unreadable: not treated as the same song
+  }
   // opts.targetId: playlist to add to (null = none), instead of the playlist that happens to be open.
   // opts.quiet: no summary toast. Returns the song ids and the files that are safely in the library.
   async function addFiles(files, opts = {}) {
@@ -5815,7 +5997,12 @@
     const targetId = 'targetId' in opts ? opts.targetId : ((tab === 'playlists' && openPl !== null) ? openPl : null);
     for (const f of files) {
       k++;
-      const dup = songs.find((x) => x.name === f.name && x.size === f.size);
+      // "already there" means the same name, the same size and the very same bytes; a different video that happens to
+      // produce the same file name is a new song and must not be thrown away as a duplicate
+      let dup = null;
+      for (const x of songs) {
+        if (x.name === f.name && x.size === f.size && await sameBytes(x.blob, f)) { dup = x; break; }
+      }
       if (dup) { skipped++; ids.push(dup.id); okFiles.push(f); continue; }
       if (!opts.quiet) toast('Adding song ' + k + ' of ' + files.length + '...', { progress: true });
       const ext = (f.name.split('.').pop() || '').toLowerCase();
@@ -5860,7 +6047,7 @@
     if (failed) msg += ', ' + failed + ' failed (storage full?)';
     if (notNorm) msg += ', ' + notNorm + ' not volume-normalized (not MP3)';
     if (!opts.quiet) toast(msg);
-    return { ids, okFiles };
+    return { ids, okFiles, added, skipped, failed };
   }
 
   // ---------- seek bar (footer + full screen player) ----------
