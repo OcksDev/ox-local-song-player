@@ -2412,7 +2412,7 @@
     sb.addEventListener('click', () => openSortMenu(pl));
     sortRow.appendChild(mkCompactBtn()); // left of Sort
     if (pl.youtube && !selMode) sortRow.appendChild(mkYtRefreshBtn(pl)); // left of Sort
-    if (pl.youtube && !selMode && ytMissing(pl).some((x) => !ytDup(pl, x))) sortRow.appendChild(mkYtDownloadAllBtn(pl)); // only while some songs are YouTube-only
+    if (pl.youtube && !selMode && ytMissing(pl).length) sortRow.appendChild(mkYtDownloadAllBtn(pl)); // only while some songs are YouTube-only
     sortRow.appendChild(sb);
     if (plSort(pl) === 'random') sortRow.appendChild(mkReshuffleBtn(() => reshufflePlaylist(pl)));
     if (!selMode && ids.length) sortRow.appendChild(mkSelectBtn());
@@ -6355,16 +6355,26 @@
       const sid = match({ title: p.title, channel: p.channel });
       if (sid == null) { left.push(p); continue; }
       if (!byPl.has(p.pl)) byPl.set(p.pl, []);
-      byPl.get(p.pl).push(sid);
+      byPl.get(p.pl).push({ sid, vid: p.id });
     }
     pendingWrite(left);
-    for (const [plId, sids] of byPl) {
+    for (const [plId, items] of byPl) {
       const pl = playlists.find((x) => x.id === plId);
       if (!pl) continue;
-      const fresh = [...new Set(sids)].filter((id) => !pl.songIds.includes(id));
-      if (!fresh.length) continue;
-      pl.songIds = [...pl.songIds, ...fresh];
-      markAdded(pl, fresh);
+      let changed = false;
+      // the downloaded video now has its own song: link them (replacing any old link) so its duplicate status is worked out again
+      const vids = pl.youtube && Array.isArray(pl.youtube.videos) ? pl.youtube.videos : [];
+      for (const it of items) {
+        const v = vids.find((x) => x.id === it.vid);
+        if (v && v.sid !== it.sid && !(pl.youtube.ignored || []).includes(v.id)) { v.sid = it.sid; changed = true; }
+      }
+      const fresh = [...new Set(items.map((it) => it.sid))].filter((id) => !pl.songIds.includes(id));
+      if (fresh.length) {
+        pl.songIds = [...pl.songIds, ...fresh];
+        markAdded(pl, fresh);
+        changed = true;
+      }
+      if (!changed) continue;
       await savePlaylist(pl);
       refreshQueue(pl);
     }
@@ -6385,13 +6395,13 @@
     }, true);
   }
   function mkYtDownloadAllBtn(pl) {
-    const n = ytMissing(pl).filter((x) => !ytDup(pl, x)).length; // flagged duplicates are left for you to resolve first
+    const n = ytMissing(pl).length;
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'sortbtn reshuf ytdl';
     b.setAttribute('aria-label', 'Download all ' + n + ' songs that are only on YouTube');
     b.innerHTML = DL_ICON;
-    b.addEventListener('click', () => downloadYtVideos(pl, ytMissing(pl).filter((x) => !ytDup(pl, x))));
+    b.addEventListener('click', () => downloadYtVideos(pl, ytMissing(pl)));
     return b;
   }
   function mkYtRefreshBtn(pl) {
