@@ -253,7 +253,18 @@
   li.ytrow .ytopen { display: grid; place-items: center; }
   li.ytrow .ytopen .yt { width: 22px; height: 22px; }
   li.ytrow .ytopen svg.dl { width: 22px; height: 22px; fill: var(--accent); }
-  li.ytrow .ytmark svg.chk { width: 22px; height: 22px; fill: var(--muted); }
+  li.ytrow .ytlink svg.lnk { width: 22px; height: 22px; fill: var(--muted); }
+  /* search box and rows inside the Link and Duplicates sheets */
+  #sheet .sheetsearch-wrap { position: sticky; top: 0; z-index: 2; background: var(--panel); padding: 2px 0 10px; }
+  #sheet .sheetsearch {
+    display: block; width: 100%; height: 42px; box-sizing: border-box; color: var(--text); border: 0; border-radius: 999px;
+    background: var(--panel-2) var(--search-icon) no-repeat 14px center; background-size: 20px;
+    padding: 0 16px 0 42px; font: inherit; font-size: 16px; -webkit-appearance: none; appearance: none;
+  }
+  #sheet .sheetsearch::placeholder { color: var(--muted); }
+  #sheet .sheet-note { font-size: 13px; color: var(--muted); margin: 0 10px 8px; line-height: 1.4; overflow-wrap: anywhere; }
+  #sheet .opt .lbl { min-width: 0; overflow-wrap: anywhere; }
+  #sheet .opt .sub { overflow-wrap: anywhere; }
   .sortbtn.ytdl { padding: 7px 10px; display: grid; place-items: center; }
   .sortbtn.ytdl svg { width: 16px; height: 16px; fill: var(--accent); }
   li.current .title { color: var(--accent); font-weight: 600; }
@@ -951,6 +962,14 @@
     const playlistsNow = await dbRun('playlists', 'readonly', (s) => s.getAll());
     const cv = await dbRun('covers', 'readonly', (s) => s.getAll());
     if (mySeq !== loadSeq) return; // a newer reload is already on its way
+    // "Mark as added" no longer exists (videos are linked to a song instead), so anything marked before is unmarked
+    for (const p of playlistsNow) {
+      if (p.youtube && 'marked' in p.youtube) {
+        delete p.youtube.marked;
+        try { await savePlaylist(p); } catch { /* ignore */ }
+      }
+    }
+    if (mySeq !== loadSeq) return;
     songs = songsNow;
     stats = statsNow;
     playlists = playlistsNow;
@@ -2852,8 +2871,6 @@
       ob.prepend(mkYtIcon(''));
       sheetOpt(panel, 'Full refresh from YouTube', () => { closeSheet(); syncYoutube(pl, { full: true }); });
       sheetOpt(panel, 'Edit YouTube link\u2026', () => { closeSheet(); editYoutubeLink(pl); });
-      const nMarked = (pl.youtube.marked || []).length;
-      if (nMarked) sheetOpt(panel, 'Marked as added (' + nMarked + ')\u2026', () => { closeSheet(); afterSheet(() => openMarkedSheet(pl)); });
     }
     sheetOpt(panel, 'Delete playlist', () => { closeSheet(); deletePlaylist(pl); }, true);
     sheetCancel(panel, 'Cancel');
@@ -3192,6 +3209,136 @@
     panel.appendChild(done);
   }
 
+  // ---------- Fix submenu ----------
+  function openFixMenu() {
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'Fix';
+    panel.appendChild(h);
+    sheetOpt(panel, 'Normalize audio of all songs', () => { closeSheet(); normalizeAllSongs(); });
+    sheetOpt(panel, 'Scan for duplicate songs\u2026', () => { closeSheet(); afterSheet(openDuplicateScan); });
+    sheetCancel(panel, 'Cancel');
+    showSheet();
+  }
+
+  // ---------- duplicate songs (same title and same artist) ----------
+  const dupKey = (s) => normTitle(songTitle(s)).replace(/ /g, '') + '\u0001' + normTitle(songArtist(s)).replace(/ /g, '');
+  // groups of songs sharing a title and artist. The one to keep is the song that is playing now, otherwise the most played,
+  // then the largest file, then the one added first.
+  function findDuplicateGroups() {
+    const by = new Map();
+    for (const s of songs) {
+      const k = dupKey(s);
+      if (k.length <= 1 || k.startsWith('\u0001')) continue; // no usable title
+      const l = by.get(k);
+      if (l) l.push(s); else by.set(k, [s]);
+    }
+    const groups = [];
+    for (const l of by.values()) {
+      if (l.length < 2) continue;
+      l.sort((a, b) => (b.id === curId) - (a.id === curId)
+        || (statOf(b.id).plays || 0) - (statOf(a.id).plays || 0)
+        || (b.size || 0) - (a.size || 0)
+        || (a.added || a.id) - (b.added || b.id));
+      groups.push({ keep: l[0], drop: l.slice(1) });
+    }
+    groups.sort((a, b) => songTitle(a.keep).localeCompare(songTitle(b.keep), undefined, { numeric: true, sensitivity: 'base' }));
+    return groups;
+  }
+  function openDuplicateScan() {
+    const groups = findDuplicateGroups();
+    if (!groups.length) { toast('No duplicate songs found'); return; }
+    const total = groups.reduce((n, g) => n + g.drop.length, 0);
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'Duplicate songs';
+    panel.appendChild(h);
+    const note = document.createElement('p');
+    note.className = 'sheet-note';
+    note.textContent = 'Found ' + plural(total, 'duplicate') + ' in ' + plural(groups.length, 'song') + ' (same title and artist). One copy of each is kept: the one playing now, otherwise the most played, then the biggest file. Playlists that had a removed copy get the kept one instead.';
+    panel.appendChild(note);
+    groups.slice(0, 40).forEach((g) => {
+      const row = document.createElement('div');
+      row.className = 'opt';
+      row.style.cursor = 'default';
+      const wrap = document.createElement('span');
+      wrap.className = 'lbl';
+      wrap.textContent = songTitle(g.keep);
+      const sub = document.createElement('span');
+      sub.className = 'sub';
+      sub.textContent = [songArtist(g.keep), (g.drop.length === 1 ? '1 copy' : g.drop.length + ' copies') + ' to remove'].filter(Boolean).join(' \u00b7 ');
+      wrap.appendChild(sub);
+      row.appendChild(wrap);
+      panel.appendChild(row);
+    });
+    if (groups.length > 40) {
+      const more = document.createElement('p');
+      more.className = 'sheet-note';
+      more.textContent = '...and ' + (groups.length - 40) + ' more';
+      panel.appendChild(more);
+    }
+    sheetOpt(panel, 'Remove ' + plural(total, 'duplicate'), () => { closeSheet(); removeDuplicates(groups); }, true);
+    sheetCancel(panel, 'Cancel');
+    showSheet();
+  }
+  async function removeDuplicates(groups) {
+    if (ioBusy || normBusy) { toast('Please wait, still working...'); return; }
+    const keepOf = new Map(); // removed id -> id kept instead
+    groups.forEach((g) => g.drop.forEach((d) => { if (songById(d.id) && songById(g.keep.id)) keepOf.set(d.id, g.keep.id); }));
+    const ids = [...keepOf.keys()];
+    if (!ids.length) return;
+    const set = new Set(ids);
+    toast('Removing duplicates...', { progress: true });
+    try {
+      // the playing song is always the one kept, but guard against a stale list anyway
+      if (set.has(curId)) {
+        userPaused = false; onSilence = false; advanceToken++; clearTimeout(silenceTimer);
+        audio.pause(); audio.removeAttribute('src'); audio.load();
+        if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = null; }
+        curId = null;
+        $('#now').textContent = 'Nothing playing...';
+        resetSeek();
+      }
+      queue = queue.filter((id) => !set.has(id));
+      rebuildOrder();
+      for (const id of ids) {
+        await dbRun('songs', 'readwrite', (st) => st.delete(id));
+        try { await dbRun('meta', 'readwrite', (st) => st.delete(id)); } catch { /* ignore */ }
+        try { await dbRun('stats', 'readwrite', (st) => st.delete(id)); } catch { /* ignore */ }
+        stats.delete(id);
+      }
+      for (const pl of playlists) {
+        const touchesSongs = pl.songIds.some((x) => set.has(x));
+        const vids = pl.youtube && Array.isArray(pl.youtube.videos) ? pl.youtube.videos : [];
+        const touchesVideos = vids.some((v) => v.sid != null && set.has(v.sid));
+        if (!touchesSongs && !touchesVideos) continue;
+        const am = addedMap(pl);
+        const seen = new Set();
+        const out = [];
+        for (const id of pl.songIds) {
+          const to = set.has(id) ? keepOf.get(id) : id;
+          if (set.has(id)) {
+            // the kept copy takes the removed copy's place, and its added date if that was earlier
+            if (am[id] != null && (am[to] == null || am[id] < am[to])) am[to] = am[id];
+            delete am[id];
+          }
+          if (seen.has(to)) continue;
+          seen.add(to);
+          out.push(to);
+        }
+        pl.songIds = out;
+        vids.forEach((v) => { if (v.sid != null && set.has(v.sid)) v.sid = keepOf.get(v.sid); });
+        await savePlaylist(pl);
+      }
+      selMode = false; selected.clear();
+    } finally {
+      await loadAll();
+    }
+    toast('Removed ' + plural(ids.length, 'duplicate song'));
+  }
+
   function openMainMenu() {
     const panel = $('#sheetPanel');
     panel.innerHTML = '';
@@ -3200,7 +3347,7 @@
     panel.appendChild(h);
     sheetOpt(panel, 'Wrapped: your last year', () => { closeSheet(); afterSheet(openWrapped); });
     sheetOpt(panel, sleep ? 'Sleep timer (on)\u2026' : 'Sleep timer\u2026', () => { closeSheet(); afterSheet(openSleepMenu); });
-    sheetOpt(panel, 'Normalize audio of all songs', () => { closeSheet(); normalizeAllSongs(); });
+    sheetOpt(panel, 'Fix\u2026', () => { closeSheet(); afterSheet(openFixMenu); });
     sheetOpt(panel, 'Export library & playlists', () => { closeSheet(); exportLibrary(); });
     sheetOpt(panel, 'Import library & playlists', () => {
       closeSheet();
@@ -4225,18 +4372,9 @@
           // video list when that list is newer than its own
           const ytNewer = impYt && existing.youtube && existing.youtube.id === impYt.id && impYt.videos
             && (!existing.youtube.videos || (impYt.synced || 0) > (existing.youtube.synced || 0));
-          const prevMarked = (impYt && existing.youtube && existing.youtube.id === impYt.id) ? (existing.youtube.marked || []) : [];
           if (impYt && (!existing.youtube || ytNewer)) {
             existing.youtube = impYt;
             if (!fresh.length) await savePlaylist(existing); // otherwise it is saved with the new songs below
-          }
-          if (impYt && existing.youtube && existing.youtube.id === impYt.id) {
-            // videos marked as added on either side stay marked
-            const union = [...new Set([...(existing.youtube.marked || []), ...prevMarked, ...(impYt.marked || [])])];
-            if (union.length !== (existing.youtube.marked || []).length) {
-              existing.youtube.marked = union;
-              if (!fresh.length) await savePlaylist(existing);
-            }
           }
           if (fresh.length) {
             existing.songIds = [...existing.songIds, ...fresh];
@@ -4333,10 +4471,6 @@
     if (typeof y.author === 'string' && y.author) out.author = y.author.slice(0, 200);
     if (typeof y.synced === 'number' && y.synced > 0) out.synced = y.synced;
     if (typeof y.total === 'number' && y.total > 0) out.total = y.total; // size of the playlist at the last refresh, used to check quick refreshes
-    if (Array.isArray(y.marked)) { // videos marked by hand as already added
-      const mk = [...new Set(y.marked.filter((id) => typeof id === 'string' && /^[A-Za-z0-9_-]{6,20}$/.test(id)))].slice(0, 5000);
-      if (mk.length) out.marked = mk;
-    }
     if (Array.isArray(y.videos)) {
       out.videos = y.videos
         .filter((v) => v && typeof v.id === 'string' && /^[A-Za-z0-9_-]{6,20}$/.test(v.id))
@@ -5023,43 +5157,131 @@
     art.addEventListener('click', open);
     const ob = mkBtn('act more ytopen', '', 'Download ' + v.title, () => downloadYtVideos(pl, [v]));
     ob.innerHTML = DL_ICON;
-    const mb = mkBtn('act more ytopen ytmark', '', 'Mark ' + v.title + ' as added', () => markYtAdded(pl, v));
-    mb.innerHTML = CHECK_ICON;
+    const mb = mkBtn('act more ytopen ytlink', '', 'Link ' + v.title + ' to a song in your library', () => openYtLinkSheet(pl, v));
+    mb.innerHTML = LINK_ICON;
     li.append(art, pick, mb, ob);
     return li;
   }
-  const CHECK_ICON = '<svg class="chk" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>';
-  // "I already have this song": the video stops showing as only on YouTube. Kept per playlist and saved in backups.
-  async function markYtAdded(pl, v) {
+  const LINK_ICON = '<svg class="lnk" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7a5 5 0 0 0 0 10h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4a5 5 0 0 0 0-10z"/></svg>';
+  // ----- linking a YouTube-only video to a song you already have -----
+  // The video is tied to that song (and the song joins the playlist), so the video stops showing as only on YouTube.
+  // The link is kept with the playlist's video list and in backups.
+  async function linkYtVideo(pl, v, songId) {
     const cur = playlists.find((p) => p.id === pl.id) || pl;
-    if (!cur.youtube) return;
-    cur.youtube.marked = [...new Set([...(cur.youtube.marked || []), v.id])];
+    const s = songById(songId);
+    const vid = cur.youtube && Array.isArray(cur.youtube.videos) ? cur.youtube.videos.find((x) => x.id === v.id) : null;
+    if (!s || !vid) { toast('Could not link that video'); return; }
+    vid.sid = songId;
+    if (!cur.songIds.includes(songId)) {
+      cur.songIds = [...cur.songIds, songId];
+      markAdded(cur, [songId]);
+    }
     await savePlaylist(cur);
+    refreshQueue(cur);
     render();
-    toast('Marked as added. Undo it from the playlist menu under "Marked as added".');
+    toast('Linked to ' + songTitle(s));
   }
-  async function unmarkYtAdded(pl, ids) {
-    const cur = playlists.find((p) => p.id === pl.id) || pl;
-    if (!cur.youtube) return;
-    const left = (cur.youtube.marked || []).filter((x) => !ids.includes(x));
-    if (left.length) cur.youtube.marked = left; else delete cur.youtube.marked;
-    await savePlaylist(cur);
-    render();
-    toast(ids.length === 1 ? 'It shows as only on YouTube again' : 'They show as only on YouTube again');
+  // similarity between a video and a song, 0 to 1: shared words in the title/artist plus letter-pair overlap, so small spelling differences still score well
+  const bigrams = (t) => { const m = new Map(); const x = t.replace(/ /g, ''); for (let i = 0; i < x.length - 1; i++) { const g = x.slice(i, i + 2); m.set(g, (m.get(g) || 0) + 1); } return m; };
+  function diceScore(a, b) {
+    let n = 0, total = 0;
+    a.forEach((c, g) => { total += c; const d = b.get(g); if (d) n += Math.min(c, d); });
+    b.forEach((c) => { total += c; });
+    return total ? (2 * n) / total : 0;
   }
-  function openMarkedSheet(pl) {
+  function makeSongRanker(text) {
+    const q = normTitle(text);
+    const qw = new Set(q.split(' ').filter(Boolean));
+    const qb = bigrams(q);
+    return (s) => {
+      const t = normTitle(songTitle(s)), a = normTitle(songArtist(s));
+      const tw = t.split(' ').filter(Boolean);
+      const aw = a.split(' ').filter(Boolean);
+      if (!tw.length || !qw.size) return 0;
+      const inTitle = tw.filter((w) => qw.has(w)).length / tw.length;           // how much of the song's title is in the text
+      const covered = [...qw].filter((w) => tw.includes(w) || aw.includes(w)).length / qw.size; // how much of the text the song explains
+      const dice = Math.max(diceScore(qb, bigrams(t)), diceScore(qb, bigrams(a + ' ' + t)), diceScore(qb, bigrams(t + ' ' + a)));
+      return 0.4 * dice + 0.3 * inTitle + 0.3 * covered;
+    };
+  }
+  function openYtLinkSheet(pl, v) {
     const panel = $('#sheetPanel');
     panel.innerHTML = '';
     const h = document.createElement('h3');
-    h.textContent = 'Marked as added';
+    h.textContent = 'Link to a song';
     panel.appendChild(h);
-    const all = (pl.youtube && pl.youtube.marked) || [];
-    const titles = new Map(((pl.youtube && pl.youtube.videos) || []).map((v) => [v.id, v.title]));
-    all.filter((id) => titles.has(id)).slice(0, 40).forEach((id) => {
-      sheetOpt(panel, 'Show again: ' + titles.get(id), () => { closeSheet(); unmarkYtAdded(pl, [id]); });
-    });
-    if (all.length) sheetOpt(panel, 'Show all again (' + all.length + ')', () => { closeSheet(); unmarkYtAdded(pl, all.slice()); });
-    sheetCancel(panel, 'Done');
+    const note = document.createElement('p');
+    note.className = 'sheet-note';
+    note.textContent = v.title + (v.channel ? ' \u00b7 ' + v.channel : '');
+    panel.appendChild(note);
+    if (!songs.length) {
+      const none = document.createElement('p');
+      none.className = 'sheet-note';
+      none.textContent = 'Your library has no songs yet.';
+      panel.appendChild(none);
+      sheetCancel(panel, 'Cancel');
+      showSheet();
+      return;
+    }
+    const wrap = document.createElement('div');
+    wrap.className = 'sheetsearch-wrap';
+    const input = document.createElement('input');
+    input.type = 'search';
+    input.className = 'sheetsearch';
+    input.placeholder = 'Search your library';
+    input.setAttribute('enterkeyhint', 'search');
+    input.setAttribute('autocomplete', 'off');
+    input.setAttribute('autocapitalize', 'off');
+    input.setAttribute('autocorrect', 'off');
+    input.spellcheck = false;
+    input.setAttribute('aria-label', 'Search your library for a song to link');
+    wrap.appendChild(input);
+    panel.appendChild(wrap);
+    const list = document.createElement('div');
+    panel.appendChild(list);
+    // closest songs to the video first: score once, keep the best few
+    const rankV = makeSongRanker(v.title);
+    const scored = songs.map((s) => ({ s, sc: rankV(s) })).sort((a, b) => b.sc - a.sc);
+    const closest = scored.filter((x) => x.sc >= 0.2).slice(0, 6);
+    const pick = (s) => { closeSheet(); linkYtVideo(pl, v, s.id); };
+    const addRow = (s) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'opt';
+      const lbl = document.createElement('span');
+      lbl.className = 'lbl';
+      lbl.textContent = songTitle(s);
+      const sub = document.createElement('span');
+      sub.className = 'sub';
+      sub.textContent = [songArtist(s), pl.songIds.includes(s.id) ? 'Already in this playlist' : ''].filter(Boolean).join(' \u00b7 ');
+      if (sub.textContent) lbl.appendChild(sub);
+      b.appendChild(lbl);
+      b.addEventListener('click', () => pick(s));
+      list.appendChild(b);
+    };
+    const addSec = (t) => { const d = document.createElement('div'); d.className = 'sheet-sec'; d.textContent = t; list.appendChild(d); };
+    const LIMIT = 80;
+    const paint = () => {
+      list.innerHTML = '';
+      const terms = norm(input.value).split(/\s+/).filter(Boolean);
+      if (!terms.length) {
+        if (closest.length) { addSec('Closest matches'); closest.forEach((x) => addRow(x.s)); }
+        const closeIds = new Set(closest.map((x) => x.s.id));
+        const rest = songs.filter((s) => !closeIds.has(s.id));
+        addSec('All songs');
+        rest.slice(0, LIMIT).forEach(addRow);
+        if (rest.length > LIMIT) { const m = document.createElement('p'); m.className = 'sheet-note'; m.textContent = 'Search to find the other ' + (rest.length - LIMIT) + ' songs'; list.appendChild(m); }
+        return;
+      }
+      const hits = songs.filter((s) => { const t = norm(songTitle(s) + ' ' + songArtist(s)); return terms.every((x) => t.includes(x)); });
+      if (!hits.length) { const m = document.createElement('p'); m.className = 'sheet-note'; m.textContent = 'No songs match.'; list.appendChild(m); return; }
+      const rankQ = makeSongRanker(input.value);
+      hits.map((s) => ({ s, sc: rankQ(s) })).sort((a, b) => b.sc - a.sc).slice(0, LIMIT).forEach((x) => addRow(x.s));
+      if (hits.length > LIMIT) { const m = document.createElement('p'); m.className = 'sheet-note'; m.textContent = 'Showing the best ' + LIMIT + ' of ' + hits.length + '. Type more to narrow it down.'; list.appendChild(m); }
+    };
+    input.addEventListener('input', paint);
+    paint();
+    sheetCancel(panel, 'Cancel');
     showSheet();
   }
   // videos with no matching song in this playlist
@@ -5068,11 +5290,10 @@
   const ytCovered = new Map();
   const ytMissing = (pl) => {
     if (!pl.youtube || !Array.isArray(pl.youtube.videos)) return [];
-    const marked = new Set(pl.youtube.marked || []); // videos you marked as added by hand never show as YouTube-only
-    const vids = pl.youtube.videos.filter((v) => !marked.has(v.id) && (v.sid == null || !songById(v.sid)));
+    const vids = pl.youtube.videos.filter((v) => v.sid == null || !songById(v.sid)); // a video linked to a song never shows as YouTube-only
     if (!vids.length) return [];
     const own = validIds(pl);
-    const key = own.map((id) => id + ':' + songTitle(songById(id))).join('\n') + '|' + vids.length + ':' + (pl.youtube.synced || 0) + ':' + (pl.youtube.marked || []).join(',');
+    const key = own.map((id) => id + ':' + songTitle(songById(id))).join('\n') + '|' + vids.length + ':' + (pl.youtube.synced || 0);
     let c = ytCovered.get(pl.id);
     if (!c || c.key !== key) {
       const match = makeMatcher(own);
