@@ -1,29 +1,104 @@
 #!/usr/bin/env node
-// OXLSP relay: run this on your PC. It passes data between two OXLSP devices so they can sync from anywhere.
+// OXLSP relay: runs on your PC and passes data between two OXLSP devices so they can sync from anywhere.
 //
-//   node relay.js              start the relay and (if cloudflared is installed) a free https tunnel to it
-//   node relay.js --no-tunnel  only listen locally (use your own tunnel / reverse proxy / VPN)
-//   node relay.js --port 9000  use another port (default 8787)
+//   node relay.js                         start the relay (+ a free quick tunnel if cloudflared is installed)
+//   node relay.js --tunnel tailscale      use Tailscale Funnel: a STABLE https address, so the link never changes (remembered)
+//   node relay.js --tunnel quick          go back to the free cloudflared quick tunnel (new address on every start) (remembered)
+//   node relay.js --url wss://my.address  you run your own tunnel / named Cloudflare tunnel / reverse proxy; show this link (remembered)
+//   node relay.js --no-tunnel             only listen locally, this run only
+//   node relay.js --port 9000             use another port (remembered, default 8787)
+//   node relay.js --key XXXX-XXXX-XXXX-XXXX-XXXX   use the sync key from the app (Sync > Sync key): devices then find this relay
+//                                         by themselves, nothing to copy around (remembered). The relay is only the BACKUP path;
+//                                         devices normally connect straight to each other.
+//   node relay.js --autostart             start the relay by itself, hidden, every time you log in to this PC
+//   node relay.js --autostart-remove      undo that
 //
 // No packages to install, Node 18 or newer. The relay never stores anything: it forwards each message from one device
-// to the other and forgets it. A link only works with the secret token, and a sync only pairs with the 6-digit code.
+// to the other and forgets it. A link only works with the secret token. The current link is always saved in relay-link.txt
+// (next to this script) and, when you run it in a window, copied to your clipboard.
 
 'use strict';
 const http = require('http');
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, execFile, execFileSync } = require('child_process');
 
 const args = process.argv.slice(2);
 const argVal = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : null; };
-const PORT = Number(argVal('--port') || process.env.PORT || 8787);
-const NO_TUNNEL = args.includes('--no-tunnel');
+
+// ----- remembered settings (relay-config.json) -----
+const CFG_FILE = path.join(__dirname, 'relay-config.json');
+let cfg = {};
+try { cfg = JSON.parse(fs.readFileSync(CFG_FILE, 'utf8')) || {}; } catch { /* first run */ }
+const saveCfg = () => { try { fs.writeFileSync(CFG_FILE, JSON.stringify(cfg, null, 2) + '\n'); } catch { console.log('(could not save relay-config.json)'); } };
+if (argVal('--port')) { cfg.port = Number(argVal('--port')); saveCfg(); }
+if (argVal('--tunnel')) {
+  const v = String(argVal('--tunnel')).toLowerCase();
+  if (!['quick', 'tailscale', 'none'].includes(v)) { console.log('--tunnel must be quick, tailscale or none'); process.exit(1); }
+  cfg.tunnel = v; saveCfg();
+}
+const KEY_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const normKey = (t) => { const k = String(t || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); return k.length === 20 && [...k].every((c) => KEY_CHARS.includes(c)) ? k : null; };
+if (argVal('--key')) {
+  const k = normKey(argVal('--key'));
+  if (!k) { console.log('That is not a valid sync key (20 letters and digits, shown in the app under Sync > Sync key).'); process.exit(1); }
+  cfg.key = k; saveCfg();
+}
+if (argVal('--url')) {
+  let u = String(argVal('--url')).trim().replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:').replace(/\/+$/, '');
+  if (!/^wss?:\/\//i.test(u)) u = 'wss://' + u;
+  cfg.url = u; cfg.tunnel = 'none'; saveCfg();
+}
+
+const PORT = Number(process.env.PORT || cfg.port || 8787);
+const MODE = args.includes('--no-tunnel') ? 'none' : (cfg.tunnel || 'quick');
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const MAX_FRAME = 4 * 1024 * 1024;       // the app sends frames of 64 KB or less
-const MAX_QUEUE = 16 * 1024 * 1024;      // pause the sender when this much waits for the slow receiver
 const WAIT_LIMIT = 15 * 60 * 1000;       // a device waiting alone for a partner is dropped after this long
 const PAIRED = 'OXLSP-PAIRED', WAITING = 'OXLSP-WAIT';
+
+// ----- start by itself when you log in -----
+function autostart(remove) {
+  const node = process.execPath, script = __filename, dir = __dirname;
+  const plat = process.platform;
+  try {
+    if (plat === 'win32') {
+      const f = path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'OXLSP-relay.vbs');
+      if (remove) { try { fs.unlinkSync(f); } catch { /* not there */ } console.log('Autostart removed.'); return; }
+      const q = (s) => s.replace(/"/g, '""');
+      const vbs = 'Set s = CreateObject("WScript.Shell")\r\ns.CurrentDirectory = "' + q(dir) + '"\r\ns.Run "' + q('"' + node + '" "' + script + '"') + '", 0, False\r\n';
+      fs.writeFileSync(f, vbs);
+      spawn('wscript', [f], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      console.log('Done. The relay now starts hidden each time you log in, and has been started now.');
+    } else if (plat === 'darwin') {
+      const f = path.join(os.homedir(), 'Library', 'LaunchAgents', 'com.oxlsp.relay.plist');
+      if (remove) { try { execFileSync('launchctl', ['unload', f]); } catch { /* ignore */ } try { fs.unlinkSync(f); } catch { /* ignore */ } console.log('Autostart removed.'); return; }
+      const x = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n'
+        + '<key>Label</key><string>com.oxlsp.relay</string>\n<key>ProgramArguments</key><array><string>' + x(node) + '</string><string>' + x(script) + '</string></array>\n'
+        + '<key>WorkingDirectory</key><string>' + x(dir) + '</string>\n<key>RunAtLoad</key><true/>\n<key>KeepAlive</key><true/>\n'
+        + '<key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>\n</dict></plist>\n');
+      try { execFileSync('launchctl', ['unload', f], { stdio: 'ignore' }); } catch { /* wasn't loaded */ }
+      execFileSync('launchctl', ['load', '-w', f]);
+      console.log('Done. The relay now starts by itself at login, and has been started now.');
+    } else {
+      const f = path.join(os.homedir(), '.config', 'systemd', 'user', 'oxlsp-relay.service');
+      if (remove) { try { execFileSync('systemctl', ['--user', 'disable', '--now', 'oxlsp-relay']); } catch { /* ignore */ } try { fs.unlinkSync(f); } catch { /* ignore */ } console.log('Autostart removed.'); return; }
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, '[Unit]\nDescription=OXLSP relay\nAfter=network-online.target\n\n[Service]\nExecStart="' + node + '" "' + script + '"\nWorkingDirectory=' + dir + '\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n');
+      execFileSync('systemctl', ['--user', 'daemon-reload']);
+      execFileSync('systemctl', ['--user', 'enable', '--now', 'oxlsp-relay']);
+      console.log('Done. The relay now starts by itself at login, and has been started now.');
+    }
+    console.log('Your current link is always in:  ' + path.join(dir, 'relay-link.txt'));
+    if ((cfg.tunnel || 'quick') === 'quick' && !cfg.url) console.log('Tip: the free quick tunnel gets a NEW address at every start. For a link that never changes run once:  node relay.js --tunnel tailscale');
+  } catch (e) { console.log('Could not set up autostart: ' + e.message); process.exitCode = 1; }
+}
+if (args.includes('--autostart') || args.includes('--autostart-remove')) { autostart(args.includes('--autostart-remove')); return; }
+if (args.includes('--help') || args.includes('-h')) { console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(1, 14).join('\n').replace(/^\/\/ ?/gm, '')); return; }
 
 // ----- secret token (kept in a file next to this script so the link in the app stays valid between runs) -----
 function loadToken() {
@@ -33,7 +108,7 @@ function loadToken() {
   try { fs.writeFileSync(f, t + '\n', { mode: 0o600 }); } catch { console.log('(could not save relay-token.txt; the link will change each run)'); }
   return t;
 }
-const TOKEN = loadToken();
+const TOKEN = cfg.key ? crypto.createHash('sha256').update('oxlsp/relay/' + cfg.key).digest('base64url').slice(0, 32) : loadToken();
 const sameToken = (a) => { const x = Buffer.from(a), y = Buffer.from(TOKEN); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
 const ts = () => new Date().toLocaleTimeString();
@@ -88,6 +163,7 @@ function makeParser(onFrame, onError) {
 const closeFrame = (code, reason) => { const r = Buffer.from(reason || ''); const b = Buffer.alloc(2 + r.length); b.writeUInt16BE(code, 0); r.copy(b, 2); return b; };
 
 // ----- rooms: two devices that give the same code are joined to each other -----
+// (the app's "Sync now" button uses one fixed code, so a third device that arrives while two are syncing is told "busy" and retries)
 const rooms = new Map(); // code -> { peers: [peer, ...], bytes, started }
 const peers = new Set();
 
@@ -97,17 +173,17 @@ function leave(peer, why) {
   peers.delete(peer);
   clearTimeout(peer.waitTimer);
   const r = rooms.get(peer.room);
-  if (!r) return;
+  if (!r || !r.peers.includes(peer)) return;
   r.peers = r.peers.filter((p) => p !== peer);
   log('room ' + peer.room + ': a device left (' + why + ')');
   for (const o of r.peers) { writeFrame(o.sock, 8, closeFrame(4001, 'The other device left')); o.sock.end(); }
   if (!r.peers.length || r.peers.every((p) => p.gone || p.sock.destroyed || !p.sock.writable)) {
     if (r.paired) log('room ' + peer.room + ' finished: ' + fmt(r.bytes) + ' passed through in ' + Math.round((Date.now() - r.started) / 1000) + ' s');
-    rooms.delete(peer.room);
+    if (rooms.get(peer.room) === r) rooms.delete(peer.room);
   }
 }
 
-function refuse(sock, status, text) {
+function refuse(sock, status) {
   try { sock.end('HTTP/1.1 ' + status + '\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'); } catch { /* ignore */ }
   sock.destroy();
 }
@@ -119,20 +195,30 @@ const server = http.createServer((req, res) => {
 });
 
 server.on('upgrade', (req, sock) => {
+  sock.on('error', () => { /* 'close' follows */ });
   let u;
   try { u = new URL(req.url, 'http://x'); } catch { return refuse(sock, '400 Bad Request'); }
   const key = req.headers['sec-websocket-key'];
   if (String(req.headers.upgrade || '').toLowerCase() !== 'websocket' || !key || req.headers['sec-websocket-version'] !== '13') return refuse(sock, '400 Bad Request');
-  if (!sameToken(decodeURIComponent(u.pathname.replace(/^\//, '')))) { log('refused a connection with a wrong link'); return refuse(sock, '404 Not Found'); }
+  let given = '';
+  try { given = decodeURIComponent(u.pathname.replace(/^\//, '')); } catch { return refuse(sock, '400 Bad Request'); }
+  if (!sameToken(given)) { log('refused a connection with a wrong link'); return refuse(sock, '404 Not Found'); }
   const code = u.searchParams.get('room') || '';
   if (!/^[A-Za-z0-9]{4,32}$/.test(code)) return refuse(sock, '400 Bad Request');
   let r = rooms.get(code);
-  if (r && r.peers.length >= 2) { log('room ' + code + ' is already full'); return refuse(sock, '409 Conflict'); }
 
   const accept = crypto.createHash('sha1').update(key + GUID).digest('base64');
   sock.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
   sock.setNoDelay(true);
   sock.setTimeout(0);
+
+  if (r && r.peers.length >= 2) {
+    // another pair is using this code right now: tell the app (code 4003) so it simply waits and tries again
+    log('room ' + code + ' is busy, a device was asked to retry');
+    writeFrame(sock, 8, closeFrame(4003, 'Relay busy'));
+    sock.end();
+    return;
+  }
 
   if (!r) { r = { peers: [], bytes: 0, started: Date.now(), paired: false }; rooms.set(code, r); }
   const peer = { sock, room: code, alive: true, gone: false, waitTimer: null };
@@ -156,7 +242,6 @@ server.on('upgrade', (req, sock) => {
   }, (code2) => { writeFrame(sock, 8, closeFrame(code2, 'Protocol error')); sock.end(); leave(peer, 'protocol error'); });
   sock.on('data', parse);
   sock.on('close', () => leave(peer, 'disconnected'));
-  sock.on('error', () => { /* 'close' follows */ });
 
   if (r.peers.length === 1) {
     log('room ' + code + ': first device connected, waiting for the other');
@@ -178,7 +263,67 @@ setInterval(() => {
   }
 }, 25000).unref();
 
-// ----- tunnel: a free https address so a phone on any network can reach this PC -----
+// ----- announcing the address through the sync key (encrypted, on the free public ntfy.sh mailbox, no account) -----
+async function announce(base) {
+  if (!cfg.key || typeof fetch !== 'function' || typeof AbortSignal.timeout !== 'function') return false;
+  try {
+    const sha = (t) => crypto.createHash('sha256').update(t).digest();
+    const topic = 'oxlsp-r-' + sha('oxlsp/topic/' + cfg.key).subarray(0, 20).toString('hex');
+    const aes = await crypto.webcrypto.subtle.importKey('raw', sha('oxlsp/aes/' + cfg.key), 'AES-GCM', false, ['encrypt']);
+    const iv = crypto.randomBytes(12);
+    const ct = Buffer.from(await crypto.webcrypto.subtle.encrypt({ name: 'AES-GCM', iv }, aes, Buffer.from(JSON.stringify({ u: base, t: Date.now() }))));
+    const r = await fetch('https://ntfy.sh/' + topic, { method: 'POST', body: Buffer.concat([iv, ct]).toString('base64url'), signal: AbortSignal.timeout(8000) });
+    if (!r.ok) throw new Error('ntfy.sh answered ' + r.status);
+    return true;
+  } catch (e) { log('could not announce the relay address (' + e.message + ')'); return false; }
+}
+let announceTimer = null;
+function startAnnouncing(base) {
+  clearInterval(announceTimer);
+  announce(base).then((ok) => { if (ok) log('Address announced to your devices through your sync key.'); });
+  announceTimer = setInterval(() => announce(base), 10 * 60 * 1000); // the mailbox forgets after about 12 hours, so say it again
+}
+
+// ----- showing the link -----
+function copyText(t) {
+  if (!process.stdout.isTTY) return false; // started hidden at login: do not touch the clipboard
+  try {
+    const [c, a] = process.platform === 'win32' ? ['clip', []] : process.platform === 'darwin' ? ['pbcopy', []] : ['xclip', ['-selection', 'clipboard']];
+    const p = spawn(c, a, { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+    p.on('error', () => { /* no clipboard tool */ });
+    p.stdin.on('error', () => { /* ignore */ });
+    p.stdin.end(t);
+    return true;
+  } catch { return false; }
+}
+function showLink(base) {
+  const link = base + '/' + TOKEN;
+  try { fs.writeFileSync(path.join(__dirname, 'relay-link.txt'), link + '\n', { mode: 0o600 }); } catch { /* ignore */ }
+  const real = base.indexOf('YOUR-ADDRESS') < 0;
+  const copied = real && !cfg.key && copyText(link);
+  if (real && cfg.key) startAnnouncing(base);
+  const stable = MODE === 'tailscale' || MODE === 'none';
+  if (cfg.key) {
+    console.log('\n==============================================================');
+    console.log(' Relay is up. Your devices find it by themselves through your sync key,');
+    console.log(' so there is nothing to copy. (Link for manual use: relay-link.txt)');
+    console.log('==============================================================\n');
+    return;
+  }
+  console.log('\n==============================================================');
+  console.log(' Relay link (paste it into OXLSP on BOTH devices):');
+  console.log(' (Library > Sync with another device > Relay link)\n');
+  console.log('   ' + link);
+  console.log('\n Keep it private: anyone with it can use this relay.');
+  if (copied) console.log(' It has been copied to your clipboard.');
+  console.log(' It is also saved in relay-link.txt next to relay.js.');
+  console.log(' Tip: skip all copying: in the app open Sync > Sync key, then run:  node relay.js --key YOURKEY');
+  console.log(stable ? ' This address stays the same every time, so you only paste it once per device.'
+    : ' The free quick tunnel gets a NEW address each time this starts. For a link that never changes: node relay.js --tunnel tailscale');
+  console.log('==============================================================\n');
+}
+
+// ----- quick tunnel (cloudflared): a free https address so a phone on any network can reach this PC -----
 // The link is only shown once the tunnel has really connected. Then we ask Cloudflare's public DNS (not this PC's own DNS, whose
 // "not found" answers get cached and would slow every device on this network down) when the new address becomes visible.
 async function dnsCheck(url) {
@@ -203,7 +348,7 @@ function startTunnel() {
   // TCP (http2) works on networks that block the default UDP/QUIC route, which is common on campus and public Wi-Fi
   if (!args.includes('--quic')) targs.push('--protocol', 'http2');
   targs.push('--url', 'http://127.0.0.1:' + PORT);
-  const t = spawn('cloudflared', targs, { stdio: ['ignore', 'pipe', 'pipe'] });
+  const t = spawn('cloudflared', targs, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   let url = null, shown = false;
   const tail = [];
   const finish = () => { if (shown || !url) return; shown = true; showLink('wss://' + url.slice(8)); dnsCheck(url); };
@@ -226,7 +371,8 @@ function startTunnel() {
   t.on('error', (e) => {
     if (e.code === 'ENOENT') {
       console.log('\ncloudflared is not installed, so there is no internet address yet.');
-      console.log('Install it once (free, no account): https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/');
+      console.log('Easiest fix (free, stable link): install Tailscale (https://tailscale.com/download), then run:  node relay.js --tunnel tailscale');
+      console.log('Or install cloudflared (free, no account): https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/');
       console.log('  Windows: winget install Cloudflare.cloudflared      Mac: brew install cloudflared');
       console.log('Then run this again. (Or use your own tunnel and point it at http://localhost:' + PORT + ')\n');
     } else console.log('tunnel problem: ' + e.message);
@@ -234,19 +380,51 @@ function startTunnel() {
   t.on('exit', (c) => { if (shown) console.log('\nThe tunnel stopped (' + c + '). Restart this program to get a new link.'); });
   process.on('exit', () => { try { t.kill(); } catch { /* ignore */ } });
 }
-function showLink(base) {
-  console.log('\n==============================================================');
-  console.log(' Paste this relay link into OXLSP on BOTH devices:');
-  console.log(' (Library > Sync with another device > Relay link)\n');
-  console.log('   ' + base + '/' + TOKEN);
-  console.log('\n Keep it private: anyone with it can use this relay.');
-  console.log(' The free tunnel gets a NEW address each time you start this program.');
-  console.log('==============================================================\n');
+
+// ----- Tailscale Funnel: a stable public https address (yourpc.your-tailnet.ts.net) that survives restarts -----
+const run = (cmd, a, ms) => new Promise((res) => execFile(cmd, a, { timeout: ms || 25000, windowsHide: true }, (err, out, errout) => res({ err, text: (String(out || '') + '\n' + String(errout || '')).trim(), out: String(out || '') })));
+async function startTailscale() {
+  log('Turning on Tailscale Funnel for port ' + PORT + '...');
+  const f = await run('tailscale', ['funnel', '--bg', String(PORT)]);
+  if (f.err && f.err.code === 'ENOENT') {
+    console.log('\nTailscale is not installed. Install it once (free): https://tailscale.com/download , sign in, then run this again.\n');
+    return;
+  }
+  const s = await run('tailscale', ['status', '--json'], 10000);
+  let name = '';
+  try { name = String(JSON.parse(s.out).Self.DNSName || '').replace(/\.$/, ''); } catch { /* not signed in? */ }
+  if (f.err || !name) {
+    console.log('\nTailscale Funnel did not start. What Tailscale said:\n' + (f.text || '(nothing)').split('\n').map((l) => '   ' + l).join('\n'));
+    console.log('\nFirst time? Funnel must be allowed once for your account: open the link above (if any), or see https://tailscale.com/kb/1223/funnel');
+    console.log('It also needs HTTPS certificates turned on in the Tailscale admin console under DNS. Then run this again.\n');
+    return;
+  }
+  showLink('wss://' + name);
+}
+function relayUp() {
+  if (MODE === 'tailscale') return startTailscale();
+  if (MODE === 'none') return showLink(cfg.url || 'wss://YOUR-ADDRESS');
+  return startTunnel();
 }
 
+server.on('error', (e) => {
+  if (e.code === 'EADDRINUSE') {
+    console.log('Port ' + PORT + ' is already in use: the relay is probably already running (for example started at login).');
+    try { console.log('Its link:  ' + fs.readFileSync(path.join(__dirname, 'relay-link.txt'), 'utf8').trim()); } catch { /* none yet */ }
+  } else console.log('Relay problem: ' + e.message);
+  process.exit(1);
+});
 server.listen(PORT, () => {
   log('OXLSP relay listening on port ' + PORT);
   console.log('   On this PC only:  ws://localhost:' + PORT + '/' + TOKEN);
-  if (NO_TUNNEL) showLink('wss://YOUR-ADDRESS'); else startTunnel();
+  relayUp();
 });
-process.on('SIGINT', () => { console.log('\nStopped.'); process.exit(0); });
+let closing = false;
+async function shutdown() {
+  if (closing) return;
+  closing = true;
+  console.log('\nStopped.');
+  try { await Promise.race([announce(null), new Promise((r) => setTimeout(r, 3000))]); } catch { /* ignore */ } // tell the devices the relay is gone
+  process.exit(0);
+}
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, shutdown);
