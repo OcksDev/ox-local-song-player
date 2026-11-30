@@ -4707,7 +4707,7 @@
   // cannot reach each other directly (campus Wi-Fi vs a wired computer, phone data vs home Wi-Fi): both connect OUT to the relay, which
   // is allowed almost everywhere (port 443 over TCP looks like normal web traffic), and it passes the data between them. The data is
   // encrypted end to end by WebRTC, so the relay cannot read it. A direct path is always preferred when one exists.
-  const SYNC_STUN = ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'];
+  const SYNC_STUN = ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478', 'stun:global.stun.twilio.com:3478'];
   const SYNC_RELAYS = [{
     urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp', 'turns:openrelay.metered.ca:443?transport=tcp'],
     username: 'openrelayproject', credential: 'openrelayproject'
@@ -4717,9 +4717,28 @@
     try { const o = JSON.parse(localStorage.getItem(RELAY_KEY) || 'null'); if (o && Array.isArray(o.urls) && o.urls.length) return o; } catch { /* ignore */ }
     return null;
   }
+  // The old shared "openrelayproject" login no longer works: Open Relay now asks for a free account and an API key.
+  // With a key saved, the relay addresses and login are fetched fresh each time a sync starts (they change, so they are not stored).
+  const RELAY_API_KEY = 'oxlsp-relay-apikey';
+  let keyRelay = null;
+  const relayApiKey = () => { try { return (localStorage.getItem(RELAY_API_KEY) || '').trim(); } catch { return ''; } };
+  async function loadKeyRelay() {
+    keyRelay = null;
+    const k = relayApiKey();
+    if (!k) return;
+    try {
+      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 6000);
+      const r = await fetch('https://openrelayproject.metered.ca/api/v1/turn/credentials?apiKey=' + encodeURIComponent(k), { signal: ctl.signal });
+      clearTimeout(t);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      if (Array.isArray(j) && j.length) { keyRelay = j; slog('relay from API key: ' + j.length + ' entries'); } else throw new Error('no servers returned');
+    } catch (e) { slog('relay API key problem: ' + ((e && e.message) || 'could not fetch') + '. Check the key and that this device is online.'); }
+  }
   function syncIce() {
     const list = [{ urls: SYNC_STUN }], c = relayCustom();
     if (c) { const e = { urls: c.urls }; if (c.username) e.username = c.username; if (c.credential) e.credential = c.credential; list.push(e); }
+    if (keyRelay) return list.concat(keyRelay);
     return list.concat(SYNC_RELAYS);
   }
   const SYNC_WINDOW = 3;                 // songs on the way before waiting for the other side to confirm
@@ -5287,8 +5306,10 @@
     s.status = text;
     if (s.statusEl && s.statusEl.isConnected) s.statusEl.textContent = text;
   }
+  // some browsers report the failure only through connectionState while iceConnectionState says "disconnected", so look at both
+  const isFailed = (pc) => pc.iceConnectionState === 'failed' || pc.connectionState === 'failed';
   const waitText = (s) => {
-    const st = s.pc.iceConnectionState;
+    const st = isFailed(s.pc) ? 'failed' : s.pc.iceConnectionState;
     const secs = Math.round((Date.now() - (s.since || Date.now())) / 1000);
     if (st === 'failed') return 'No connection yet (' + secs + 's). It keeps trying, and this can still work once the other device has the code. If it does not, both devices need to be on the same Wi-Fi.';
     if (st === 'checking') return 'Connecting... (' + secs + 's)';
@@ -5300,6 +5321,8 @@
     if (!lr && !rr) why = 'Neither device could reach a relay server, so there was no way around the network between them. The message log lists any relay errors. You can set your own relay under Sync > Relay server.';
     else if (!lr || !rr) why = (!lr ? 'This device' : 'The other device') + ' could not reach a relay server, and when the devices are on different networks a relay is usually needed on both sides. The message log lists any relay errors.';
     else why = 'Both devices reached a relay but still could not connect. Start again with fresh codes and paste them quickly. If it keeps failing, set your own relay under Sync > Relay server.';
+    if (s.dnsErr >= 3) why += '\n\nThis device also could not look up ' + s.dnsErr + ' of its address servers (a DNS problem). A VPN, private DNS, content blocker or a restricted Wi-Fi can cause that. Try turning those off, or switch between Wi-Fi and mobile data, then start again.';
+    if (!relayApiKey() && !relayCustom()) why += '\n\nThe built-in public relay no longer works without an account. Under Sync > Relay server you can paste a free Open Relay API key (set it on both devices).';
     return 'The devices did not manage to connect.\n\n' + why + '\n\nThis device offered: ' + candText(s.lc) + '.\nThe other device offered: ' + candText(s.rc) + '.\nConnection state: ' + s.pc.iceConnectionState + '.';
   }
   // gives up with an explanation of what each device could offer, which says why two devices could not find each other
@@ -5333,7 +5356,7 @@
       syncNote(panel, 'Keeps songs, playlists, covers, titles and listening stats the same on two devices. It goes straight from one device to the other: nothing is uploaded anywhere. Open OXLSP on both, ideally on the same Wi-Fi, and keep both screens on until it finishes. Only what one device lacks is copied, so after the first long sync it takes seconds.');
       sheetOpt(panel, 'Start a sync (get a code)', () => syncHost());
       sheetOpt(panel, 'Join a sync (enter a code)', () => syncJoin());
-      sheetOpt(panel, 'Relay server' + (relayCustom() ? ' (custom set)' : '') + '\u2026', () => openRelayMenu());
+      sheetOpt(panel, 'Relay server' + (relayCustom() || relayApiKey() ? ' (custom set)' : '') + '\u2026', () => openRelayMenu());
       sheetOpt(panel, 'Message log\u2026', () => openLogMenu(false));
       sheetCancel(panel, 'Cancel');
     });
@@ -5343,21 +5366,26 @@
     const c = relayCustom() || {};
     syncPanel((panel) => {
       syncHead(panel, 'Relay server');
-      syncNote(panel, 'A relay lets two devices on different networks sync (for example campus Wi-Fi and a wired computer). Both devices connect out to it and it passes the data along. The data is encrypted end to end, so the relay cannot read it. A built-in public relay is tried automatically. If it is slow or unavailable, or for a very large first sync, enter your own TURN relay here (many services offer a free account). Set the same relay on both devices.');
+      syncNote(panel, 'A relay lets two devices on different networks sync (for example campus Wi-Fi and a wired computer). Both devices connect out to it and it passes the data along. The data is encrypted end to end, so the relay cannot read it. A built-in public relay is tried automatically, but it is often unavailable now. For a reliable connection enter your own TURN relay or an Open Relay API key here (free accounts are available). Set the same relay on both devices.');
       const mk = (value, ph) => { const i = document.createElement('input'); i.type = 'text'; i.className = 'synccode'; i.style.minHeight = '0'; i.style.height = '46px'; i.value = value || ''; i.placeholder = ph; i.setAttribute('autocapitalize', 'off'); i.setAttribute('autocorrect', 'off'); i.spellcheck = false; panel.appendChild(i); return i; };
       const url = mk((c.urls || []).join(', '), 'turns:relay.example.com:443?transport=tcp');
       const user = mk(c.username, 'Username');
       const pass = mk(c.credential, 'Password');
+      syncNote(panel, 'Easiest option: make a free account at metered.ca (Open Relay) and paste its API key here instead of the three boxes above. The relay login is then fetched automatically each time you sync. Set the same key on both devices.');
+      const apik = mk(relayApiKey(), 'Open Relay API key (optional)');
       syncBtn(panel, 'Save', () => {
+        const key = apik.value.trim();
+        try { if (key) localStorage.setItem(RELAY_API_KEY, key); else localStorage.removeItem(RELAY_API_KEY); } catch { /* ignore */ }
         const urls = url.value.split(/[\s,]+/).filter(Boolean);
-        if (!urls.length) { toast('Enter at least one relay address'); return; }
+        if (!urls.length && key) { slog('relay API key saved'); toast('Relay key saved'); openSyncMenu(); return; }
+        if (!urls.length) { toast(key ? 'Relay key saved' : 'Enter a relay address or an API key'); if (key) openSyncMenu(); return; }
         if (!urls.every((u) => /^(turns?|stuns?):/i.test(u))) { toast('Addresses must start with turn: or turns:'); return; }
         try { localStorage.setItem(RELAY_KEY, JSON.stringify({ urls, username: user.value.trim(), credential: pass.value })); } catch { /* ignore */ }
         slog('custom relay saved: ' + urls.join(', '));
         toast('Relay saved');
         openSyncMenu();
       }, true);
-      if (relayCustom()) syncBtn(panel, 'Remove my relay', () => { try { localStorage.removeItem(RELAY_KEY); } catch { /* ignore */ } slog('custom relay removed'); toast('Relay removed'); openSyncMenu(); });
+      if (relayCustom() || relayApiKey()) syncBtn(panel, 'Remove my relay', () => { try { localStorage.removeItem(RELAY_KEY); localStorage.removeItem(RELAY_API_KEY); } catch { /* ignore */ } slog('custom relay removed'); toast('Relay removed'); openSyncMenu(); });
       syncBtn(panel, 'Back', () => openSyncMenu());
     });
   }
@@ -5394,24 +5422,28 @@
   }
   function syncMake() {
     const pc = new RTCPeerConnection({ iceServers: syncIce() });
-    const s = { pc, ch: null, status: 'Waiting for the other device...', statusEl: null, open: false, wake: null, timer: null, grace: null, linked: false, relaySeen: false, lastCand: 0, lc: null, rc: null, since: Date.now() };
+    const s = { pc, ch: null, status: 'Waiting for the other device...', statusEl: null, open: false, wake: null, timer: null, grace: null, linked: false, relaySeen: false, lastCand: 0, lc: null, rc: null, since: Date.now(), dnsErr: 0 };
     syncSess = s;
     slog('sync started');
-    pc.addEventListener('iceconnectionstatechange', () => {
-      slog('network state: ' + pc.iceConnectionState);
-      if (syncSess === s && !s.open) setStatus(s, waitText(s));
+    const checkFailed = () => {
+      if (syncSess !== s || s.open) return;
+      setStatus(s, waitText(s));
       clearTimeout(s.grace);
       // the first device has the reply code and every route failed: say so soon instead of leaving you waiting minutes
-      if (pc.iceConnectionState === 'failed' && s.linked && !s.open) s.grace = setTimeout(() => { if (syncSess === s && !s.open) syncReport(failText(s), 'Could not connect'); }, 15000);
-    });
+      if (isFailed(pc) && s.linked) s.grace = setTimeout(() => { if (syncSess === s && !s.open && isFailed(pc)) syncReport(failText(s), 'Could not connect'); }, 8000);
+    };
+    pc.addEventListener('iceconnectionstatechange', () => { slog('network state: ' + pc.iceConnectionState); checkFailed(); });
     let candErrors = 0;
     pc.addEventListener('icecandidate', (e) => {
       if (!e.candidate) return;
       s.lastCand = Date.now();
       if (/ typ relay/.test(e.candidate.candidate) && !s.relaySeen) { s.relaySeen = true; slog('reached a relay server'); }
     });
-    pc.addEventListener('icecandidateerror', (e) => { if (candErrors++ < 8) slog('address server problem: ' + (e.url || '?') + ' ' + (e.errorCode || '') + ' ' + (e.errorText || '')); });
-    pc.addEventListener('connectionstatechange', () => slog('connection: ' + pc.connectionState));
+    pc.addEventListener('icecandidateerror', (e) => {
+      if (/lookup/i.test(e.errorText || '')) s.dnsErr++;
+      if (candErrors++ < 12) slog('address server problem: ' + (e.url || '?') + ' ' + (e.errorCode || '') + ' ' + (e.errorText || ''));
+    });
+    pc.addEventListener('connectionstatechange', () => { slog('connection: ' + pc.connectionState); checkFailed(); });
     pc.addEventListener('icegatheringstatechange', () => slog('gathering addresses: ' + pc.iceGatheringState));
     // a failed state before the channel opens is not final: the other device may simply not have the code yet, and it can still recover
     armConnect(s, 15 * 60 * 1000);
@@ -5426,6 +5458,7 @@
   async function syncHost() {
     try {
       syncPanel((p) => { syncHead(p, 'Sync'); syncNote(p, 'Making a code...'); });
+      await loadKeyRelay();
       const s = syncMake(), pc = s.pc;
       const ch = pc.createDataChannel('oxlsp', { ordered: true });
       await pc.setLocalDescription(await pc.createOffer());
@@ -5473,6 +5506,7 @@
         try {
           const offer = await unpackCode(box.value);
           if (offer.type !== 'offer') throw new Error('That is the reply code. Paste the first code here.');
+          await loadKeyRelay();
           const s = syncMake(), pc = s.pc;
           s.rc = candSummary(offer.sdp);
           slog('other device offered: ' + candText(s.rc));
