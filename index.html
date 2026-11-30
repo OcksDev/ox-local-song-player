@@ -243,6 +243,7 @@
   li.ytrow .ytopen { display: grid; place-items: center; }
   li.ytrow .ytopen .yt { width: 22px; height: 22px; }
   li.ytrow .ytopen svg.dl { width: 22px; height: 22px; fill: var(--accent); }
+  li.ytrow .ytmark svg.chk { width: 22px; height: 22px; fill: var(--muted); }
   .sortbtn.ytdl { padding: 7px 10px; display: grid; place-items: center; }
   .sortbtn.ytdl svg { width: 16px; height: 16px; fill: var(--accent); }
   li.current .title { color: var(--accent); font-weight: 600; }
@@ -862,6 +863,7 @@
       if (!m) return;
       if (m.title) s.title = m.title;
       if (m.artist) s.artist = m.artist;
+      if (m.norm) s.norm = true; // its audio has been volume-normalized
     });
     const st = await dbRun('stats', 'readonly', (s) => s.getAll());
     stats = new Map(st.map((x) => [x.id, x]));
@@ -875,7 +877,7 @@
 
   const savePlaylist = (pl) => dbRun('playlists', 'readwrite', (s) => s.put(pl));
 
-  // A song's own record holds the audio, so title and artist live in the 'meta' store as { id, title, artist }.
+  // A song's own record holds the audio, so title, artist and the 'normalized' flag live in the 'meta' store as { id, title, artist, norm }.
   // Only the keys in patch change; an empty value removes that key, and an empty record is deleted.
   async function saveSongMeta(id, patch) {
     const db = await dbReady;
@@ -887,7 +889,8 @@
         const rec = Object.assign({ id }, g.result || {}, patch);
         if (!rec.title) delete rec.title;
         if (!rec.artist) delete rec.artist;
-        if (rec.title || rec.artist) os.put(rec); else os.delete(id);
+        if (!rec.norm) delete rec.norm;
+        if (rec.title || rec.artist || rec.norm) os.put(rec); else os.delete(id);
       };
       t.oncomplete = () => resolve();
       t.onerror = () => reject(t.error);
@@ -2763,6 +2766,8 @@
       ob.prepend(mkYtIcon(''));
       sheetOpt(panel, 'Full refresh from YouTube', () => { closeSheet(); syncYoutube(pl, { full: true }); });
       sheetOpt(panel, 'Edit YouTube link\u2026', () => { closeSheet(); editYoutubeLink(pl); });
+      const nMarked = (pl.youtube.marked || []).length;
+      if (nMarked) sheetOpt(panel, 'Marked as added (' + nMarked + ')\u2026', () => { closeSheet(); afterSheet(() => openMarkedSheet(pl)); });
     }
     sheetOpt(panel, 'Delete playlist', () => { closeSheet(); deletePlaylist(pl); }, true);
     sheetCancel(panel, 'Cancel');
@@ -2864,6 +2869,222 @@
     }
   }
 
+  // ---------- audio normalization ----------
+  // Done once per song, when it is added or when "Normalize audio of all songs" is used, never while a song plays.
+  // MP3 files only: every frame's "global gain" field is moved by the same number of steps (1.5 dB each), the way MP3Gain
+  // does it. That changes the loudness stored in the file itself without decoding or re-encoding, so the sound quality
+  // and the file size stay exactly the same. The loudness is measured first (EBU R128 / ITU BS.1770 style).
+  const NORM_TARGET_LUFS = -14;          // every song is brought to about this loudness
+  const NORM_STEP_DB = 1.5051499783;     // one global-gain step = 20*log10(2^(1/4))
+  const NORM_PEAK_CEIL = 0.97;           // a song is never made louder than this (full scale = 1)
+  const NORM_MAX_SECONDS = 15 * 60;      // longer files are left alone (decoding them could run out of memory)
+  const MP3_BR1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+  const MP3_BR2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+  const MP3_SR = { 3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000] };
+
+  // Lists the Layer III audio frames of an MP3 as { p, side, sl, crc, mono, v1 } plus its length in seconds.
+  // null when this is not an MP3 that can be adjusted.
+  function mp3Frames(u8) {
+    const n = u8.length;
+    let p = 0;
+    if (n > 10 && u8[0] === 0x49 && u8[1] === 0x44 && u8[2] === 0x33) { // skip the ID3v2 tag
+      p = 10 + (((u8[6] & 0x7f) << 21) | ((u8[7] & 0x7f) << 14) | ((u8[8] & 0x7f) << 7) | (u8[9] & 0x7f)) + ((u8[5] & 0x10) ? 10 : 0);
+    }
+    const frames = [];
+    let ref = null, samples = 0;
+    while (p + 4 <= n) {
+      if (u8[p] !== 0xff || (u8[p + 1] & 0xe0) !== 0xe0) { p++; continue; }
+      const ver = (u8[p + 1] >> 3) & 3, layer = (u8[p + 1] >> 1) & 3;
+      const bri = u8[p + 2] >> 4, sri = (u8[p + 2] >> 2) & 3;
+      if (ver === 1 || layer !== 1 || bri === 0 || bri === 15 || sri === 3) { p++; continue; }
+      const v1 = ver === 3, mono = (u8[p + 3] >> 6) === 3;
+      const hz = MP3_SR[ver][sri];
+      const len = Math.floor((v1 ? 144 : 72) * (v1 ? MP3_BR1 : MP3_BR2)[bri] * 1000 / hz) + ((u8[p + 2] >> 1) & 1);
+      if (p + len > n) break;
+      if (!ref) {
+        // the first frame must be followed by another one, so a stray byte pattern is not taken for audio
+        const nx = p + len;
+        if (nx + 4 <= n && !(u8[nx] === 0xff && (u8[nx + 1] & 0xe0) === 0xe0)) { p++; continue; }
+        ref = { ver, sri, mono };
+      } else if (ver !== ref.ver || sri !== ref.sri || mono !== ref.mono) { p++; continue; }
+      const crc = !(u8[p + 1] & 1);
+      const side = p + 4 + (crc ? 2 : 0);
+      const sl = v1 ? (mono ? 17 : 32) : (mono ? 9 : 17);
+      const tag = String.fromCharCode(u8[side + sl] || 0, u8[side + sl + 1] || 0, u8[side + sl + 2] || 0, u8[side + sl + 3] || 0);
+      const vbri = String.fromCharCode(u8[p + 36] || 0, u8[p + 37] || 0, u8[p + 38] || 0, u8[p + 39] || 0);
+      // the Xing / Info / VBRI frame carries no sound, so it is left untouched
+      if (side + sl <= p + len && tag !== 'Xing' && tag !== 'Info' && vbri !== 'VBRI') frames.push({ p, side, sl, crc, mono, v1 });
+      samples += v1 ? 1152 : 576;
+      p += len;
+    }
+    if (frames.length < 3 || !ref) return null;
+    return { frames, seconds: samples / MP3_SR[ref.ver][ref.sri] };
+  }
+  // bit offset, from the start of the side info, of the 8-bit global_gain of one granule and channel
+  function mp3GainBit(f, gr, ch) {
+    if (f.v1) return 9 + (f.mono ? 5 : 3) + (f.mono ? 1 : 2) * 4 + (gr * (f.mono ? 1 : 2) + ch) * 59 + 21;
+    return 8 + (f.mono ? 1 : 2) + ch * 63 + 21;
+  }
+  function getByteAt(u8, bit) {
+    const i = bit >> 3, s = bit & 7;
+    return s === 0 ? u8[i] : ((u8[i] << s) | (u8[i + 1] >> (8 - s))) & 0xff;
+  }
+  function setByteAt(u8, bit, val) {
+    const i = bit >> 3, s = bit & 7;
+    if (s === 0) { u8[i] = val; return; }
+    const lo = 0xff >> s, hi = (0xff << (8 - s)) & 0xff;
+    u8[i] = (u8[i] & ~lo & 0xff) | (val >> s);
+    u8[i + 1] = (u8[i + 1] & ~hi & 0xff) | ((val << (8 - s)) & 0xff);
+  }
+  // CRC-16 (poly 0x8005, start 0xFFFF) over the last two header bytes and the side info
+  function mp3Crc(u8, f) {
+    let crc = 0xffff;
+    const feed = (b) => {
+      for (let k = 7; k >= 0; k--) {
+        const top = (crc >> 15) & 1;
+        crc = (crc << 1) & 0xffff;
+        if (top ^ ((b >> k) & 1)) crc ^= 0x8005;
+      }
+    };
+    feed(u8[f.p + 2]); feed(u8[f.p + 3]);
+    for (let i = f.side; i < f.side + f.sl; i++) feed(u8[i]);
+    return crc;
+  }
+  // every granule/channel visits: fn(bitPosition) for each global_gain field in the file
+  function mp3EachGain(u8, frames, fn) {
+    for (const f of frames) {
+      const grs = f.v1 ? 2 : 1, chs = f.mono ? 1 : 2;
+      for (let gr = 0; gr < grs; gr++) for (let ch = 0; ch < chs; ch++) fn(f.side * 8 + mp3GainBit(f, gr, ch));
+    }
+  }
+  function mp3ShiftGain(u8, frames, steps) {
+    mp3EachGain(u8, frames, (bit) => {
+      const g = getByteAt(u8, bit);
+      if (g === 0) return; // an empty (silent) granule stays as it is
+      setByteAt(u8, bit, Math.max(1, Math.min(255, g + steps)));
+    });
+    for (const f of frames) {
+      if (!f.crc) continue;
+      const c = mp3Crc(u8, f);
+      u8[f.p + 4] = c >> 8; u8[f.p + 5] = c & 0xff;
+    }
+  }
+
+  // Decodes a copy of the audio and returns its integrated loudness (LUFS) and its loudest sample, or null.
+  async function measureLoudness(arrayBuf) {
+    const Ctx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!Ctx) return null;
+    let ctx;
+    try { ctx = new Ctx(1, 1, 22050); } catch { ctx = new Ctx(1, 1, 44100); }
+    const ab = await new Promise((res, rej) => { const p = ctx.decodeAudioData(arrayBuf, res, rej); if (p && p.catch) p.catch(rej); });
+    const fs = ab.sampleRate, n = ab.length;
+    const sub = Math.max(1, Math.round(fs * 0.1)), nSub = Math.floor(n / sub); // 100 ms pieces; a 400 ms block is 4 of them
+    if (nSub < 4) return null;
+    // K-weighting: a high shelf, then a high-pass (ITU-R BS.1770)
+    const k1 = Math.tan(Math.PI * 1681.974450955533 / fs), q1 = 0.7071752369554196;
+    const vh = Math.pow(10, 3.999843853973347 / 20), vb = Math.pow(vh, 0.4996667741545416);
+    const a01 = 1 + k1 / q1 + k1 * k1;
+    const s1 = { b0: (vh + vb * k1 / q1 + k1 * k1) / a01, b1: 2 * (k1 * k1 - vh) / a01, b2: (vh - vb * k1 / q1 + k1 * k1) / a01, a1: 2 * (k1 * k1 - 1) / a01, a2: (1 - k1 / q1 + k1 * k1) / a01 };
+    const k2 = Math.tan(Math.PI * 38.13547087602444 / fs), q2 = 0.5003270373238773;
+    const a02 = 1 + k2 / q2 + k2 * k2;
+    const s2 = { b0: 1, b1: -2, b2: 1, a1: 2 * (k2 * k2 - 1) / a02, a2: (1 - k2 / q2 + k2 * k2) / a02 };
+    const energy = new Float64Array(nSub);
+    let peak = 0;
+    for (let c = 0; c < ab.numberOfChannels; c++) {
+      const d = ab.getChannelData(c);
+      let x1a = 0, x1b = 0, x2a = 0, x2b = 0; // filter states
+      for (let j = 0; j < nSub; j++) {
+        let acc = 0;
+        for (let i = j * sub, e = i + sub; i < e; i++) {
+          const x = d[i];
+          const ax = x < 0 ? -x : x;
+          if (ax > peak) peak = ax;
+          const y = s1.b0 * x + x1a;
+          x1a = s1.b1 * x - s1.a1 * y + x1b;
+          x1b = s1.b2 * x - s1.a2 * y;
+          const o = s2.b0 * y + x2a;
+          x2a = s2.b1 * y - s2.a1 * o + x2b;
+          x2b = s2.b2 * y - s2.a2 * o;
+          acc += o * o;
+        }
+        energy[j] += acc;
+      }
+      for (let i = nSub * sub; i < n; i++) { const ax = Math.abs(d[i]); if (ax > peak) peak = ax; }
+    }
+    const blocks = [];
+    for (let j = 0; j + 4 <= nSub; j++) blocks.push((energy[j] + energy[j + 1] + energy[j + 2] + energy[j + 3]) / (4 * sub));
+    const lu = (z) => -0.691 + 10 * Math.log10(z);
+    const loud1 = blocks.filter((z) => z > 0 && lu(z) > -70);
+    if (!loud1.length) return { lufs: -Infinity, peak };
+    const rel = lu(loud1.reduce((a, z) => a + z, 0) / loud1.length) - 10;
+    const loud2 = loud1.filter((z) => lu(z) > rel);
+    if (!loud2.length) return { lufs: -Infinity, peak };
+    return { lufs: lu(loud2.reduce((a, z) => a + z, 0) / loud2.length), peak };
+  }
+
+  // Works out and applies the volume change for one song file.
+  // status: 'done' (blob = the adjusted file), 'same' (already at the right level), 'silent',
+  //         'unsupported' (not an MP3), 'long', 'failed'
+  async function normalizeBlob(blob) {
+    const buf = await blob.arrayBuffer();
+    const u8 = new Uint8Array(buf);
+    const info = mp3Frames(u8);
+    if (!info) return { status: 'unsupported' };
+    if (info.seconds > NORM_MAX_SECONDS) return { status: 'long' };
+    const m = await measureLoudness(buf.slice(0));
+    if (!m) return { status: 'failed' };
+    if (!isFinite(m.lufs) || m.peak <= 0) return { status: 'silent' };
+    let steps = Math.round((NORM_TARGET_LUFS - m.lufs) / NORM_STEP_DB);
+    const room = 20 * Math.log10(NORM_PEAK_CEIL / m.peak); // how much louder it may get before clipping
+    while (steps > 0 && steps * NORM_STEP_DB > room) steps--;
+    let lo = 256, hi = 0;
+    mp3EachGain(u8, info.frames, (bit) => { const g = getByteAt(u8, bit); if (g > 0) { if (g < lo) lo = g; if (g > hi) hi = g; } });
+    if (hi === 0) return { status: 'silent' };
+    steps = Math.max(1 - lo, Math.min(255 - hi, steps));
+    if (steps === 0) return { status: 'same' };
+    mp3ShiftGain(u8, info.frames, steps);
+    const out = new Blob([u8], { type: blob.type || 'audio/mpeg' });
+    if (out.size !== blob.size) return { status: 'failed' };
+    return { status: 'done', blob: out, steps };
+  }
+
+  let normBusy = false;
+  async function normalizeAllSongs() {
+    if (normBusy || ioBusy) { toast('Please wait, still working...'); return; }
+    const todo = songs.filter((s) => !s.norm);
+    if (!songs.length) { toast('No songs to normalize yet'); return; }
+    if (!todo.length) { toast('Every song is already normalized'); return; }
+    if (!confirm('Normalize the audio of ' + plural(todo.length, 'song') + '? Each MP3 file gets a permanent, lossless volume adjustment so all songs play at a similar loudness. Other formats are skipped. This can take a while.')) return;
+    normBusy = true;
+    let changed = 0, fine = 0, skipped = 0, failed = 0;
+    try {
+      for (let i = 0; i < todo.length; i++) {
+        toast('Normalizing song ' + (i + 1) + ' of ' + todo.length + '...', { progress: true });
+        const s = todo[i];
+        try {
+          const r = await normalizeBlob(s.blob);
+          if (r.status === 'unsupported' || r.status === 'long') { skipped++; continue; }
+          if (r.status === 'failed') { failed++; continue; }
+          if (!songById(s.id)) continue; // deleted meanwhile
+          if (r.status === 'done') {
+            await dbRun('songs', 'readwrite', (st) => st.put(songRecord(s, r.blob)));
+            changed++;
+          } else fine++;
+          await saveSongMeta(s.id, { norm: true });
+        } catch { failed++; }
+        await new Promise((res) => setTimeout(res, 0)); // let the screen breathe
+      }
+    } finally {
+      normBusy = false;
+      await loadAll();
+    }
+    let msg = 'Normalized ' + plural(changed, 'song');
+    if (fine) msg += ', ' + fine + ' already at the right level';
+    if (skipped) msg += ', ' + skipped + ' skipped (not MP3 or too long)';
+    if (failed) msg += ', ' + failed + ' failed';
+    toast(msg);
+  }
+
   function sheetOpt(panel, text, fn, danger) {
     const b = document.createElement('button');
     b.type = 'button';
@@ -2893,7 +3114,7 @@
     panel.appendChild(h);
     sheetOpt(panel, 'Wrapped: your last year', () => { closeSheet(); afterSheet(openWrapped); });
     sheetOpt(panel, sleep ? 'Sleep timer (on)\u2026' : 'Sleep timer\u2026', () => { closeSheet(); afterSheet(openSleepMenu); });
-    sheetOpt(panel, 'Read artists from song files', () => { closeSheet(); readArtistsFromFiles(); });
+    sheetOpt(panel, 'Normalize audio of all songs', () => { closeSheet(); normalizeAllSongs(); });
     sheetOpt(panel, 'Export library & playlists', () => { closeSheet(); exportLibrary(); });
     sheetOpt(panel, 'Import library & playlists', () => {
       closeSheet();
@@ -3067,16 +3288,6 @@
     return { found, checked: todo.length };
   }
   let artistScanBusy = false;
-  async function readArtistsFromFiles() {
-    if (artistScanBusy) { toast('Please wait, still working...'); return; }
-    if (!songs.length) { toast('No songs yet'); return; }
-    artistScanBusy = true;
-    try {
-      toast('Reading artists...', { progress: true });
-      const r = await scanArtists((i, n) => { if (i % 10 === 0 || i === n) toast('Reading artist ' + i + ' of ' + n + '...', { progress: true }); });
-      toast(r.found ? 'Found artists for ' + plural(r.found, 'song') : r.checked ? 'No artist names found in your song files' : 'Every song already has an artist');
-    } catch { toast('Could not read the artists'); } finally { artistScanBusy = false; }
-  }
   // One time only, when this version first opens a library that already has songs.
   async function autoScanArtists() {
     let done = false;
@@ -3771,7 +3982,7 @@
         songs: good.map((s) => {
           const st = statOf(s.id);
           return {
-            id: s.id, name: s.name, title: s.title || null, artist: s.artist || undefined, type: s.type || s.blob.type || 'audio/mpeg', size: s.blob.size, added: s.added || null,
+            id: s.id, name: s.name, title: s.title || null, artist: s.artist || undefined, norm: s.norm ? 1 : undefined, type: s.type || s.blob.type || 'audio/mpeg', size: s.blob.size, added: s.added || null,
             plays: st.plays || 0, skips: st.skips || 0, lastPlayed: st.lastPlayed || null, firstPlayed: st.firstPlayed || null, dur: st.dur || null,
             listenTime: Math.round(timeOf(s.id)) || 0,
             hist: st.hist && st.hist.length ? st.hist : undefined, shist: st.shist && st.shist.length ? st.shist : undefined
@@ -3889,7 +4100,7 @@
           const id = await dbRun('songs', 'readwrite', (st) => st.add({ name: m.name, size: m.size, type, blob, added: m.added || Date.now() }));
           // the backup's artist, or (for backups made before artists existed) the one inside the audio file
           const art = cleanArtist(m.artist) || await readArtistTag(blob, m.name);
-          if (m.title || art) await saveSongMeta(id, { title: m.title || undefined, artist: art || undefined });
+          if (m.title || art || m.norm) await saveSongMeta(id, { title: m.title || undefined, artist: art || undefined, norm: m.norm ? true : undefined });
           await mergeStat(id, m);
           idMap.set(m.id, id);
           known.push({ id, name: m.name, size: m.size });
@@ -3924,9 +4135,18 @@
           // video list when that list is newer than its own
           const ytNewer = impYt && existing.youtube && existing.youtube.id === impYt.id && impYt.videos
             && (!existing.youtube.videos || (impYt.synced || 0) > (existing.youtube.synced || 0));
+          const prevMarked = (impYt && existing.youtube && existing.youtube.id === impYt.id) ? (existing.youtube.marked || []) : [];
           if (impYt && (!existing.youtube || ytNewer)) {
             existing.youtube = impYt;
             if (!fresh.length) await savePlaylist(existing); // otherwise it is saved with the new songs below
+          }
+          if (impYt && existing.youtube && existing.youtube.id === impYt.id) {
+            // videos marked as added on either side stay marked
+            const union = [...new Set([...(existing.youtube.marked || []), ...prevMarked, ...(impYt.marked || [])])];
+            if (union.length !== (existing.youtube.marked || []).length) {
+              existing.youtube.marked = union;
+              if (!fresh.length) await savePlaylist(existing);
+            }
           }
           if (fresh.length) {
             existing.songIds = [...existing.songIds, ...fresh];
@@ -4023,6 +4243,10 @@
     if (typeof y.author === 'string' && y.author) out.author = y.author.slice(0, 200);
     if (typeof y.synced === 'number' && y.synced > 0) out.synced = y.synced;
     if (typeof y.total === 'number' && y.total > 0) out.total = y.total; // size of the playlist at the last refresh, used to check quick refreshes
+    if (Array.isArray(y.marked)) { // videos marked by hand as already added
+      const mk = [...new Set(y.marked.filter((id) => typeof id === 'string' && /^[A-Za-z0-9_-]{6,20}$/.test(id)))].slice(0, 5000);
+      if (mk.length) out.marked = mk;
+    }
     if (Array.isArray(y.videos)) {
       out.videos = y.videos
         .filter((v) => v && typeof v.id === 'string' && /^[A-Za-z0-9_-]{6,20}$/.test(v.id))
@@ -4633,8 +4857,44 @@
     art.addEventListener('click', open);
     const ob = mkBtn('act more ytopen', '', 'Download ' + v.title, () => downloadYtVideos(pl, [v]));
     ob.innerHTML = DL_ICON;
-    li.append(art, pick, ob);
+    const mb = mkBtn('act more ytopen ytmark', '', 'Mark ' + v.title + ' as added', () => markYtAdded(pl, v));
+    mb.innerHTML = CHECK_ICON;
+    li.append(art, pick, mb, ob);
     return li;
+  }
+  const CHECK_ICON = '<svg class="chk" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>';
+  // "I already have this song": the video stops showing as only on YouTube. Kept per playlist and saved in backups.
+  async function markYtAdded(pl, v) {
+    const cur = playlists.find((p) => p.id === pl.id) || pl;
+    if (!cur.youtube) return;
+    cur.youtube.marked = [...new Set([...(cur.youtube.marked || []), v.id])];
+    await savePlaylist(cur);
+    render();
+    toast('Marked as added. Undo it from the playlist menu under "Marked as added".');
+  }
+  async function unmarkYtAdded(pl, ids) {
+    const cur = playlists.find((p) => p.id === pl.id) || pl;
+    if (!cur.youtube) return;
+    const left = (cur.youtube.marked || []).filter((x) => !ids.includes(x));
+    if (left.length) cur.youtube.marked = left; else delete cur.youtube.marked;
+    await savePlaylist(cur);
+    render();
+    toast(ids.length === 1 ? 'It shows as only on YouTube again' : 'They show as only on YouTube again');
+  }
+  function openMarkedSheet(pl) {
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'Marked as added';
+    panel.appendChild(h);
+    const all = (pl.youtube && pl.youtube.marked) || [];
+    const titles = new Map(((pl.youtube && pl.youtube.videos) || []).map((v) => [v.id, v.title]));
+    all.filter((id) => titles.has(id)).slice(0, 40).forEach((id) => {
+      sheetOpt(panel, 'Show again: ' + titles.get(id), () => { closeSheet(); unmarkYtAdded(pl, [id]); });
+    });
+    if (all.length) sheetOpt(panel, 'Show all again (' + all.length + ')', () => { closeSheet(); unmarkYtAdded(pl, all.slice()); });
+    sheetCancel(panel, 'Done');
+    showSheet();
   }
   // videos with no matching song in this playlist
   // A video also counts as covered when a song already in this playlist matches it, even if the last refresh
@@ -4642,10 +4902,11 @@
   const ytCovered = new Map();
   const ytMissing = (pl) => {
     if (!pl.youtube || !Array.isArray(pl.youtube.videos)) return [];
-    const vids = pl.youtube.videos.filter((v) => v.sid == null || !songById(v.sid));
+    const marked = new Set(pl.youtube.marked || []); // videos you marked as added by hand never show as YouTube-only
+    const vids = pl.youtube.videos.filter((v) => !marked.has(v.id) && (v.sid == null || !songById(v.sid)));
     if (!vids.length) return [];
     const own = validIds(pl);
-    const key = own.map((id) => id + ':' + songTitle(songById(id))).join('\n') + '|' + vids.length + ':' + (pl.youtube.synced || 0);
+    const key = own.map((id) => id + ':' + songTitle(songById(id))).join('\n') + '|' + vids.length + ':' + (pl.youtube.synced || 0) + ':' + (pl.youtube.marked || []).join(',');
     let c = ytCovered.get(pl.id);
     if (!c || c.key !== key) {
       const match = makeMatcher(own);
@@ -5550,17 +5811,28 @@
   async function addFiles(files, opts = {}) {
     let added = 0, skipped = 0, failed = 0;
     const ids = [], okFiles = [];
+    let notNorm = 0, k = 0;
     const targetId = 'targetId' in opts ? opts.targetId : ((tab === 'playlists' && openPl !== null) ? openPl : null);
     for (const f of files) {
+      k++;
       const dup = songs.find((x) => x.name === f.name && x.size === f.size);
       if (dup) { skipped++; ids.push(dup.id); okFiles.push(f); continue; }
+      if (!opts.quiet) toast('Adding song ' + k + ' of ' + files.length + '...', { progress: true });
       const ext = (f.name.split('.').pop() || '').toLowerCase();
       const type = MIME[ext] || f.type || 'audio/mpeg';
       try {
-        const blob = await ownedBlob(f, type); // the song's own copy of the bytes, not a link to the picked file
+        let blob = await ownedBlob(f, type); // the song's own copy of the bytes, not a link to the picked file
+        // fix the volume once, right here, before the song is stored (MP3 only; anything else is stored as it is)
+        let normed = false;
+        try {
+          const r = await normalizeBlob(blob);
+          if (r.blob && r.blob.size === blob.size) blob = r.blob;
+          normed = r.status === 'done' || r.status === 'same' || r.status === 'silent';
+        } catch { /* store the song unchanged */ }
+        if (!normed) notNorm++;
         const id = await dbRun('songs', 'readwrite', (st) => st.add({ name: f.name, size: f.size, type, blob, added: Date.now() }));
         const art = await readArtistTag(blob, f.name); // the artist written inside the file, else the one in the file name
-        if (art) { try { await saveSongMeta(id, { artist: art }); } catch { /* ignore */ } }
+        if (art || normed) { try { await saveSongMeta(id, { artist: art || undefined, norm: normed || undefined }); } catch { /* ignore */ } }
         ids.push(id);
         okFiles.push(f);
         added++;
@@ -5586,6 +5858,7 @@
       if (skipped) msg += ', ' + skipped + ' already there';
     }
     if (failed) msg += ', ' + failed + ' failed (storage full?)';
+    if (notNorm) msg += ', ' + notNorm + ' not volume-normalized (not MP3)';
     if (!opts.quiet) toast(msg);
     return { ids, okFiles };
   }
