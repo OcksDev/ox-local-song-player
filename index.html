@@ -335,6 +335,8 @@
   .controls .play svg { width: 26px; height: 26px; }
   .storage { text-align: center; font-size: 11px; color: var(--muted); padding: 18px 0 4px; min-height: 14px; }
   .hidden, #sheet.hidden { display: none !important; }
+  /* the boxes that show or take a sync code */
+  .synccode { display: block; width: 100%; min-height: 88px; resize: none; margin: 6px 0 12px; padding: 10px; border-radius: 12px; border: 1px solid rgba(var(--accent-rgb), .35); background: var(--panel-2); color: var(--text); font: 16px ui-monospace, Menlo, Consolas, monospace; word-break: break-all; user-select: text; -webkit-user-select: text; touch-action: auto; }
   #toast {
     position: fixed; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 70px); z-index: 30;
     transform: translateX(-50%); background: var(--panel-2); color: var(--text);
@@ -998,7 +1000,8 @@
     render();
   }
 
-  const savePlaylist = (pl) => dbRun('playlists', 'readwrite', (s) => s.put(pl));
+  // pl.mod = when it last changed on this device; sync uses it to decide which device's version of a playlist is newer
+  const savePlaylist = (pl) => { pl.mod = Date.now(); return dbRun('playlists', 'readwrite', (s) => s.put(pl)); };
 
   // A song's own record holds the audio, so title, artist and the 'normalized' flag live in the 'meta' store as { id, title, artist, norm }.
   // Only the keys in patch change; an empty value removes that key, and an empty record is deleted.
@@ -1013,7 +1016,8 @@
         if (!rec.title) delete rec.title;
         if (!rec.artist) delete rec.artist;
         if (!rec.norm) delete rec.norm;
-        if (rec.title || rec.artist || rec.norm) os.put(rec); else os.delete(id);
+        if (patch.title !== undefined || patch.artist !== undefined) rec.mt = Date.now(); // when a name last changed here (sync: newest wins)
+        if (rec.title || rec.artist || rec.norm || rec.mt) os.put(rec); else os.delete(id);
       };
       t.oncomplete = () => resolve();
       t.onerror = () => reject(t.error);
@@ -1589,6 +1593,7 @@
     }
     queue = queue.filter((id) => !set.has(id));
     rebuildOrder();
+    await tombSongs(ids.map(songById));
     for (const id of ids) {
       await dbRun('songs', 'readwrite', (st) => st.delete(id));
       try { await dbRun('meta', 'readwrite', (st) => st.delete(id)); } catch { /* ignore */ }
@@ -2952,8 +2957,10 @@
   });
 
   async function storeCover(plId, dataUrl) {
-    await dbRun('covers', 'readwrite', (s) => s.put({ id: plId, dataUrl }));
+    await dbRun('covers', 'readwrite', (s) => s.put({ id: plId, dataUrl, t: Date.now() }));
     covers.set(plId, dataUrl);
+    const owner = playlists.find((p) => p.id === plId);
+    if (owner) { try { await savePlaylist(owner); } catch { /* ignore */ } } // a new cover counts as a change of the playlist
   }
 
   async function setCover(pl, file) {
@@ -2971,6 +2978,7 @@
   async function removeCover(pl) {
     await dbRun('covers', 'readwrite', (s) => s.delete(pl.id));
     covers.delete(pl.id);
+    try { await savePlaylist(pl); } catch { /* ignore */ }
     if (queuePlId === pl.id) refreshSessionMeta();
     render();
     toast('Cover removed');
@@ -3463,6 +3471,7 @@
       }
       queue = queue.filter((id) => !set.has(id));
       rebuildOrder();
+      await tombSongs(ids.map(songById));
       for (const id of ids) {
         await dbRun('songs', 'readwrite', (st) => st.delete(id));
         try { await dbRun('meta', 'readwrite', (st) => st.delete(id)); } catch { /* ignore */ }
@@ -3514,6 +3523,7 @@
       if (ioBusy) { toast('Please wait, still working...'); return; }
       $('#importInput').click();
     });
+    sheetOpt(panel, 'Sync with another device\u2026', () => { closeSheet(); afterSheet(openSyncMenu); });
     sheetOpt(panel, 'Settings\u2026', () => { closeSheet(); afterSheet(openSettingsMenu); });
     sheetCancel(panel, 'Cancel');
     showSheet();
@@ -4644,6 +4654,663 @@
     }
   }
 
+  // ---------- sync between devices ----------
+  // Two devices connect straight to each other (WebRTC) after a short code is copied from one to the other.
+  // Nothing goes through a server and nothing is uploaded. Only what one device lacks travels, song by song, so the first
+  // sync of a huge library takes a while and every later one only moves what changed (and can simply be run again if it breaks).
+  // How things are matched and merged:
+  //  - songs: by name + size (the same test the importer uses). Missing ones are copied, deleted ones are deleted.
+  //  - titles / artists and playlists: the most recent change wins (meta.mt, playlist.mod). Playlists are matched by a hidden id (uid).
+  //  - listening stats: merged, never lost (same rules as importing a backup).
+  //  - deletes: remembered as "tombstones" in the meta store (id 'tombs'), so a delete on one device reaches the other.
+  const SYNC_V = 1;
+  const SYNC_ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
+  const SYNC_WINDOW = 3;                 // songs on the way before waiting for the other side to confirm
+  const TOMB_KEEP = 365 * 86400000;
+  const songKey = (s) => s.name + '|' + s.size;
+  const keyName = (k) => k.slice(0, k.lastIndexOf('|'));
+  const keySize = (k) => Number(k.slice(k.lastIndexOf('|') + 1)) || 0;
+  const newUid = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
+  const rawPutPlaylist = (p) => dbRun('playlists', 'readwrite', (s) => s.put(p)); // unlike savePlaylist, keeps pl.mod as it is
+  const fmtBig = (b) => (b >= 1073741824 ? (b / 1073741824).toFixed(2) + ' GB' : (b / 1048576).toFixed(1) + ' MB');
+
+  // ----- tombstones -----
+  async function tombRead() {
+    let r = null;
+    try { r = await dbRun('meta', 'readonly', (s) => s.get('tombs')); } catch { /* ignore */ }
+    r = r && typeof r === 'object' ? r : { id: 'tombs' };
+    r.songs = r.songs || {}; r.pls = r.pls || {};
+    return r;
+  }
+  async function tombSave(r) {
+    const cut = Date.now() - TOMB_KEEP;
+    for (const k of Object.keys(r.songs)) if (r.songs[k] < cut) delete r.songs[k];
+    for (const k of Object.keys(r.pls)) if (r.pls[k].t < cut) delete r.pls[k];
+    await dbRun('meta', 'readwrite', (s) => s.put(r));
+  }
+  async function tombSongs(list) {
+    try {
+      list = list.filter(Boolean);
+      if (!list.length) return;
+      const r = await tombRead(), t = Date.now();
+      list.forEach((s) => { r.songs[songKey(s)] = t; });
+      await tombSave(r);
+    } catch { /* ignore */ }
+  }
+  async function tombPlaylist(pl) {
+    try {
+      const rec = await dbRun('playlists', 'readonly', (s) => s.get(pl.id));
+      if (!rec || !rec.uid) return; // never seen by another device, nothing to tell
+      const r = await tombRead();
+      r.pls[rec.uid] = { t: Date.now(), name: rec.name };
+      await tombSave(r);
+    } catch { /* ignore */ }
+  }
+  const putMetaRaw = (id, o) => dbRun('meta', 'readwrite', (os) => {
+    const rec = { id };
+    if (o.title) rec.title = o.title;
+    if (o.artist) rec.artist = o.artist;
+    if (o.norm) rec.norm = true;
+    if (o.mt) rec.mt = o.mt;
+    return (rec.title || rec.artist || rec.norm || rec.mt) ? os.put(rec) : os.delete(id);
+  });
+
+  function stopPlaybackOf(set) {
+    if (set.has(curId)) {
+      userPaused = false; onSilence = false; advanceToken++; clearTimeout(silenceTimer);
+      audio.pause(); audio.removeAttribute('src'); audio.load();
+      if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = null; }
+      curId = null;
+      $('#now').textContent = 'Nothing playing...';
+      resetSeek();
+    }
+    queue = queue.filter((id) => !set.has(id));
+    rebuildOrder();
+  }
+
+  // everything about this device's library that the other device needs to compare (no audio)
+  async function syncSnapshot() {
+    flushTime();
+    const [songRecs, metas, pls, covs] = await Promise.all([
+      dbRun('songs', 'readonly', (s) => s.getAll()), dbRun('meta', 'readonly', (s) => s.getAll()),
+      dbRun('playlists', 'readonly', (s) => s.getAll()), dbRun('covers', 'readonly', (s) => s.getAll())
+    ]);
+    const metaById = new Map(metas.map((m) => [m.id, m]));
+    const tombs = await tombRead();
+    const idToKey = new Map(), keyToRec = new Map();
+    for (const s of songRecs) { const k = songKey(s); idToKey.set(s.id, k); if (!keyToRec.has(k)) keyToRec.set(k, s); }
+    const coverOf = new Map(covs.map((c) => [c.id, c.dataUrl]));
+    // every playlist gets a hidden id the first time, so two devices can tell which playlist is which
+    for (const p of pls) {
+      if (p.uid) continue;
+      p.uid = newUid();
+      await rawPutPlaylist(p);
+      const mem = playlists.find((x) => x.id === p.id);
+      if (mem) mem.uid = p.uid;
+    }
+    const man = { songs: [], playlists: [], tombs: { songs: tombs.songs, pls: tombs.pls }, profile: { n: profileName || '', pic: profilePic ? 1 : 0 } };
+    for (const [k, s] of keyToRec) {
+      const m = metaById.get(s.id) || {};
+      const st = stats.get(s.id);
+      const e = { k, a: s.added || 0 };
+      if (m.title) e.t = m.title;
+      if (m.artist) e.r = m.artist;
+      if (m.mt) e.mt = m.mt;
+      if (m.norm) e.n = 1;
+      e.y = s.type || (s.blob && s.blob.type) || 'audio/mpeg';
+      if (st) e.st = { p: st.plays || 0, s: st.skips || 0, l: st.lastPlayed || 0, f: st.firstPlayed || 0, d: st.dur || 0, tm: Math.round(st.time || 0), h: st.hist, sh: st.shist };
+      man.songs.push(e);
+    }
+    const uidToId = new Map();
+    for (const p of pls) {
+      const ks = [], at = [];
+      const am = p.addedAt && typeof p.addedAt === 'object' ? p.addedAt : {};
+      for (const id of p.songIds || []) { const k = idToKey.get(id); if (!k) continue; ks.push(k); at.push(am[id] || 0); }
+      uidToId.set(p.uid, p.id);
+      man.playlists.push({ u: p.uid, n: p.name, mod: p.mod || 0, c: p.createdAt || 0, so: p.sort || 'manual', sd: p.sortSeed || 0, ks, at, yt: cleanYt(p.youtube, (sid) => idToKey.get(sid)), cv: coverOf.has(p.id) ? 1 : 0 });
+    }
+    return { man, keyToRec, coverOf, uidToId, tombs, localSongCount: keyToRec.size };
+  }
+
+  // One sync over an open data channel. Resolves with a summary line, rejects when the connection breaks.
+  function syncSession(pc, ch, hooks) {
+    return new Promise((resolve, reject) => {
+      let dead = false, snap = null, rem = null;
+      let lock = Promise.resolve(), chain = Promise.resolve();
+      const partial = {};
+      const exclusive = (fn) => { const r = lock.then(fn); lock = r.catch(() => {}); return r; };
+      const fail = (e) => { if (dead) return; dead = true; reject(e instanceof Error ? e : new Error(String(e))); };
+      const open = () => ch.readyState === 'open';
+      const waitLow = () => new Promise((res) => {
+        const t = setTimeout(res, 1000);
+        const done = () => { clearTimeout(t); res(); };
+        ch.addEventListener('bufferedamountlow', done, { once: true });
+        ch.addEventListener('close', done, { once: true });
+      });
+      const gate = async () => {
+        if (!open()) throw new Error('Connection closed');
+        while (ch.bufferedAmount > 8 * 1048576) { await waitLow(); if (!open()) throw new Error('Connection closed'); }
+      };
+      const rawJson = async (obj) => {
+        const s = JSON.stringify(obj), N = 12000;
+        if (s.length <= N) { await gate(); ch.send(s); return; }
+        const id = Math.random().toString(36).slice(2, 8), n = Math.ceil(s.length / N);
+        for (let i = 0; i < n; i++) { await gate(); ch.send(JSON.stringify({ c: id, i, n, d: s.slice(i * N, (i + 1) * N) })); }
+      };
+      const send = (obj) => exclusive(() => rawJson(obj));
+      // how big one audio frame may be: 64 KB, or less if the connection says so
+      const frame = () => Math.max(16384, Math.min(65536, (pc.sctp && pc.sctp.maxMessageSize) || 65536));
+
+      // ----- progress -----
+      let need = [], needBytes = 0, recvBytes = 0, got = 0, serveCount = 0, serveBytes = 0, sentBytes = 0, sentCount = 0, lastPaint = 0;
+      const paint = (force) => {
+        const now = Date.now();
+        if (!force && now - lastPaint < 150) return;
+        lastPaint = now;
+        const total = needBytes + serveBytes, done = recvBytes + sentBytes, parts = [];
+        if (need.length) parts.push('receiving ' + Math.min(got + 1, need.length) + ' of ' + need.length);
+        if (serveCount) parts.push('sending ' + Math.min(sentCount + 1, serveCount) + ' of ' + serveCount);
+        ioProg('Syncing: ' + (parts.join(', ') || 'working') + (total ? ' (' + fmtBig(done) + ' of ' + fmtBig(total) + ')' : ''), total ? Math.min(0.96, done / total) : 0.5);
+      };
+
+      // ----- sending songs the other side asked for -----
+      let acked = 0, ackWake = null;
+      const sendSong = (k) => exclusive(async () => {
+        const s = snap.keyToRec.get(k);
+        let ok = !!s && s.blob && s.blob.size === s.size;
+        if (ok) ok = (await songBlobState(s)) === 'ok';
+        if (!ok) { await rawJson({ t: 'skip', k }); return; }
+        await rawJson({ t: 'file', k, size: s.blob.size, type: s.type || s.blob.type || 'audio/mpeg' });
+        const step = frame();
+        for (let o = 0; o < s.blob.size; o += step) {
+          const buf = await s.blob.slice(o, o + step).arrayBuffer();
+          await gate();
+          ch.send(buf);
+          sentBytes += buf.byteLength;
+          paint();
+        }
+      });
+      const serve = async (keys) => {
+        for (let i = 0; i < keys.length && !dead; i++) {
+          while (i - acked >= SYNC_WINDOW && !dead) await new Promise((r) => { ackWake = r; setTimeout(r, 2000); });
+          await sendSong(keys[i]);
+          sentCount++;
+          paint(true);
+        }
+      };
+
+      // ----- receiving songs -----
+      const sum = { added: 0, sent: 0, deleted: 0, failed: 0, playlists: 0, covers: 0 };
+      let cur = null, skipped = 0, phase2Started = false, finished = false, peerDone = false, covWait = null;
+      const remSong = new Map();
+      const keyToId = new Map();
+      const commit = async (c) => {
+        try {
+          const blob = new Blob(c.parts, { type: c.type }); // copied into memory first, so the stored blob owns its bytes (see ownedBlob)
+          if (blob.size !== c.size || c.size !== keySize(c.k)) throw new Error('size');
+          const r = remSong.get(c.k) || {};
+          const id = await dbRun('songs', 'readwrite', (st) => st.add({ name: keyName(c.k), size: c.size, type: c.type, blob, added: r.a || Date.now() }));
+          keyToId.set(c.k, id);
+          await putMetaRaw(id, { title: r.t ? String(r.t).slice(0, 300) : '', artist: cleanArtist(r.r), norm: r.n, mt: r.mt });
+          sum.added++;
+        } catch { sum.failed++; }
+        c.parts = null;
+        got++;
+        await send({ t: 'ack', n: got + skipped });
+        paint(true);
+        await maybePhase2();
+      };
+      const maybePhase2 = async () => {
+        if (phase2Started || got + skipped < need.length) return;
+        phase2Started = true;
+        await phase2();
+      };
+
+      // ----- once all songs are here: apply deletes, titles, stats, playlists, covers -----
+      const phase2 = async () => {
+        ioProg('Syncing: updating your library', 0.97);
+        const fresh = await dbRun('songs', 'readonly', (s) => s.getAll());
+        const keyToIds = new Map();
+        for (const s of fresh) { const k = songKey(s); if (!keyToIds.has(k)) keyToIds.set(k, []); keyToIds.get(k).push(s.id); }
+        const remT = rem.tombs || { songs: {}, pls: {} };
+        let acceptTombs = true;
+
+        // 1. songs the other device deleted
+        const del = fresh.filter((s) => { const t = remT.songs[songKey(s)]; return t && t > (s.added || 0); });
+        if (del.length) {
+          let go = true;
+          if (del.length >= 10) go = confirm('The other device deleted ' + plural(del.length, 'song') + '. Delete ' + (del.length === 1 ? 'it' : 'them') + ' here too?\n\nChoose Cancel to keep them on this device.');
+          if (go) {
+            const set = new Set(del.map((s) => s.id));
+            stopPlaybackOf(set);
+            for (const id of set) {
+              await dbRun('songs', 'readwrite', (st) => st.delete(id));
+              try { await dbRun('meta', 'readwrite', (st) => st.delete(id)); } catch { /* ignore */ }
+              try { await dbRun('stats', 'readwrite', (st) => st.delete(id)); } catch { /* ignore */ }
+              stats.delete(id);
+            }
+            del.forEach((s) => { const a = keyToIds.get(songKey(s)); if (a) { const left = a.filter((x) => !set.has(x)); if (left.length) keyToIds.set(songKey(s), left); else keyToIds.delete(songKey(s)); } });
+            sum.deleted = set.size;
+          } else acceptTombs = false;
+        }
+        const alive = new Set(); keyToIds.forEach((a) => a.forEach((x) => alive.add(x)));
+
+        // 2. titles, artists and listening stats
+        const metas = await dbRun('meta', 'readonly', (s) => s.getAll());
+        const metaById = new Map(metas.map((m) => [m.id, m]));
+        for (const s of rem.songs) {
+          const id = (keyToIds.get(s.k) || [])[0];
+          if (id == null) continue;
+          if (!keyToId.has(s.k)) { // songs that were just copied already got their title; the rest are compared
+            const lm = metaById.get(id) || {}, rmt = s.mt || 0, lmt = lm.mt || 0;
+            let title = lm.title, artist = lm.artist, mt = lmt;
+            if (rmt > lmt) { title = s.t ? String(s.t).slice(0, 300) : ''; artist = cleanArtist(s.r); mt = rmt; }
+            else if (rmt === lmt) { if (!title && s.t) title = String(s.t).slice(0, 300); if (!artist && s.r) artist = cleanArtist(s.r); }
+            if (title !== lm.title || artist !== lm.artist || mt !== lmt) { try { await putMetaRaw(id, { title, artist, norm: lm.norm, mt }); } catch { /* ignore */ } }
+          }
+          const st = s.st;
+          if (st) {
+            const c = stats.get(id);
+            const sig = (p, sk, l, f, tm, d, h, sh) => [p, sk, l, f, tm, d, h ? h.length : 0, h && h.length ? h[0] + ':' + h[h.length - 1] : '', sh ? sh.length : 0, sh && sh.length ? sh[0] + ':' + sh[sh.length - 1] : ''].join('|');
+            if (!c || sig(st.p, st.s, st.l, st.f, st.tm, st.d, st.h, st.sh) !== sig(c.plays || 0, c.skips || 0, c.lastPlayed || 0, c.firstPlayed || 0, Math.round(c.time || 0), c.dur || 0, c.hist, c.shist)) {
+              try { await mergeStat(id, { plays: st.p, skips: st.s, lastPlayed: st.l, firstPlayed: st.f, dur: st.d, listenTime: st.tm, hist: st.h, shist: st.sh }); } catch { /* ignore */ }
+            }
+          }
+        }
+
+        // 3. playlists the other device deleted, then the playlists themselves
+        let pls = await dbRun('playlists', 'readonly', (s) => s.getAll());
+        const dirty = new Set();
+        for (const p of pls) { // songs that are gone leave the playlists (without counting as an edit)
+          const keep = (p.songIds || []).filter((id) => alive.has(id));
+          if (keep.length !== (p.songIds || []).length) { const am = addedMap(p); p.songIds = keep; Object.keys(am).forEach((id) => { if (!alive.has(Number(id))) delete am[id]; }); dirty.add(p); }
+        }
+        if (acceptTombs) {
+          for (const [u, o] of Object.entries(remT.pls || {})) {
+            const L = pls.find((p) => p.uid === u);
+            if (L && o.t > (L.mod || L.createdAt || 0)) {
+              await dbRun('playlists', 'readwrite', (s) => s.delete(L.id));
+              try { await dbRun('covers', 'readwrite', (s) => s.delete(L.id)); } catch { /* ignore */ }
+              if (queuePlId === L.id) queuePlId = null;
+              if (openPl === L.id) openPl = null;
+              pls = pls.filter((p) => p !== L); dirty.delete(L); sum.playlists++;
+            }
+          }
+        }
+        const remUids = new Set(rem.playlists.map((p) => p.u));
+        const idsOf = (k) => (keyToIds.get(k) || [])[0];
+        const mapIds = (R) => { const ids = [], at = {}; R.ks.forEach((k, i) => { const id = idsOf(k); if (id == null) return; ids.push(id); if (R.at && R.at[i] > 0) at[id] = R.at[i]; }); return { ids, at }; };
+        const mapYt = (R) => (R.yt ? cleanYt(R.yt, (k) => idsOf(k)) : null);
+        const wantCov = new Map(); // uid -> local playlist id
+        for (const R of rem.playlists) {
+          let L = pls.find((p) => p.uid === R.u);
+          if (!L) { // not known by this id: a playlist with the same YouTube link or name is the same one, so both sides settle on the smaller id
+            L = pls.find((p) => !remUids.has(p.uid) && ((R.yt && p.youtube && p.youtube.id === R.yt.id) || p.name === R.n));
+            if (L && R.u < L.uid) { L.uid = R.u; dirty.add(L); }
+          }
+          if (!L) {
+            const tl = snap.tombs.pls[R.u];
+            if (tl && tl.t > Math.max(R.mod || 0, R.c || 0)) continue; // deleted here and not touched there since
+            const m = mapIds(R), yt = mapYt(R);
+            const rec = { name: R.n, songIds: m.ids, addedAt: m.at, sort: SORTS.some((x) => x.key === R.so) ? R.so : 'manual', createdAt: R.c || Date.now(), uid: R.u, mod: R.mod || Date.now() };
+            if (R.sd > 0) rec.sortSeed = R.sd;
+            if (yt) rec.youtube = yt;
+            const id = await dbRun('playlists', 'readwrite', (s) => s.add(rec));
+            if (R.cv) wantCov.set(R.u, id);
+            sum.playlists++;
+            continue;
+          }
+          const lm = L.mod || 0, rm = R.mod || 0;
+          const m = mapIds(R), yt = mapYt(R);
+          if (lm && rm) {
+            if (rm > lm) { // the other device changed it more recently: take its version
+              L.name = R.n; L.songIds = m.ids; L.addedAt = m.at;
+              L.sort = SORTS.some((x) => x.key === R.so) ? R.so : 'manual';
+              if (R.sd > 0) L.sortSeed = R.sd; else delete L.sortSeed;
+              if (yt) L.youtube = yt; else delete L.youtube;
+              L.mod = rm;
+              dirty.add(L); sum.playlists++;
+              if (R.cv) wantCov.set(R.u, L.id);
+              else { try { await dbRun('covers', 'readwrite', (s) => s.delete(L.id)); } catch { /* ignore */ } }
+            }
+          } else { // no change history on one side yet (first sync): combine both
+            const have = new Set(L.songIds || []), add = m.ids.filter((id) => !have.has(id));
+            const am = addedMap(L);
+            if (add.length) { L.songIds = [...(L.songIds || []), ...add]; const now = Date.now(); add.forEach((id, k) => { am[id] = m.at[id] || now + k; }); }
+            if (yt) {
+              if (!L.youtube) L.youtube = yt;
+              else if (L.youtube.id === yt.id) {
+                if (yt.videos && (!L.youtube.videos || (yt.synced || 0) > (L.youtube.synced || 0))) L.youtube = yt;
+                const un = [...new Set([...(L.youtube.ignored || []), ...(yt.ignored || [])])];
+                if (un.length) L.youtube.ignored = un;
+              }
+            }
+            L.mod = Date.now();
+            dirty.add(L);
+            if (add.length) sum.playlists++;
+            if (R.cv && !snap.coverOf.has(L.id)) wantCov.set(R.u, L.id);
+          }
+        }
+        for (const p of dirty) await rawPutPlaylist(p);
+
+        // 4. tombstones are kept here too, so a third device hears about the deletes as well
+        if (acceptTombs) {
+          const t = await tombRead();
+          for (const [k, v] of Object.entries(remT.songs || {})) if (v > (t.songs[k] || 0)) t.songs[k] = v;
+          for (const [k, v] of Object.entries(remT.pls || {})) if (!t.pls[k] || v.t > t.pls[k].t) t.pls[k] = v;
+          await tombSave(t);
+        }
+
+        // 5. profile name now; covers and the profile picture are asked for
+        const rp = rem.profile || {};
+        if (rp.n && !profileName) { try { await saveProfileName(cleanProfileName(rp.n)); } catch { /* ignore */ } }
+        const wantPic = !!(rp.pic && !profilePic);
+        if (wantCov.size || wantPic) {
+          covWait = { map: wantCov, pic: wantPic };
+          await send({ t: 'wantcov', u: [...wantCov.keys()], pic: wantPic });
+        } else await wrapUp();
+      };
+      const wrapUp = async () => {
+        ioProg('Syncing: finishing', 0.99);
+        await loadAll();
+        finished = true;
+        await send({ t: 'done' });
+        checkEnd();
+      };
+      const checkEnd = () => {
+        if (!finished || !peerDone || dead) return;
+        dead = true;
+        setTimeout(() => {
+          try { ch.close(); } catch { /* ignore */ }
+          sum.sent = sentCount;
+          const bits = [];
+          bits.push(sum.added ? 'received ' + plural(sum.added, 'song') : 'no new songs received');
+          if (sum.sent) bits.push('sent ' + plural(sum.sent, 'song'));
+          if (sum.deleted) bits.push('deleted ' + plural(sum.deleted, 'song'));
+          if (sum.playlists) bits.push(plural(sum.playlists, 'playlist') + ' updated');
+          if (sum.failed) bits.push(sum.failed + ' failed (storage full?)');
+          resolve('Sync done: ' + bits.join(', '));
+        }, 400);
+      };
+
+      // ----- incoming messages (handled one at a time, in order) -----
+      const onCtl = async (o) => {
+        switch (o.t) {
+          case 'hello': {
+            if (o.v !== SYNC_V) throw new Error('The two devices run different sync versions. Update the app on both.');
+            rem = o.m;
+            for (const s of rem.songs) remSong.set(s.k, s);
+            const have = new Set(snap.man.songs.map((s) => s.k));
+            need = rem.songs.filter((s) => !have.has(s.k) && !((snap.tombs.songs[s.k] || 0) > (s.a || 0))).map((s) => s.k);
+            needBytes = need.reduce((a, k) => a + keySize(k), 0);
+            paint(true);
+            await send({ t: 'want', keys: need });
+            if (!need.length) await maybePhase2();
+            break;
+          }
+          case 'want': {
+            serveCount = o.keys.length;
+            serveBytes = o.keys.reduce((a, k) => a + keySize(k), 0);
+            serve(o.keys).catch(fail); // runs on its own: it waits for confirmations that arrive through this same queue
+            break;
+          }
+          case 'file': cur = { k: o.k, size: o.size, type: o.type, parts: [], got: 0 }; if (!o.size) { const c = cur; cur = null; await commit(c); } break;
+          case 'skip': skipped++; await send({ t: 'ack', n: got + skipped }); await maybePhase2(); break;
+          case 'ack': acked = Math.max(acked, o.n); if (ackWake) ackWake(); break;
+          case 'wantcov': {
+            for (const u of o.u || []) {
+              const id = snap.uidToId.get(u), du = id != null ? snap.coverOf.get(id) : null;
+              if (du) await send({ t: 'cov', u, du });
+            }
+            if (o.pic && profilePic) await send({ t: 'pic', du: profilePic });
+            await send({ t: 'covend' });
+            break;
+          }
+          case 'cov': {
+            const id = covWait && covWait.map.get(o.u);
+            if (id != null && typeof o.du === 'string' && o.du.startsWith('data:image/') && (await imageWorks(o.du))) {
+              await dbRun('covers', 'readwrite', (s) => s.put({ id, dataUrl: o.du, t: Date.now() }));
+              sum.covers++;
+            }
+            break;
+          }
+          case 'pic':
+            if (covWait && covWait.pic && !profilePic && typeof o.du === 'string' && o.du.startsWith('data:image/') && (await imageWorks(o.du))) await saveProfilePic(o.du);
+            break;
+          case 'covend': covWait = null; await wrapUp(); break;
+          case 'done': peerDone = true; checkEnd(); break;
+        }
+      };
+      const onBin = (buf) => {
+        if (!cur) return;
+        cur.parts.push(buf); cur.got += buf.byteLength; recvBytes += buf.byteLength;
+        paint();
+        if (cur.got >= cur.size) { const c = cur; cur = null; return commit(c); }
+      };
+      const onMsg = async (d) => {
+        if (typeof d !== 'string') return onBin(d);
+        let o = JSON.parse(d);
+        if (o.c) {
+          const b = partial[o.c] || (partial[o.c] = { n: o.n, parts: [], got: 0 });
+          b.parts[o.i] = o.d; b.got++;
+          if (b.got < b.n) return;
+          delete partial[o.c];
+          o = JSON.parse(b.parts.join(''));
+        }
+        return onCtl(o);
+      };
+
+      // ----- start -----
+      ch.binaryType = 'arraybuffer';
+      ch.bufferedAmountLowThreshold = 2 * 1048576;
+      const opened = new Promise((res, rej) => {
+        if (open()) res();
+        else { ch.addEventListener('open', () => res(), { once: true }); ch.addEventListener('close', () => rej(new Error('Connection closed')), { once: true }); }
+      });
+      const ready = opened.then(async () => {
+        if (hooks && hooks.onOpen) hooks.onOpen();
+        snap = await syncSnapshot();
+        await send({ t: 'hello', v: SYNC_V, m: snap.man });
+      });
+      chain = ready;
+      ready.catch(fail);
+      ch.onmessage = (e) => { chain = chain.then(() => onMsg(e.data)).catch(fail); };
+      ch.onclose = () => { if (!dead) fail(new Error('Connection lost')); };
+      ch.onerror = () => {};
+      pc.addEventListener('connectionstatechange', () => { if (pc.connectionState === 'failed') fail(new Error('Connection failed')); });
+    });
+  }
+
+  // ----- pairing: the devices swap one code each (an offer and an answer) by hand, so no server is involved -----
+  const b64u = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+  const unb64u = (t) => { const s = atob(t.replace(/-/g, '+').replace(/_/g, '/')); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
+  async function packCode(desc) {
+    const raw = new TextEncoder().encode(JSON.stringify({ t: desc.type, s: desc.sdp }));
+    if (window.CompressionStream) {
+      const out = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+      return 'OX1.' + b64u(out);
+    }
+    return 'OX0.' + b64u(raw);
+  }
+  async function unpackCode(code) {
+    const m = String(code).replace(/\s+/g, '').match(/OX([01])\.([A-Za-z0-9_-]+)/);
+    if (!m) throw new Error('That is not a sync code');
+    let u = unb64u(m[2]);
+    if (m[1] === '1') {
+      if (!window.DecompressionStream) throw new Error('This browser cannot read that code. Update it.');
+      u = new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    }
+    const o = JSON.parse(new TextDecoder().decode(u));
+    if ((o.t !== 'offer' && o.t !== 'answer') || typeof o.s !== 'string') throw new Error('That is not a sync code');
+    return { type: o.t, sdp: o.s };
+  }
+  const iceDone = (pc) => new Promise((res) => {
+    if (pc.iceGatheringState === 'complete') return res();
+    const t = setTimeout(res, 5000);
+    pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
+  });
+
+  let syncSess = null; // { pc, ch, status, wake, timer } while a sync is being set up or running
+  function syncStop(msg) {
+    const s = syncSess;
+    syncSess = null;
+    if (s) {
+      clearTimeout(s.timer);
+      try { if (s.ch) s.ch.close(); } catch { /* ignore */ }
+      try { s.pc.close(); } catch { /* ignore */ }
+      if (s.wake) { try { s.wake.release(); } catch { /* ignore */ } }
+    }
+    closeSheet();
+    if (msg) toast(msg);
+  }
+  function syncPanel(build) {
+    const panel = $('#sheetPanel');
+    const wasHidden = $('#sheet').classList.contains('hidden');
+    panel.innerHTML = '';
+    build(panel);
+    if (wasHidden) showSheet();
+  }
+  const syncHead = (panel, text) => { const h = document.createElement('h3'); h.textContent = text; panel.appendChild(h); };
+  const syncNote = (panel, text) => { const p = document.createElement('p'); p.className = 'sheet-note'; p.textContent = text; panel.appendChild(p); return p; };
+  const syncBox = (panel, value, readonly, placeholder) => {
+    const t = document.createElement('textarea');
+    t.className = 'synccode'; t.value = value || ''; t.readOnly = !!readonly; t.placeholder = placeholder || '';
+    t.setAttribute('autocapitalize', 'off'); t.setAttribute('autocorrect', 'off'); t.spellcheck = false;
+    if (readonly) t.addEventListener('focus', () => t.select());
+    panel.appendChild(t);
+    return t;
+  };
+  const syncBtn = (panel, text, fn, primary) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'pill done' + (primary ? ' primary' : ''); b.textContent = text;
+    b.addEventListener('click', fn);
+    panel.appendChild(b);
+    return b;
+  };
+  async function copyText(text, box) {
+    try { await navigator.clipboard.writeText(text); toast('Code copied'); return; } catch { /* fall through */ }
+    try { box.focus(); box.select(); document.execCommand('copy'); toast('Code copied'); } catch { toast('Press and hold the code to copy it'); }
+  }
+
+  function openSyncMenu() {
+    if (!window.RTCPeerConnection) { toast('This browser cannot sync directly between devices'); return; }
+    if (syncSess) {
+      syncPanel((panel) => {
+        syncHead(panel, 'Sync with another device');
+        syncNote(panel, syncSess.status || 'Sync in progress. Keep this screen open.');
+        syncBtn(panel, 'Stop sync', () => syncStop('Sync stopped'));
+        sheetCancel(panel, 'Close');
+      });
+      return;
+    }
+    if (ioBusy || normBusy) { toast('Please wait, still working...'); return; }
+    syncPanel((panel) => {
+      syncHead(panel, 'Sync with another device');
+      syncNote(panel, 'Keeps songs, playlists, covers, titles and listening stats the same on two devices. It goes straight from one device to the other: nothing is uploaded anywhere. Open OXLSP on both, ideally on the same Wi-Fi, and keep both screens on until it finishes. Only what one device lacks is copied, so after the first long sync it takes seconds.');
+      sheetOpt(panel, 'Start a sync (get a code)', () => syncHost());
+      sheetOpt(panel, 'Join a sync (enter a code)', () => syncJoin());
+      sheetCancel(panel, 'Cancel');
+    });
+  }
+
+  // runs once the data channel exists: shows progress, then the result
+  async function syncLaunch(pc, ch) {
+    const s = syncSess;
+    let took = false;
+    s.ch = ch;
+    s.status = 'Connecting...';
+    try {
+      const msg = await syncSession(pc, ch, {
+        onOpen: () => {
+          if (ioBusy || normBusy) throw new Error('Another task is running');
+          clearTimeout(s.timer);
+          ioBusy = true; took = true;
+          s.status = 'Syncing. Keep this screen open until it finishes.';
+          closeSheet();
+          ioProg('Syncing: comparing libraries', 0);
+          try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then((w) => { if (syncSess === s) s.wake = w; else w.release(); }).catch(() => {}); } catch { /* ignore */ }
+        }
+      });
+      toast(msg);
+    } catch (e) {
+      if (syncSess === s) toast('Sync stopped: ' + ((e && e.message) || 'unknown error') + '. Run it again to continue where it left off.');
+    } finally {
+      if (took) { ioProgEnd(); ioBusy = false; }
+      if (syncSess === s) syncStop();
+      try { await loadAll(); } catch { /* ignore */ }
+    }
+  }
+  function syncMake() {
+    const pc = new RTCPeerConnection({ iceServers: SYNC_ICE });
+    const s = { pc, ch: null, status: 'Waiting for the other device...', wake: null, timer: null };
+    syncSess = s;
+    pc.addEventListener('connectionstatechange', () => { if (syncSess === s && pc.connectionState === 'failed') syncStop('Could not connect. Are both devices online (same Wi-Fi works best)?'); });
+    s.timer = setTimeout(() => { if (syncSess === s) syncStop('Sync timed out before the devices connected'); }, 10 * 60 * 1000);
+    return s;
+  }
+  function showCode(panel, code) {
+    const box = syncBox(panel, code, true);
+    syncBtn(panel, 'Copy code', () => copyText(code, box), true);
+    if (navigator.share) syncBtn(panel, 'Share code\u2026', () => { navigator.share({ text: code }).catch(() => {}); });
+  }
+
+  async function syncHost() {
+    try {
+      syncPanel((p) => { syncHead(p, 'Sync'); syncNote(p, 'Making a code...'); });
+      const s = syncMake(), pc = s.pc;
+      const ch = pc.createDataChannel('oxlsp', { ordered: true });
+      await pc.setLocalDescription(await pc.createOffer());
+      await iceDone(pc);
+      if (syncSess !== s) return;
+      const code = await packCode(pc.localDescription);
+      syncLaunch(pc, ch); // starts waiting for the channel to open
+      syncPanel((panel) => {
+        syncHead(panel, 'Sync: step 1 of 2');
+        syncNote(panel, 'On the other device open Library > Sync with another device > Join a sync, and paste this code there.');
+        showCode(panel, code);
+        syncNote(panel, 'Step 2: paste the code that device shows you.');
+        const reply = syncBox(panel, '', false, 'Paste the reply code here');
+        syncBtn(panel, 'Connect', async () => {
+          try {
+            await pc.setRemoteDescription(await unpackCode(reply.value));
+            s.status = 'Connecting...';
+            syncPanel((q) => { syncHead(q, 'Connecting...'); syncNote(q, 'Syncing starts by itself in a moment. If nothing happens, check that both devices are online.'); syncBtn(q, 'Stop sync', () => syncStop('Sync stopped')); });
+          } catch (e) { toast((e && e.message) || 'That code did not work'); }
+        }, true);
+        syncBtn(panel, 'Cancel', () => syncStop());
+      });
+    } catch (e) { syncStop('Could not start sync: ' + ((e && e.message) || 'unknown error')); }
+  }
+
+  async function syncJoin() {
+    syncPanel((panel) => {
+      syncHead(panel, 'Join a sync');
+      syncNote(panel, 'On the other device choose Start a sync, then paste the code it shows here.');
+      const box = syncBox(panel, '', false, 'Paste the code here');
+      if (navigator.clipboard && navigator.clipboard.readText) syncBtn(panel, 'Paste from clipboard', async () => { try { box.value = await navigator.clipboard.readText(); } catch { toast('Press and hold in the box to paste'); } });
+      syncBtn(panel, 'Continue', async () => {
+        try {
+          const offer = await unpackCode(box.value);
+          if (offer.type !== 'offer') throw new Error('That is the reply code. Paste the first code here.');
+          const s = syncMake(), pc = s.pc;
+          pc.addEventListener('datachannel', (e) => syncLaunch(pc, e.channel));
+          await pc.setRemoteDescription(offer);
+          await pc.setLocalDescription(await pc.createAnswer());
+          await iceDone(pc);
+          if (syncSess !== s) return;
+          const code = await packCode(pc.localDescription);
+          syncPanel((q) => {
+            syncHead(q, 'Join a sync: last step');
+            syncNote(q, 'Paste this code on the first device and press Connect. Syncing then starts by itself. Keep this screen open.');
+            showCode(q, code);
+            syncBtn(q, 'Cancel', () => syncStop());
+          });
+        } catch (e) { if (syncSess) syncStop(null); toast((e && e.message) || 'That code did not work'); }
+      }, true);
+      syncBtn(panel, 'Back', () => openSyncMenu());
+    });
+  }
+
   // ---------- YouTube-linked playlists ----------
   // A playlist can remember the YouTube playlist it came from: pl.youtube = { id, url }.
   // Only the link is kept (nothing is downloaded); it is shown with a YouTube icon and travels with backups.
@@ -5625,6 +6292,7 @@
 
   async function deletePlaylist(pl) {
     if (!confirm('Delete the playlist "' + pl.name + '"? Your songs stay in the library.')) return;
+    await tombPlaylist(pl);
     await dbRun('playlists', 'readwrite', (s) => s.delete(pl.id));
     try { await dbRun('covers', 'readwrite', (s) => s.delete(pl.id)); } catch { /* ignore */ }
     covers.delete(pl.id);
@@ -6486,6 +7154,7 @@
     }
     queue = queue.filter((id) => id !== s.id);
     rebuildOrder();
+    await tombSongs([s]);
     await dbRun('songs', 'readwrite', (st) => st.delete(s.id));
     try { await dbRun('meta', 'readwrite', (st) => st.delete(s.id)); } catch { /* ignore */ }
     try { await dbRun('stats', 'readwrite', (st) => st.delete(s.id)); } catch { /* ignore */ }
