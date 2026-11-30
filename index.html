@@ -3239,7 +3239,20 @@
 
   // ---------- duplicate songs (same title and same artist) ----------
   const dupArtist = (s) => songArtist(s) || (nameParts(s.name) || {}).artist || '';
-  const dupKey = (s) => normTitle(songTitle(s)).replace(/ /g, '') + '\u0001' + normTitle(dupArtist(s)).replace(/ /g, '');
+  // comparison text for titles and artists in any script: letters and numbers of every language are kept
+  // (the older normTitle only kept a-z and 0-9, so Japanese, Korean, Cyrillic... titles came out empty)
+  function dupNorm(t) {
+    return String(t || '')
+      .normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFKC') // accents off, full-width and composed forms unified
+      .toLowerCase()
+      .replace(/[([{][^)\]}]*\b(official|video|audio|lyric|lyrics|visuali[sz]er|hd|hq|4k|remaster|mv|explicit)\b[^)\]}]*[)\]}]/g, ' ')
+      .replace(/&/g, ' and ')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .replace(YT_NOISE, ' ')
+      .replace(/\s+/g, '')
+      .trim();
+  }
+  const dupKey = (s) => dupNorm(songTitle(s)) + '\\u0001' + dupNorm(dupArtist(s));
   // groups of songs sharing a title and artist. The one to keep is the song that is playing now, otherwise the most played,
   // then the largest file, then the one added first.
   function findDuplicateGroups() {
@@ -6319,7 +6332,7 @@
       if (!dup && opts.byTitle) {
         const np = nameParts(f.name);
         if (np) {
-          fkey = normTitle(np.song).replace(/ /g, '') + '\u0001' + normTitle(np.artist).replace(/ /g, '');
+          fkey = dupNorm(np.song) + '\u0001' + dupNorm(np.artist);
           if (batchKeys.has(fkey)) dup = songById(batchKeys.get(fkey)) || { id: batchKeys.get(fkey) };
           else dup = songs.find((x) => dupKey(x) === fkey) || null;
         }
