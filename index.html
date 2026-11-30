@@ -4749,17 +4749,25 @@
       fire('message', { data: e.data });
     };
     let ended = false;
+    const host = base.replace(/^wss?:\/\//, '').split('/')[0];
+    // when the connection is refused the browser says nothing about why, so ask the relay address directly to find out
+    async function diagnose() {
+      const url = base.replace(/^ws/, 'http').replace(/^(https?:\/\/[^/]+).*$/, '$1/');
+      const tryFetch = async (opts) => { const c = new AbortController(), t = setTimeout(() => c.abort(), 7000); try { return await fetch(url, Object.assign({ cache: 'no-store', signal: c.signal }, opts)); } finally { clearTimeout(t); } };
+      try { const r = await tryFetch({ mode: 'cors' }); if (/OXLSP relay/.test(await r.text())) return 'The relay on your PC answered, but it refused this connection.\n\nMost likely the secret part of the relay link is wrong or old (copy the full link from the relay window again), or two devices are already using this code.'; } catch { /* try the next probe */ }
+      try { await tryFetch({ mode: 'no-cors' }); return 'This device reached ' + host + ' but it is not connected to the relay on your PC.\n\nThe tunnel may not have finished starting, or relay.js / cloudflared stopped. Look at the relay window for errors, restart relay.js, wait for the link to appear, and paste the new link on both devices.'; } catch { /* nothing reached */ }
+      return 'This device cannot reach ' + host + ' at all.\n\nThat usually means DNS or a network block on this device: a VPN, private DNS, content filter, or a Wi-Fi that blocks trycloudflare.com. Try mobile data or another Wi-Fi, turn off VPN / private DNS, then try again. To check, open https://' + host + '/ in this device’s browser: it should say "OXLSP relay is running."';
+    }
     const end = (code) => {
       if (ended) return;
       ended = true;
       clearInterval(poll);
-      const e = { code };
-      if (!paired && !ch.why) {
-        if (e.code === 4002) ch.why = 'Nobody joined within 15 minutes, so the relay dropped this code.';
-        else if (e.code === 4001) ch.why = 'The other device left before the sync started.';
-        else ch.why = 'Could not reach the relay.\n\nCheck that relay.js is running on your PC, that this device is online, and that the relay link is current (the free tunnel gets a new address every time relay.js starts). Also make sure no third device is already using this code.';
-      }
-      ch.readyState = 'closed'; fire('close');
+      const finish = () => { ch.readyState = 'closed'; fire('close'); };
+      if (paired || ch.why) return finish();
+      if (code === 4002) ch.why = 'Nobody joined within 15 minutes, so the relay dropped this code.';
+      else if (code === 4001) ch.why = 'The other device left before the sync started.';
+      if (ch.why) return finish();
+      diagnose().then((m) => { ch.why = m; }, () => { ch.why = 'Could not reach the relay.'; }).then(finish);
     };
     ws.onclose = (e) => end(e.code);
     // a refused connection (wrong link, full code, relay down) ends in an error; make sure it is treated as a close even if the browser is slow to say so

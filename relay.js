@@ -114,7 +114,7 @@ function refuse(sock, status, text) {
 
 const server = http.createServer((req, res) => {
   // a plain web request: tells you the relay is alive, nothing else
-  res.writeHead(200, { 'Content-Type': 'text/plain' });
+  res.writeHead(200, { 'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*' });
   res.end('OXLSP relay is running.\n');
 });
 
@@ -179,14 +179,46 @@ setInterval(() => {
 }, 25000).unref();
 
 // ----- tunnel: a free https address so a phone on any network can reach this PC -----
+// The link is only shown once the tunnel has really connected, then the relay tests itself through it.
+async function selfTest(url) {
+  if (typeof fetch !== 'function' || typeof AbortSignal.timeout !== 'function') return;
+  let last = '';
+  for (let i = 0; i < 8; i++) {
+    try {
+      const r = await fetch(url + '/', { signal: AbortSignal.timeout(5000) });
+      const t = await r.text();
+      if (/OXLSP relay/.test(t)) { log('Self-test OK: this PC can reach the relay through the tunnel.'); return; }
+      last = 'unexpected answer (HTTP ' + r.status + ')';
+    } catch (e) { last = (e.cause && (e.cause.code || e.cause.message)) || e.message; }
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  log('Self-test FAILED (' + last + '). The tunnel is not passing traffic to this relay, so devices will not connect. Restart this program; if it keeps failing, try:  node relay.js --quic');
+}
 function startTunnel() {
-  const t = spawn('cloudflared', ['tunnel', '--no-autoupdate', '--url', 'http://localhost:' + PORT], { stdio: ['ignore', 'pipe', 'pipe'] });
-  let shown = false;
-  const scan = (d) => {
-    const m = !shown && /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(String(d));
-    if (m) { shown = true; showLink('wss://' + m[0].slice(8)); }
+  const targs = ['tunnel', '--no-autoupdate'];
+  // TCP (http2) works on networks that block the default UDP/QUIC route, which is common on campus and public Wi-Fi
+  if (!args.includes('--quic')) targs.push('--protocol', 'http2');
+  targs.push('--url', 'http://127.0.0.1:' + PORT);
+  const t = spawn('cloudflared', targs, { stdio: ['ignore', 'pipe', 'pipe'] });
+  let url = null, shown = false;
+  const tail = [];
+  const finish = () => { if (shown || !url) return; shown = true; showLink('wss://' + url.slice(8)); selfTest(url); };
+  const onLine = (line) => {
+    line = line.trim();
+    if (!line) return;
+    tail.push(line); if (tail.length > 12) tail.shift();
+    const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(line);
+    if (m && !url) { url = m[0]; log('Tunnel address assigned, connecting the tunnel...'); }
+    if (/Registered tunnel connection/i.test(line)) finish();
+    else if (/\b(ERR|error)\b/i.test(line)) console.log('  cloudflared: ' + line.slice(0, 220));
   };
-  t.stdout.on('data', scan); t.stderr.on('data', scan);
+  for (const st of [t.stdout, t.stderr]) { let b = ''; st.on('data', (d) => { b += d; const parts = b.split(/\r?\n/); b = parts.pop(); parts.forEach(onLine); }); }
+  const timer = setTimeout(() => {
+    if (shown) return;
+    if (url) { console.log('\nWARNING: the tunnel has not confirmed it is connected after 45 s. The link below may not work yet. Last tunnel messages:'); tail.forEach((l) => console.log('   ' + l.slice(0, 200))); finish(); }
+    else { console.log('\nThe tunnel did not give an address after 45 s. Last tunnel messages:'); tail.forEach((l) => console.log('   ' + l.slice(0, 200))); }
+  }, 45000);
+  timer.unref();
   t.on('error', (e) => {
     if (e.code === 'ENOENT') {
       console.log('\ncloudflared is not installed, so there is no internet address yet.');
