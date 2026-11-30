@@ -30,6 +30,16 @@ const { spawn, execFile, execFileSync } = require('child_process');
 const args = process.argv.slice(2);
 const argVal = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : null; };
 
+// When the relay runs hidden (started by the app's button or at login) nobody sees its window, so everything it says also goes
+// to relay-log.txt next to this script. That file is where to look when "Start relay" seems to do nothing.
+if (args.some((a) => /^oxlsp-relay:/i.test(a)) || !process.stdout.isTTY) {
+  const LOG = path.join(__dirname, 'relay-log.txt');
+  try { if (fs.statSync(LOG).size > 1048576) fs.writeFileSync(LOG, ''); } catch { /* no log yet */ }
+  const orig = console.log;
+  console.log = (...a) => { try { fs.appendFileSync(LOG, a.join(' ') + '\n'); } catch { /* ignore */ } try { orig(...a); } catch { /* no console */ } };
+  console.log('\n----- ' + new Date().toLocaleString() + '  relay starting (' + (args.join(' ') || 'no options') + '), Node ' + process.version + ' -----');
+}
+
 // ----- remembered settings (relay-config.json) -----
 const CFG_FILE = path.join(__dirname, 'relay-config.json');
 let cfg = {};
@@ -56,6 +66,8 @@ if (argVal('--url')) {
 
 const PORT = Number(process.env.PORT || cfg.port || 8787);
 const MODE = args.includes('--no-tunnel') ? 'none' : (cfg.tunnel || 'quick');
+process.on('uncaughtException', (e) => { console.log('Relay crashed: ' + (e && e.stack || e)); process.exit(1); });
+console.log('Settings: tunnel=' + MODE + ', port=' + PORT + ', sync key ' + (cfg.key ? 'set' : 'NOT set (devices cannot find this relay by themselves)'));
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const MAX_FRAME = 4 * 1024 * 1024;       // the app sends frames of 64 KB or less
 const WAIT_LIMIT = 15 * 60 * 1000;       // a device waiting alone for a partner is dropped after this long
