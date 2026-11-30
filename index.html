@@ -250,6 +250,9 @@
   li.ytrow .art.ytart { width: 56px; border-radius: 6px; }
   li.ytrow .art.ytart .yt { width: 26px; height: 26px; }
   li.ytrow .title { color: var(--muted); }
+  li.ytrow.ytdup .meta { display: flex; align-items: flex-start; gap: 4px; color: #e0a030; }
+  li.ytrow .ytflag { flex: none; display: inline-grid; place-items: center; }
+  li.ytrow .ytflag svg { width: 14px; height: 14px; fill: currentColor; }
   li.ytrow .ytopen { display: grid; place-items: center; }
   li.ytrow .ytopen .yt { width: 22px; height: 22px; }
   li.ytrow .ytopen svg.dl { width: 22px; height: 22px; fill: var(--accent); }
@@ -2409,7 +2412,7 @@
     sb.addEventListener('click', () => openSortMenu(pl));
     sortRow.appendChild(mkCompactBtn()); // left of Sort
     if (pl.youtube && !selMode) sortRow.appendChild(mkYtRefreshBtn(pl)); // left of Sort
-    if (pl.youtube && !selMode && ytMissing(pl).length) sortRow.appendChild(mkYtDownloadAllBtn(pl)); // only while some songs are YouTube-only
+    if (pl.youtube && !selMode && ytMissing(pl).some((x) => !ytDup(pl, x))) sortRow.appendChild(mkYtDownloadAllBtn(pl)); // only while some songs are YouTube-only
     sortRow.appendChild(sb);
     if (plSort(pl) === 'random') sortRow.appendChild(mkReshuffleBtn(() => reshufflePlaylist(pl)));
     if (!selMode && ids.length) sortRow.appendChild(mkSelectBtn());
@@ -6210,6 +6213,8 @@
         if (addedN) parts.push(plural(addedN, 'song') + ' added');
         if (gone.length) parts.push(plural(gone.length, 'song') + ' removed');
         if (missing) parts.push(missing + ' only on YouTube');
+        const dupN = ytMissing(fresh).filter((x) => ytDup(fresh, x)).length;
+        if (dupN) parts.push(plural(dupN, 'duplicate video') + ' flagged');
         if (partial) parts.push('only ' + r.raw + ' of ' + r.total + ' could be loaded, tap refresh to try again');
       } else {
         parts.push('the video list is not available right now');
@@ -6380,13 +6385,13 @@
     }, true);
   }
   function mkYtDownloadAllBtn(pl) {
-    const n = ytMissing(pl).length;
+    const n = ytMissing(pl).filter((x) => !ytDup(pl, x)).length; // flagged duplicates are left for you to resolve first
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'sortbtn reshuf ytdl';
     b.setAttribute('aria-label', 'Download all ' + n + ' songs that are only on YouTube');
     b.innerHTML = DL_ICON;
-    b.addEventListener('click', () => downloadYtVideos(pl, ytMissing(pl)));
+    b.addEventListener('click', () => downloadYtVideos(pl, ytMissing(pl).filter((x) => !ytDup(pl, x))));
     return b;
   }
   function mkYtRefreshBtn(pl) {
@@ -6421,6 +6426,20 @@
     const m = document.createElement('span');
     m.className = 'meta';
     m.textContent = (v.channel ? v.channel + ' · ' : '') + 'Not in your library';
+    const dup = ytDup(pl, v);
+    if (dup) {
+      // two videos point at the same mp3: both are flagged here for you to sort out
+      li.classList.add('ytdup');
+      const all = pl.youtube.videos || [];
+      const names = dup.others.map((id) => { const o = all.find((x) => x.id === id); return o ? o.title : id; });
+      const flag = document.createElement('span');
+      flag.className = 'ytflag';
+      flag.innerHTML = FLAG_ICON;
+      const txt = document.createElement('span');
+      txt.textContent = 'Duplicate: same song (' + songTitle(songById(dup.sid)) + ') as ' + names.join(', ');
+      m.textContent = '';
+      m.append(flag, txt);
+    }
     pick.append(t, m);
     const open = () => window.open('https://www.youtube.com/watch?v=' + v.id + '&list=' + pl.youtube.id, '_blank', 'noopener');
     pick.addEventListener('click', open);
@@ -6434,6 +6453,7 @@
     li.append(art, pick, ib, mb, ob);
     return li;
   }
+  const FLAG_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.4 6 14 4H5v17h2v-7h5.6l.4 2h7V6z"/></svg>';
   const BAN_ICON = '<svg class="ban" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM4 12a8 8 0 0 1 8-8c1.85 0 3.55.63 4.9 1.69L5.69 16.9A7.9 7.9 0 0 1 4 12zm8 8c-1.85 0-3.55-.63-4.9-1.69L18.31 7.1A7.9 7.9 0 0 1 20 12a8 8 0 0 1-8 8z"/></svg>';
   // ----- ignoring a bad video: this playlist stops tracking it (no YouTube-only row, never matched or added again) -----
   async function ignoreYtVideo(pl, v, alsoRemoveSong) {
@@ -6493,11 +6513,20 @@
   async function linkYtVideo(pl, v, songId) {
     const s = songById(songId);
     if (!s) { toast('Could not link that video'); return; }
-    let n = 0;
+    // one mp3 can only belong to one video: refuse a link that would make a duplicate
+    const here = playlists.find((p) => p.id === pl.id) || pl;
+    const clash = ytSongHolder(here, songId, v.id);
+    if (clash) {
+      const o = ((here.youtube && here.youtube.videos) || []).find((x) => x.id === clash);
+      toast('That song already belongs to \"' + (o ? o.title : 'another video') + '\" in this playlist. Ignore that video or link it to a different song first.');
+      return;
+    }
+    let n = 0, skipped = 0;
     // every playlist that has this YouTube video gets the same link, so it only has to be done once
     for (const p of playlists) {
       const vid = p.youtube && Array.isArray(p.youtube.videos) ? p.youtube.videos.find((x) => x.id === v.id) : null;
       if (!vid || (p.youtube.ignored || []).includes(v.id)) continue;
+      if (p.id !== here.id && ytSongHolder(p, songId, v.id)) { skipped++; continue; } // that playlist already has another video on this song
       vid.sid = songId;
       if (!p.songIds.includes(songId)) {
         p.songIds = [...p.songIds, songId];
@@ -6509,7 +6538,7 @@
     }
     if (!n) { toast('Could not link that video'); return; }
     render();
-    toast('Linked to ' + songTitle(s) + (n > 1 ? ' in ' + n + ' playlists' : ''));
+    toast('Linked to ' + songTitle(s) + (n > 1 ? ' in ' + n + ' playlists' : '') + (skipped ? ' (' + plural(skipped, 'other playlist') + ' skipped: another video there already has this song)' : ''));
   }
   // similarity between a video and a song, 0 to 1: shared words in the title/artist plus letter-pair overlap, so small spelling differences still score well
   const bigrams = (t) => { const m = new Map(); const x = t.replace(/ /g, ''); for (let i = 0; i < x.length - 1; i++) { const g = x.slice(i, i + 2); m.set(g, (m.get(g) || 0) + 1); } return m; };
@@ -6618,21 +6647,49 @@
   // A video also counts as covered when a song already in this playlist matches it, even if the last refresh
   // saw it as YouTube-only. Local copies win, so nothing is listed twice. The matching is remembered per playlist.
   const ytCovered = new Map();
-  const ytMissing = (pl) => {
-    if (!pl.youtube || !Array.isArray(pl.youtube.videos)) return [];
+  // Works out which song each (non-ignored) video stands for in a playlist: the song it is linked to, otherwise the
+  // library song in this playlist that matches it. One mp3 may stand for only ONE video. When two or more videos land
+  // on the same song, ALL of them are flagged and listed as YouTube-only so you can sort them out by hand (link one to
+  // a different song, ignore it, or download it). This is worked out fresh from the saved data every time, so
+  // duplicates that were saved before this rule existed are caught too.
+  function ytState(pl) {
+    if (!pl || !pl.youtube || !Array.isArray(pl.youtube.videos)) return null;
     const ign = new Set(pl.youtube.ignored || []);
-    const vids = pl.youtube.videos.filter((v) => !ign.has(v.id) && (v.sid == null || !songById(v.sid))); // an ignored video never shows; a video linked to a song never shows as YouTube-only
-    if (!vids.length) return [];
+    const live = pl.youtube.videos.filter((v) => !ign.has(v.id)); // an ignored video never shows and never counts
     const own = validIds(pl);
-    const key = own.map((id) => id + ':' + songTitle(songById(id))).join('\n') + '|' + vids.length + ':' + (pl.youtube.synced || 0) + ':' + (pl.youtube.ignored || []).join(',');
+    const key = songs.length + '|' + own.map((id) => id + ':' + songTitle(songById(id))).join('\n') + '|' + (pl.youtube.synced || 0) + '|' + live.map((v) => v.id + ':' + (v.sid == null ? '' : v.sid)).join(',');
     let c = ytCovered.get(pl.id);
     if (!c || c.key !== key) {
-      const match = makeMatcher(own);
-      c = { key, ids: new Set(vids.filter((v) => match(v) != null).map((v) => v.id)) };
+      const need = live.some((v) => v.sid == null || !songById(v.sid));
+      const match = need ? makeMatcher(own) : null;
+      const eff = new Map(); // video id -> the song it stands for
+      live.forEach((v) => {
+        const sid = (v.sid != null && songById(v.sid)) ? v.sid : (match ? match(v) : null);
+        if (sid != null) eff.set(v.id, sid);
+      });
+      const bySong = new Map();
+      eff.forEach((sid, id) => { const l = bySong.get(sid); if (l) l.push(id); else bySong.set(sid, [id]); });
+      const dups = new Map(); // video id -> { sid, others } for every video that shares its song with another video
+      bySong.forEach((ids, sid) => { if (ids.length > 1) ids.forEach((id) => dups.set(id, { sid, others: ids.filter((x) => x !== id) })); });
+      c = { key, live, eff, dups };
       ytCovered.set(pl.id, c);
     }
-    return vids.filter((v) => !c.ids.has(v.id));
+    return c;
+  }
+  // videos with no song of their own: not matched to any song, or flagged because another video has the same song
+  const ytMissing = (pl) => {
+    const c = ytState(pl);
+    return c ? c.live.filter((v) => !c.eff.has(v.id) || c.dups.has(v.id)) : [];
   };
+  // { sid, others } when this video shares its song with another video of the playlist, else null
+  const ytDup = (pl, v) => { const c = ytState(pl); return (c && c.dups.get(v.id)) || null; };
+  // the id of another video in this playlist that already stands for this song, or null
+  function ytSongHolder(pl, songId, exceptVideoId) {
+    const c = ytState(pl);
+    if (!c) return null;
+    for (const [id, sid] of c.eff) if (sid === songId && id !== exceptVideoId) return id;
+    return null;
+  }
 
   // ---------- playlists ----------
   async function newPlaylist() {
