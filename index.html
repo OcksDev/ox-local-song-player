@@ -671,6 +671,10 @@
   .fempty { color: var(--muted); font-size: 14px; line-height: 1.5; padding: 10px 6px; }
   /* holiday scenes: one canvas under the player bar; taps go straight through it */
   .fxlayer { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; }
+  /* long lists: rows off screen cost almost nothing; while dragging, everything is laid out exactly */
+  #list > li.plrow, #list > li[data-sid], #fList > li { content-visibility: auto; contain-intrinsic-size: auto 56px; }
+  #list.reordering > li, #fList.reordering > li { content-visibility: visible; }
+  #list.reordering > li:not(.dragging), #fList.reordering > li:not(.dragging) { transition: transform .15s ease !important; }
 </style>
 </head>
 <body>
@@ -825,6 +829,8 @@
 
   let swReg = null;
   let songs = [];
+  let songMap = new Map(); // song id -> song, so lookups are instant (songs.find was O(n) and ran inside loops)
+  const nameCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }); // one shared collator is far faster than localeCompare
   let playlists = [];
   let queue = [];          // song ids in the chosen list
   let order = [];          // the exact sequence they will play in (shuffled or not)
@@ -972,7 +978,7 @@
     });
     const st = await dbRun('stats', 'readonly', (s) => s.getAll());
     const statsNow = new Map(st.map((x) => [x.id, x]));
-    songsNow.sort((a, b) => songTitle(a).localeCompare(songTitle(b), undefined, { numeric: true, sensitivity: 'base' }));
+    songsNow.sort((a, b) => nameCollator.compare(songTitle(a), songTitle(b)));
     const playlistsNow = await dbRun('playlists', 'readonly', (s) => s.getAll());
     const cv = await dbRun('covers', 'readonly', (s) => s.getAll());
     if (mySeq !== loadSeq) return; // a newer reload is already on its way
@@ -985,6 +991,7 @@
     }
     if (mySeq !== loadSeq) return;
     songs = songsNow;
+    songMap = new Map(songsNow.map((s) => [s.id, s]));
     stats = statsNow;
     playlists = playlistsNow;
     covers = new Map(cv.map((c) => [c.id, c.dataUrl]));
@@ -1265,8 +1272,10 @@
   // sorts a list of song ids by one of the SORTS modes. addT gives the time a song was added to the list being sorted.
   function sortIdsBy(ids, mode, addT, seed) {
     const pos = new Map(ids.map((id, i) => [id, i]));
-    const name = (id) => songTitle(songById(id));
-    const byName = (a, b) => name(a).localeCompare(name(b), undefined, { numeric: true, sensitivity: 'base' });
+    const names = new Map();
+    if (mode === 'az' || mode === 'za' || mode === 'x') for (const id of ids) { const s = songById(id); names.set(id, s ? songTitle(s) : ''); }
+    const name = (id) => { let n = names.get(id); if (n === undefined) { const s = songById(id); n = s ? songTitle(s) : ''; names.set(id, n); } return n; };
+    const byName = (a, b) => nameCollator.compare(name(a), name(b));
     const st = (id) => statOf(id);
     const tie = (a, b) => byName(a, b) || pos.get(a) - pos.get(b);
     const cmp = {
@@ -1706,17 +1715,20 @@
     return m + ':' + String(s).padStart(2, '0');
   };
   const fmtSize = (b) => (b / 1048576).toFixed(1) + ' MB';
-  const songById = (id) => songs.find((s) => s.id === id);
-  const validIds = (pl) => pl.songIds.filter((id) => songById(id));
+  const songById = (id) => songMap.get(id);
+  const validIds = (pl) => { const out = [], a = pl.songIds; for (let i = 0; i < a.length; i++) if (songMap.has(a[i])) out.push(a[i]); return out; };
   const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
   const norm = (t) => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const filtering = () => query.trim() !== '';
   // every word typed must appear somewhere in the text, in any order
+  let qCacheStr = null, qCacheTerms = [];
+  const normCache = new Map();
   function matchesQuery(text) {
-    const terms = norm(query).split(/\s+/).filter(Boolean);
-    if (!terms.length) return true;
-    const t = norm(text);
-    return terms.every((x) => t.includes(x));
+    if (query !== qCacheStr) { qCacheStr = query; qCacheTerms = norm(query).split(/\s+/).filter(Boolean); }
+    if (!qCacheTerms.length) return true;
+    let t = normCache.get(text);
+    if (t === undefined) { t = norm(text); if (normCache.size > 30000) normCache.clear(); normCache.set(text, t); }
+    return qCacheTerms.every((x) => t.includes(x));
   }
 
   const reduceMotion = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -2165,6 +2177,17 @@
     updateSelBar();
   }
 
+  // A new song only changes which row is highlighted, so don't rebuild thousands of rows for it.
+  function paintSongChange() {
+    if (tab === 'songs' || (tab === 'playlists' && openPl !== null)) {
+      updateNowLabel();
+      const list = $('#list');
+      list.querySelectorAll('li.current').forEach((li) => li.classList.remove('current'));
+      if (curId !== null) { const li = list.querySelector('li[data-sid="' + curId + '"]'); if (li) li.classList.add('current'); }
+      renderFull();
+    } else render();
+  }
+
   // slide the content in from the side it logically came from: songs, then playlists, then one playlist
   function animateView(fromKey, toKey) {
     $('main').scrollTop = 0;
@@ -2435,15 +2458,25 @@
       list: $('#list'),
       scroller: $('main'),
       bottomEl: $('footer'),
-      onMove: async (from, to) => {
+      onMove: (from, to) => {
         const ids = validIds(pl);
         const [moved] = ids.splice(from, 1);
         ids.splice(to, 0, moved);
         pl.songIds = ids;
-        await savePlaylist(pl);
+        savePlaylist(pl).catch(() => toast('Could not save the new order')); // saved in the background, the screen doesn't wait
         refreshQueue(pl);
       },
-      after: () => render()
+      after: () => {
+        // the row was already moved in place; just fix the numbers and the queue screen
+        let k = 0;
+        for (const r of $('#list').children) {
+          if (!r.classList.contains('plrow')) continue;
+          const ix = r.querySelector('.idx');
+          const txt = (++k) + '.';
+          if (ix && ix.textContent !== txt) ix.textContent = txt;
+        }
+        renderFull();
+      }
     });
     return li;
   }
@@ -2509,73 +2542,88 @@
 
   // drag the handle to reorder; the other rows slide out of the way as you move
   function attachDrag(li, handle, opts) {
-    handle.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'mouse' && e.button !== 0) return;
-      e.preventDefault();
-      const main = opts.scroller;
-      const rows = Array.from(opts.list.children);
-      const n = rows.length;
-      const i = rows.indexOf(li);
-      if (i < 0) return;
-      const GAP = 2;
-      const startScroll = main.scrollTop;
-      const base = rows.map((r) => r.getBoundingClientRect().top + startScroll);
-      const hts = rows.map((r) => r.getBoundingClientRect().height);
-      const mainRect = main.getBoundingClientRect();
-      const startY = e.clientY;
-      let lastY = startY, target = i, raf = 0, dragging = true;
-      try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-      li.classList.add('dragging');
-      if (opts.onStart) opts.onStart();
-      li.style.transition = 'none';
-      rows.forEach((r) => { if (r !== li) r.style.transition = 'transform .15s ease'; });
+    handle.addEventListener('pointerdown', (e) => startDrag(li, handle, e, opts));
+  }
+  function startDrag(li, handle, e, opts) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    const main = opts.scroller;
+    const list = opts.list;
+    list.classList.add('reordering'); // all rows laid out for exact measuring, and they glide while shifting
+    const rows = Array.from(list.children);
+    const n = rows.length;
+    const i = rows.indexOf(li);
+    if (i < 0) { list.classList.remove('reordering'); return; }
+    const GAP = 2;
+    const startScroll = main.scrollTop;
+    const base = new Array(n), hts = new Array(n);
+    for (let k = 0; k < n; k++) { const r = rows[k].getBoundingClientRect(); base[k] = r.top + startScroll; hts[k] = r.height; }
+    const mainRect = main.getBoundingClientRect();
+    const bottomLimit = opts.bottomEl ? Math.min(mainRect.bottom, opts.bottomEl.getBoundingClientRect().top) : mainRect.bottom;
+    const startY = e.clientY;
+    let lastY = startY, target = i, prevTarget = i, raf = 0, dragging = true;
+    try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    li.classList.add('dragging');
+    if (opts.onStart) opts.onStart();
+    li.style.transition = 'none';
 
-      const update = () => {
-        const dy = (lastY - startY) + (main.scrollTop - startScroll);
-        li.style.transform = 'translateY(' + dy + 'px)';
-        const center = base[i] + hts[i] / 2 + dy;
-        let j = 0;
-        while (j < n - 1 && center >= base[j + 1]) j++;
-        target = j;
-        rows.forEach((r, k) => {
-          if (k === i) return;
-          let shift = 0;
-          if (i < target && k > i && k <= target) shift = -(hts[i] + GAP);
-          else if (i > target && k >= target && k < i) shift = hts[i] + GAP;
-          r.style.transform = shift ? 'translateY(' + shift + 'px)' : '';
-        });
-      };
-      const tick = () => {
-        if (!dragging) return;
-        const edge = 70;
-        const bottomLimit = opts.bottomEl ? Math.min(mainRect.bottom, opts.bottomEl.getBoundingClientRect().top) : mainRect.bottom;
-        if (lastY < mainRect.top + edge) main.scrollTop -= 10;
-        else if (lastY > bottomLimit - edge) main.scrollTop += 10;
-        update();
-        raf = requestAnimationFrame(tick);
-      };
-      const move = (ev) => { lastY = ev.clientY; };
-      const finish = () => {
-        if (!dragging) return;
-        dragging = false;
-        cancelAnimationFrame(raf);
-        handle.removeEventListener('pointermove', move);
-        handle.removeEventListener('pointerup', finish);
-        handle.removeEventListener('pointercancel', finish);
-        const finalTop = target > i ? base[target] + hts[target] - hts[i] : base[target];
-        li.style.transition = 'transform .15s ease';
-        li.style.transform = 'translateY(' + (finalTop - base[i]) + 'px)';
-        setTimeout(async () => {
-          if (target !== i) await opts.onMove(i, target);
-          opts.after();
-        }, 160);
-      };
-      handle.addEventListener('pointermove', move);
-      handle.addEventListener('pointerup', finish);
-      handle.addEventListener('pointercancel', finish);
+    // only the rows between the old and new drop spot change, not the whole list
+    const update = () => {
+      const dy = (lastY - startY) + (main.scrollTop - startScroll);
+      li.style.transform = 'translateY(' + dy + 'px)';
+      const center = base[i] + hts[i] / 2 + dy;
+      let lo = 0, hi = n - 1;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (center >= base[mid]) lo = mid; else hi = mid - 1; }
+      target = lo;
+      if (target === prevTarget) return;
+      const a = Math.min(i, target, prevTarget), b = Math.max(i, target, prevTarget);
+      for (let k = a; k <= b; k++) {
+        if (k === i) continue;
+        let shift = 0;
+        if (i < target && k > i && k <= target) shift = -(hts[i] + GAP);
+        else if (i > target && k >= target && k < i) shift = hts[i] + GAP;
+        rows[k].style.transform = shift ? 'translateY(' + shift + 'px)' : '';
+      }
+      prevTarget = target;
+    };
+    const tick = () => {
+      if (!dragging) return;
+      const edge = 70;
+      if (lastY < mainRect.top + edge) main.scrollTop -= 10;
+      else if (lastY > bottomLimit - edge) main.scrollTop += 10;
       update();
       raf = requestAnimationFrame(tick);
-    });
+    };
+    const move = (ev) => { lastY = ev.clientY; };
+    const finish = () => {
+      if (!dragging) return;
+      dragging = false;
+      cancelAnimationFrame(raf);
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', finish);
+      handle.removeEventListener('pointercancel', finish);
+      const finalTop = target > i ? base[target] + hts[target] - hts[i] : base[target];
+      li.style.transition = 'transform .15s ease';
+      li.style.transform = 'translateY(' + (finalTop - base[i]) + 'px)';
+      setTimeout(async () => {
+        if (target !== i) await opts.onMove(i, target);
+        // settle everything in place: no animation, no rebuild of the list
+        list.classList.remove('reordering');
+        const a = Math.min(i, target, prevTarget), b = Math.max(i, target, prevTarget);
+        for (let k = a; k <= b; k++) rows[k].style.transform = '';
+        li.style.transition = '';
+        li.style.transform = '';
+        li.classList.remove('dragging');
+        if (target > i) rows[target].after(li);
+        else if (target < i) rows[target].before(li);
+        if (opts.after) opts.after(i, target);
+      }, 160);
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', finish);
+    handle.addEventListener('pointercancel', finish);
+    update();
+    raf = requestAnimationFrame(tick);
   }
 
   // ---------- song menu + rename ----------
@@ -5557,8 +5605,9 @@
 
   // Keep 'queue' in step with manual changes to 'order' so rebuilding the order never drops them.
   function syncQueue() {
-    if (!shuffle) queue = order.slice();
-    else order.forEach((id) => { if (!queue.includes(id)) queue.push(id); });
+    if (!shuffle) { queue = order.slice(); return; }
+    const have = new Set(queue);
+    for (const id of order) if (!have.has(id)) { queue.push(id); have.add(id); }
   }
 
   function moveUpcoming(from, to) {
@@ -5626,8 +5675,7 @@
     if (fullDragging) return;
     const list = $('#fList');
     const empty = $('#fEmpty');
-    list.innerHTML = '';
-    const up = upcomingIds();
+    const up = upcomingIds().filter((id) => songMap.has(id));
     $('#fCount').textContent = up.length ? plural(up.length, 'song') : '';
     if (!up.length) {
       empty.textContent = 'Nothing up next.';
@@ -5635,13 +5683,34 @@
     } else {
       empty.classList.add('hidden');
     }
-    up.forEach((id) => { if (songById(id)) list.appendChild(mkQueueRow(id)); });
+    // Only touch the rows that changed. Skipping to the next song removes one row, adding a song adds one,
+    // so a queue of thousands of songs no longer gets rebuilt every time something happens.
+    const old = Array.from(list.children, (r) => r._id);
+    const m = Math.min(old.length, up.length);
+    let a = 0;
+    while (a < m && old[a] === up[a]) a++;
+    let b = 0;
+    while (b < m - a && old[old.length - 1 - b] === up[up.length - 1 - b]) b++;
+    const rm = old.length - a - b, add = up.length - a - b;
+    if (!rm && !add) return;
+    if (rm + add > 40) {
+      const frag = document.createDocumentFragment();
+      for (const id of up) frag.appendChild(mkQueueRow(id));
+      list.replaceChildren(frag);
+      return;
+    }
+    const kids = Array.from(list.children);
+    const anchor = kids[a + rm] || null;
+    for (let k = 0; k < rm; k++) kids[a + k].remove();
+    for (let k = 0; k < add; k++) list.insertBefore(mkQueueRow(up[a + k]), anchor);
   }
 
+  // no listeners on every row: the Up next list handles taps and drags for all of its rows
   function mkQueueRow(id) {
     const s = songById(id);
     const li = document.createElement('li');
     li.className = 'plrow';
+    li._id = id;
     const slide = document.createElement('div');
     slide.className = 'slide';
     const handle = document.createElement('button');
@@ -5656,18 +5725,27 @@
     t.className = 'title';
     t.textContent = songTitle(s);
     pick.appendChild(t);
-    pick.addEventListener('click', () => playById(id));
     slide.append(handle, pick);
     li.appendChild(slide);
-    attachDrag(li, handle, {
-      list: $('#fList'),
-      scroller: $('#fScroll'),
-      onStart: () => { fullDragging = true; },
-      onMove: (from, to) => moveUpcoming(from, to),
-      after: () => { fullDragging = false; renderFull(); }
-    });
     return li;
   }
+  const queueDragOpts = {
+    list: $('#fList'),
+    scroller: $('#fScroll'),
+    onStart: () => { fullDragging = true; },
+    onMove: (from, to) => moveUpcoming(from, to),
+    after: () => { fullDragging = false; renderFull(); }
+  };
+  $('#fList').addEventListener('pointerdown', (e) => {
+    const h = e.target.closest('.handle');
+    const li = h && h.closest('li');
+    if (li) startDrag(li, h, e, queueDragOpts);
+  });
+  $('#fList').addEventListener('click', (e) => {
+    if (e.target.closest('.handle')) return;
+    const li = e.target.closest('li');
+    if (li && e.target.closest('.pick') && li._id !== undefined) playById(li._id);
+  });
 
   $('#nowArea').addEventListener('click', openFull);
   $('#nowArea').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openFull(); } });
@@ -5997,7 +6075,7 @@
     setPlaybackState('playing');
     $('#now').textContent = songTitle(s);
     setSessionMeta(s);
-    render();
+    paintSongChange();
     if (!wasIdle && shownId !== null && shownId !== id) animateSongChange(oldTitle, dir);
     shownId = id;
     const cur = $('#list .current');
