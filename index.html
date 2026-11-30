@@ -1090,6 +1090,7 @@
   function resetListen(id) { flushTime(); listen = { id, heard: 0, lastT: 0, counted: false }; }
 
   // Seconds actually heard per song. Collected in memory and saved now and then, not on every tick.
+  let listDirty = false; // a list redraw was skipped while the page was hidden
   const pendTime = new Map();
   function flushTime() {
     for (const [id, sec] of pendTime) {
@@ -1122,7 +1123,9 @@
       const id = curId;
       recordListen(id).then(() => {
         const op = tab === 'playlists' && openPl !== null ? playlists.find((p) => p.id === openPl) : null;
-        if (op && plSort(op) !== 'manual' && !document.querySelector('li.plrow.dragging')) renderList();
+        if (op && plSort(op) !== 'manual' && !document.querySelector('li.plrow.dragging')) {
+          if (document.hidden) listDirty = true; else renderList();
+        }
       });
     }
   }
@@ -6245,7 +6248,7 @@
   }
   function sleepTick() {
     if (!sleep || sleep.kind !== 'time') return;
-    if (sleepDue()) sleepFire(false); else paintSleep();
+    if (sleepDue()) sleepFire(false); else if (!document.hidden) paintSleep();
   }
   function setSleepTimer(kind, minutes) {
     if (kind !== 'time' && curId === null) { toast('Nothing is playing'); return; }
@@ -6752,7 +6755,7 @@
     });
     el.addEventListener('timeupdate', () => {
       if (!mine() || userPaused || onSilence) return;
-      paintSeek();
+      if (!document.hidden) paintSeek(); // nobody can see the bar while hidden / locked; it repaints on return
       applySilenceStart();
       trackListen(el.currentTime, el.duration);
       // Move on while the audio is still running. iOS handles a song change fine mid-playback,
@@ -7952,11 +7955,11 @@
   }
   function fxTick(now) {
     fxRaf = 0;
-    if (!fx) return;
+    if (!fx || document.hidden) return; // hidden: the loop stops completely and restarts when the page returns
     fxRaf = requestAnimationFrame(fxTick);
     const dt = Math.min(0.05, (now - fxLast) / 1000);
     fxLast = now;
-    if (fullOpen || document.hidden) return; // nothing to see: hold still
+    if (fullOpen) return; // nothing to see: hold still
     fxTime += dt;
     if (now - fxMeasuredAt > 400) { fxMeasuredAt = now; fxMeasure(); }
     const c = fxCtx;
@@ -7965,6 +7968,13 @@
     try { fx.frame(c, dt, fxTime); } catch { fx = null; c.clearRect(0, 0, S.W, S.H); } // a broken scene just goes away
   }
   window.addEventListener('resize', () => { if (fx) fxMeasure(); });
+  // coming back to the foreground: restart the scene loop and catch every on-screen readout up in one go
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    if (fx && !fxRaf) { fxLast = performance.now(); fxRaf = requestAnimationFrame(fxTick); }
+    try { paintPlayIcon(); paintSeek(); paintSleep(); updatePosition(); } catch { /* ignore */ }
+    if (listDirty) { listDirty = false; try { renderList(); } catch { /* ignore */ } }
+  });
 
   // say hello once on the day a holiday theme turns on by itself
   function greetTheme() {
@@ -7987,7 +7997,7 @@
     applyTheme(false);
     greetTheme();
   };
-  setInterval(themeCheck, 60 * 1000);
+  setInterval(() => { if (!document.hidden) themeCheck(); }, 60 * 1000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) themeCheck(); });
   if (window.matchMedia) { try { matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', startFx); } catch { /* ignore */ } }
 
