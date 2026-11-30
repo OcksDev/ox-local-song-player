@@ -371,6 +371,10 @@
   li.plrow { display: block; position: relative; overflow: hidden; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   li.plrow.current { background: none; }
   .swipe-bg { visibility: hidden; position: absolute; inset: 0; background: #b3304f; color: #fff; font-weight: 600; font-size: 14px; display: flex; align-items: center; justify-content: flex-end; padding-right: 22px; }
+  #dropHint { position: fixed; inset: 10px; z-index: 40; display: none; align-items: center; justify-content: center; text-align: center;
+    border: 3px dashed var(--accent); border-radius: 22px; background: rgba(0,0,0,.72); color: var(--text); font-size: 22px; font-weight: 700; pointer-events: none; }
+  #dropHint.on { display: flex; }
+  #dropHint small { display: block; margin-top: 6px; font-size: 14px; font-weight: 400; color: var(--muted); }
   li.plrow.swiping .swipe-bg { visibility: visible; }
   .slide { border-radius: inherit; position: relative; display: flex; align-items: center; background: var(--ink); touch-action: pan-y; }
   li.plrow.current .slide { background: var(--panel); }
@@ -6775,6 +6779,57 @@
   document.addEventListener('touchstart', () => {}, { passive: true });
   // no pinch zoom on iOS
   ['gesturestart', 'gesturechange', 'gestureend'].forEach((ev) => document.addEventListener(ev, (e) => e.preventDefault()));
+  // ---------- drag audio files (or folders of them) into the window ----------
+  // Works like the Add songs button: they join the library, and the open playlist if one is open.
+  (() => {
+    const hint = document.createElement('div');
+    hint.id = 'dropHint';
+    document.body.appendChild(hint);
+    let depth = 0;
+    const hasFiles = (e) => !!e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
+    const hide = () => { depth = 0; hint.classList.remove('on'); };
+    const entryFiles = (entry) => new Promise((resolve) => {
+      if (entry.isFile) { entry.file((f) => resolve([f]), () => resolve([])); return; }
+      if (!entry.isDirectory) { resolve([]); return; }
+      const reader = entry.createReader(), out = [];
+      const next = () => reader.readEntries(async (list) => {
+        if (!list.length) { resolve(out); return; }
+        for (const c of list) out.push(...await entryFiles(c));
+        next();
+      }, () => resolve(out));
+      next();
+    });
+    document.addEventListener('dragenter', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth++;
+      hint.innerHTML = 'Drop to add songs<small>MP3, M4A, AAC, WAV, FLAC, OGG, OPUS' + ((tab === 'playlists' && openPl !== null) ? ' · they also go into this playlist' : '') + '</small>';
+      hint.classList.add('on');
+    });
+    document.addEventListener('dragover', (e) => { if (hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+    document.addEventListener('dragleave', (e) => { if (hasFiles(e) && --depth <= 0) hide(); });
+    document.addEventListener('drop', async (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      hide();
+      // entries must be read right now, before the drop event ends
+      const items = Array.from(e.dataTransfer.items || []);
+      const entries = items.map((it) => (it.kind === 'file' && it.webkitGetAsEntry ? it.webkitGetAsEntry() : null));
+      let files;
+      if (entries.length && entries.every(Boolean)) {
+        files = [];
+        for (const en of entries) files.push(...await entryFiles(en));
+      } else files = Array.from(e.dataTransfer.files || []);
+      const audio = files.filter((f) => INBOX_AUDIO.test(f.name));
+      if (!audio.length) { toast('No audio files found in what you dropped'); return; }
+      if (!libraryLoaded) { toast('Still loading, try again in a moment'); return; }
+      if (ioBusy) { toast('Please wait, still working...'); return; }
+      const ignored = files.length - audio.length;
+      await addFiles(audio);
+      if (ignored > 0) toast(plural(ignored, 'file') + ' skipped (not audio)');
+    });
+    window.addEventListener('blur', hide);
+  })();
   $('#fileInput').addEventListener('change', (e) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
