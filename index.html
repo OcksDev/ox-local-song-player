@@ -370,7 +370,7 @@
   .act.more { font-size: 22px; line-height: 1; padding: 8px 14px; color: var(--muted); }
   li.plrow { display: block; position: relative; overflow: hidden; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   li.plrow.current { background: none; }
-  .swipe-bg { visibility: hidden; position: absolute; inset: 0; background: #b3304f; color: #fff; font-weight: 600; font-size: 14px; display: flex; align-items: center; justify-content: flex-end; padding-right: 22px; }
+  .swipe-bg { cursor: pointer; visibility: hidden; position: absolute; inset: 0; background: #b3304f; color: #fff; font-weight: 600; font-size: 14px; display: flex; align-items: center; justify-content: flex-end; padding-right: 22px; }
   #ioBar { position: fixed; z-index: 45; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top, 0px) + 12px); width: min(440px, calc(100% - 24px)); box-sizing: border-box;
     background: var(--panel-2); color: var(--text); border-radius: 14px; padding: 10px 14px 12px; box-shadow: 0 8px 28px rgba(0,0,0,.55); display: none; pointer-events: none; }
   #ioBar.on { display: block; }
@@ -2491,19 +2491,71 @@
     toast('Removed from "' + pl.name + '"');
   }
 
-  // swipe a row left to remove it
+  // swipe a row left to reveal a Remove button behind it; tap the button to remove the song.
+  // The row stays open until you tap it, swipe it back, scroll, or open another row.
+  const SWIPE_REVEAL = 88; // px of the row the button takes up
+  let openSwipe = null;
+  function closeOpenSwipe(except) {
+    const o = openSwipe;
+    if (!o || o === except) return;
+    openSwipe = null;
+    o.close();
+  }
+  document.addEventListener('pointerdown', (e) => {
+    if (openSwipe && !openSwipe.li.contains(e.target)) closeOpenSwipe();
+  }, true);
+  document.addEventListener('scroll', () => closeOpenSwipe(), true);
   function attachSwipe(li, slide, onRemove) {
-    let sx = 0, sy = 0, dx = 0, t0 = 0, pid = null, active = false, locked = false;
+    const bg = li.querySelector('.swipe-bg');
+    let sx = 0, sy = 0, dx = 0, t0 = 0, pid = null, active = false, locked = false, startOff = 0;
+    li._open = false;
+    const rest = () => (li._open ? -SWIPE_REVEAL : 0);
+    const close = () => {
+      li._open = false;
+      if (openSwipe && openSwipe.li === li) openSwipe = null;
+      slide.style.transition = 'transform .18s ease';
+      slide.style.transform = '';
+      setTimeout(() => { if (!li._open) li.classList.remove('swiping'); }, 200);
+    };
+    const open = () => {
+      closeOpenSwipe();
+      li._open = true;
+      openSwipe = { li, close };
+      li.classList.add('swiping');
+      slide.style.transition = 'transform .18s ease';
+      slide.style.transform = 'translateX(' + (-SWIPE_REVEAL) + 'px)';
+    };
+    if (bg) {
+      bg.setAttribute('role', 'button');
+      bg.addEventListener('click', (e) => {
+        if (!li._open) return;
+        e.stopPropagation();
+        li._open = false;
+        if (openSwipe && openSwipe.li === li) openSwipe = null;
+        slide.style.transition = 'transform .18s ease';
+        slide.style.transform = 'translateX(-100%)';
+        setTimeout(onRemove, 180);
+      });
+    }
+    // while a row is open, tapping it only closes it (it must not start playing the song)
+    li.addEventListener('click', (e) => {
+      if (!li._open || e.target.closest('.swipe-bg')) return;
+      e.stopPropagation();
+      e.preventDefault();
+      close();
+    }, true);
     li.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.handle') || (e.pointerType === 'mouse' && e.button !== 0)) return;
-      active = true; locked = false; dx = 0;
+      if (e.target.closest('.handle')) { if (li._open) close(); return; }
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (e.target.closest('.swipe-bg')) return; // the button itself
+      active = true; locked = false; dx = 0; startOff = rest();
       sx = e.clientX; sy = e.clientY; t0 = e.timeStamp; pid = e.pointerId;
       slide.style.transition = 'none';
     });
     li.addEventListener('pointermove', (e) => {
       if (pinchActive) {
         // a pinch is not a swipe: put the row back and never remove it
-        if (active) { active = false; slide.style.transition = 'transform .18s ease'; slide.style.transform = ''; setTimeout(() => li.classList.remove('swiping'), 200); }
+        if (active) { active = false; slide.style.transition = 'transform .18s ease'; slide.style.transform = li._open ? 'translateX(' + (-SWIPE_REVEAL) + 'px)' : ''; if (!li._open) setTimeout(() => li.classList.remove('swiping'), 200); }
         return;
       }
       if (!active || e.pointerId !== pid) return;
@@ -2511,16 +2563,19 @@
       if (!locked) {
         if (Math.abs(mx) > 10 && Math.abs(mx) > Math.abs(my) * 1.5) {
           locked = true;
+          closeOpenSwipe(openSwipe && openSwipe.li === li ? openSwipe : undefined);
           li.classList.add('swiping');
           try { li.setPointerCapture(pid); } catch { /* ignore */ }
         } else if (Math.abs(my) > 10) {
           active = false;
-          slide.style.transform = '';
-          li.classList.remove('swiping');
+          slide.style.transition = 'transform .18s ease';
+          slide.style.transform = li._open ? 'translateX(' + (-SWIPE_REVEAL) + 'px)' : '';
+          if (!li._open) li.classList.remove('swiping');
           return;
         } else return;
       }
-      dx = Math.min(0, mx);
+      // the row follows the finger but stops a little past the button
+      dx = Math.max(-(SWIPE_REVEAL + 28), Math.min(0, startOff + mx));
       slide.style.transform = 'translateX(' + dx + 'px)';
     });
     const end = (e) => {
@@ -2529,16 +2584,11 @@
       if (!locked) return;
       li._wasDrag = true;
       setTimeout(() => { li._wasDrag = false; }, 400);
-      const w = li.offsetWidth;
-      const speed = Math.abs(dx) / Math.max(1, e.timeStamp - t0);
-      slide.style.transition = 'transform .18s ease';
-      if (e.type === 'pointerup' && (-dx > w * 0.4 || (-dx > 60 && speed > 0.6))) {
-        slide.style.transform = 'translateX(-100%)';
-        setTimeout(onRemove, 180);
-      } else {
-        slide.style.transform = '';
-        setTimeout(() => li.classList.remove('swiping'), 200);
-      }
+      const speed = Math.abs(dx - startOff) / Math.max(1, e.timeStamp - t0);
+      const flickLeft = (dx - startOff) < -20 && speed > 0.5;
+      const flickRight = (dx - startOff) > 20 && speed > 0.5;
+      if (e.type === 'pointerup' && !flickRight && (flickLeft || -dx > SWIPE_REVEAL * 0.5)) open();
+      else close();
     };
     li.addEventListener('pointerup', end);
     li.addEventListener('pointercancel', end);
