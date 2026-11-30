@@ -4725,12 +4725,12 @@
   // Wraps the WebSocket so it looks like the data channel the sync engine was written for. It only reports "open" once the relay
   // says the other device has joined the same code (anything sent earlier would be lost). While the relay address cannot be
   // reached yet (a brand-new tunnel address can take a minute or two to become visible on some networks) it keeps retrying.
-  function relayChannel(base, room, onWait, onRetry, auto) {
+  function relayChannel(base, room, onWait, onRetry, auto, maxTries) {
     const ch = new EventTarget();
     ch.readyState = 'connecting'; ch.binaryType = 'arraybuffer'; ch.bufferedAmountLowThreshold = 0; ch.why = '';
     const fire = (type, extra) => { const ev = Object.assign(new Event(type), extra || {}); ch.dispatchEvent(ev); const h = ch['on' + type]; if (typeof h === 'function') h.call(ch, ev); };
     const host = base.replace(/^wss?:\/\//, '').split('/')[0];
-    const MAX_TRIES = 30, GAP = 5000;
+    const MAX_TRIES = maxTries || 30, GAP = 5000;
     let ws = null, poll = null, paired = false, ended = false, userClosed = false, tries = 0, retryTimer = null, busyTries = 0;
     Object.defineProperty(ch, 'bufferedAmount', { get: () => (ws ? ws.bufferedAmount : 0) });
     ch.send = (d) => ws.send(d);
@@ -4844,7 +4844,7 @@
         let m; try { m = JSON.parse(line); } catch { continue; }
         if (m.event !== 'message') continue;
         const o = await unseal(km, m.message);
-        if (o && 'u' in o && (!best || m.time >= best.time)) best = { time: m.time, u: o.u };
+        if (o && 'u' in o && Date.now() / 1000 - m.time < 1500 && (!best || m.time >= best.time)) best = { time: m.time, u: o.u };
       }
       return best && best.u ? String(best.u).replace(/\/+$/, '') + '/' + km.token : null;
     } catch { return null; } finally { clearTimeout(t); }
@@ -4856,7 +4856,7 @@
     const ch = new EventTarget();
     ch.readyState = 'connecting'; ch.binaryType = 'arraybuffer'; ch.bufferedAmountLowThreshold = 0; ch.why = '';
     const fire = (type, extra) => { const ev = Object.assign(new Event(type), extra || {}); ch.dispatchEvent(ev); const h = ch['on' + type]; if (typeof h === 'function') h.call(ch, ev); };
-    let km = null, target = null, poll = null, es = null, hello = null, eng = null, ended = false, userClosed = false, opened = false, chain = Promise.resolve();
+    let km = null, target = null, poll = null, es = null, hello = null, eng = null, ended = false, userClosed = false, opened = false, chain = Promise.resolve(), relayDetail = '';
     const sid = b64u(crypto.getRandomValues(new Uint8Array(9))); // names this run of the app in the mailbox
     const ignore = new Map(), seen = new Set();
     const phase = (p) => { if (hooks && hooks.onPhase) hooks.onPhase(p); };
@@ -4876,7 +4876,7 @@
         poll = setInterval(() => { if (t.bufferedAmount <= ch.bufferedAmountLowThreshold) fire('bufferedamountlow'); }, 40);
       };
       t.addEventListener('message', (e) => { if (opened) fire('message', { data: e.data }); });
-      t.addEventListener('close', () => { if (!opened) ch.why = t.why || ch.why; finish(); });
+      t.addEventListener('close', () => { if (!opened) ch.why = (relayDetail ? relayDetail + '\n\nThe relay backup did not work either: ' : '') + (t.why || '') || ch.why; finish(); });
       t.addEventListener('open', up);
       if (t.readyState === 'open') up();
     };
@@ -4898,7 +4898,8 @@
       if (hooks && hooks.log) hooks.log(found ? 'relay address found through the sync key' : 'no relay announced through the sync key');
       if (ended || userClosed) return;
       if (!link) { ch.why = reason + '.' + (detail ? '\n\n' + detail : '') + '\n\nNo relay is running either. Syncing across networks like these needs a relay somewhere (for example relay.js on your PC, started with node relay.js --key YOURKEY).'; return finish(); }
-      wire(relayChannel(link, AUTO_ROOM, hooks && hooks.onWait, hooks && hooks.onRetry, true));
+      relayDetail = reason + (detail ? '\n\n' + detail : '');
+      wire(relayChannel(link, AUTO_ROOM, hooks && hooks.onWait, hooks && hooks.onRetry, true, 3));
     }
     const drop = (e, why) => {
       if (eng !== e || opened) return;
@@ -5502,7 +5503,7 @@
     if (s.phase === 'connect') return 'Found your other device, connecting... (' + secs + 's)';
     if (s.busy) return 'The relay is busy with another sync. Trying again by itself... (' + secs + 's)';
     if (!s.relayOk && s.retry) return (s.phase === 'relay' ? 'A direct connection did not work, so it is trying the relay. ' : '') + 'Cannot reach the relay address yet' + (s.retry >= 2 ? ' (try ' + s.retry + ')' : '') + '. A brand-new tunnel address can take a minute or two to appear on some networks, so this keeps retrying by itself... (' + secs + 's)';
-    if (!s.relayOk) return 'Connecting to your PC relay... (' + secs + 's)';
+    if (!s.relayOk) return (s.phase === 'relay' ? 'A direct connection did not work. Looking for the relay backup... (' : 'Connecting to your PC relay... (') + secs + 's)';
     if (s.auto) return 'Connected to the relay. Waiting for your other device to tap Sync now... (' + secs + 's)';
     return 'Connected to the relay. Waiting for the other device to join with code ' + s.code + '... (' + secs + 's)';
   };
