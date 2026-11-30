@@ -4885,7 +4885,7 @@
       try { await ntfyPost(km.sig, await seal(km, { s: sid, to, k, d })); } catch { /* offline for a moment: the next hello tries again */ }
     };
     const desc = (pc) => ({ type: pc.localDescription.type, sdp: pc.localDescription.sdp });
-    async function toRelay(reason) {
+    async function toRelay(reason, detail) {
       if (ended || userClosed || target) return;
       stopSignal();
       if (eng) { clearTimeout(eng.timer); try { eng.pc.close(); } catch { /* ignore */ } eng = null; }
@@ -4894,17 +4894,21 @@
       let link = null;
       let found = null;
       try { found = await discoverRelay(km); } catch { /* ignore */ }
-      link = found || relayUrl();
-      if (hooks && hooks.log) hooks.log(found ? 'relay address found through the sync key' : link ? 'no relay announced through the sync key; using the old saved relay link' : 'no relay found');
+      link = found; // an old saved relay link is not tried here: it is usually dead, and waiting on it only hides the real problem
+      if (hooks && hooks.log) hooks.log(found ? 'relay address found through the sync key' : 'no relay announced through the sync key');
       if (ended || userClosed) return;
-      if (!link) { ch.why = reason + '.\n\nNo relay is reachable either. To sync across networks that block direct connections, run relay.js on your PC with your sync key (node relay.js --key YOURKEY).'; return finish(); }
+      if (!link) { ch.why = reason + '.' + (detail ? '\n\n' + detail : '') + '\n\nNo relay is running either. Syncing across networks like these needs a relay somewhere (for example relay.js on your PC, started with node relay.js --key YOURKEY).'; return finish(); }
       wire(relayChannel(link, AUTO_ROOM, hooks && hooks.onWait, hooks && hooks.onRetry, true));
     }
     const drop = (e, why) => {
       if (eng !== e || opened) return;
-      if (hooks && hooks.log) hooks.log('direct connection failed (' + why + '): ice=' + e.pc.iceConnectionState + ', own candidate types: ' + ([...e.types].join(',') || 'none') + ', candidates received from the other device: ' + e.rc + ', other device answered: ' + e.live);
+      const diag = 'direct connection failed (' + why + '): ice=' + e.pc.iceConnectionState + ', own candidate types: ' + ([...e.types].join(',') || 'none') + ', candidates received from the other device: ' + e.rc + ', other device answered: ' + e.live;
+      if (hooks && hooks.log) hooks.log(diag);
+      const hint = e.rc === 0 ? 'No connection details arrived from the other device. The free mailbox may be limiting this network for a minute; wait and try again.'
+        : (!e.types.has('srflx') && !e.types.has('relay')) ? 'This network seems to block the public address lookup (STUN). That is common with some VPNs, private DNS, content filters and public Wi-Fi. Try another network, or turn those off.'
+        : 'The two networks do not allow a direct path. That is typical when one device is on mobile data, or when the router does not let devices reach each other through their public address.';
       clearTimeout(e.timer); try { e.pc.close(); } catch { /* ignore */ } eng = null;
-      if (e.live) { say('relay', null, e.peer); return toRelay('Your other device was found but no direct connection was possible (' + why + ')'); }
+      if (e.live) { say('relay', null, e.peer); return toRelay('Your other device was found, but no direct connection was possible (' + why + ')', hint + '\n\nDetails: ' + diag); }
       ignore.set(e.peer, Date.now() + 60000); // probably a device that has already been closed
       phase('wait'); say('hi');
     };
