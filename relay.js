@@ -379,13 +379,13 @@ function copyText(t) {
     return true;
   } catch { return false; }
 }
-function showLink(base) {
+function showLink(base, holdAnnounce) {
   pubBase = base;
   const link = base + '/' + TOKEN;
   try { fs.writeFileSync(path.join(__dirname, 'relay-link.txt'), link + '\n', { mode: 0o600 }); } catch { /* ignore */ }
   const real = base.indexOf('YOUR-ADDRESS') < 0;
   const copied = real && !cfg.key && copyText(link);
-  if (real && cfg.key) startAnnouncing(base);
+  if (real && cfg.key && !holdAnnounce) startAnnouncing(base);
   const stable = MODE === 'tailscale' || MODE === 'none';
   if (cfg.key) {
     console.log('\n==============================================================');
@@ -414,18 +414,16 @@ async function dnsCheck(url) {
   if (typeof fetch !== 'function' || typeof AbortSignal.timeout !== 'function') return;
   const host = url.replace(/^https:\/\//, '');
   const t0 = Date.now();
-  while (Date.now() - t0 < 180000) {
-    try {
-      const r = await fetch('https://cloudflare-dns.com/dns-query?name=' + host + '&type=A', { headers: { accept: 'application/dns-json' }, signal: AbortSignal.timeout(5000) });
-      const j = await r.json();
-      if (j && j.Answer && j.Answer.length) {
-        log('The new address is now public. Devices can sync with this link. (A device whose DNS is slow may need a minute or two more: the app keeps retrying by itself.)');
-        return;
-      }
-    } catch { /* try again */ }
-    await new Promise((r) => setTimeout(r, 2000));
+  const seen = async (u, h) => { try { const x = await fetch(u + host + '&type=A', { headers: h, signal: AbortSignal.timeout(4000) }); const j = await x.json(); return !!(j && j.Answer && j.Answer.length); } catch { return false; } };
+  while (Date.now() - t0 < 120000) {
+    const [a, b] = await Promise.all([
+      seen('https://cloudflare-dns.com/dns-query?name=', { accept: 'application/dns-json' }),
+      seen('https://dns.google/resolve?name=', {}),
+    ]);
+    if (a && b) { log('Address is public. Ready.'); return; }
+    await new Promise((r2) => setTimeout(r2, 400));
   }
-  log('The new address is still not visible on public DNS after 3 minutes. Restart this program to get a new one.');
+  log('Address still not visible on public DNS after 2 minutes. Announcing anyway.');
 }
 function startTunnel() {
   const targs = ['tunnel', '--no-autoupdate'];
@@ -435,7 +433,15 @@ function startTunnel() {
   const t = spawn('cloudflared', targs, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   let url = null, shown = false;
   const tail = [];
-  const finish = () => { if (shown || !url) return; shown = true; showLink('wss://' + url.slice(8)); dnsCheck(url); };
+  // The address is announced to the devices ONLY once it resolves on public DNS. Announcing earlier made devices ask for a name that did
+  // not exist yet; their DNS then remembered "not found" and the first sync took a minute or two.
+  const finish = () => {
+    if (shown || !url) return;
+    shown = true;
+    const base = 'wss://' + url.slice(8);
+    showLink(base, true);
+    dnsCheck(url).then(() => { if (cfg.key) startAnnouncing(base); });
+  };
   const onLine = (line) => {
     line = line.trim();
     if (!line) return;

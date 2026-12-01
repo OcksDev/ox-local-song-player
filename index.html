@@ -5577,7 +5577,7 @@
     ch.readyState = 'connecting'; ch.binaryType = 'arraybuffer'; ch.bufferedAmountLowThreshold = 0; ch.why = '';
     const fire = (type, extra) => { const ev = Object.assign(new Event(type), extra || {}); ch.dispatchEvent(ev); const h = ch['on' + type]; if (typeof h === 'function') h.call(ch, ev); };
     const host = base.replace(/^wss?:\/\//, '').split('/')[0];
-    const MAX_TRIES = maxTries || 30, GAP = 5000;
+    const MAX_TRIES = maxTries || 30, GAP = 1500;
     let ws = null, poll = null, paired = false, ended = false, userClosed = false, tries = 0, retryTimer = null, busyTries = 0;
     Object.defineProperty(ch, 'bufferedAmount', { get: () => (ws ? ws.bufferedAmount : 0) });
     ch.send = (d) => ws.send(d);
@@ -5586,10 +5586,10 @@
     // when the connection is refused the browser says nothing about why, so ask the relay address directly to find out
     async function diagnose() {
       const url = base.replace(/^ws/, 'http').replace(/^(https?:\/\/[^/]+).*$/, '$1/');
-      const tryFetch = async (opts) => { const c = new AbortController(), t = setTimeout(() => c.abort(), 7000); try { return await fetch(url, Object.assign({ cache: 'no-store', signal: c.signal }, opts)); } finally { clearTimeout(t); } };
-      try { const r = await tryFetch({ mode: 'cors' }); if (/OXLSP relay/.test(await r.text())) return { kind: 'refused', msg: 'The relay on your PC answered, but it refused this connection.\n\nMost likely the secret part of the relay link is wrong or old (copy the full link from the relay window again), or two devices are already using this code.' }; } catch { /* try the next probe */ }
-      try { await tryFetch({ mode: 'no-cors' }); return { kind: 'edge', msg: 'This device reached ' + host + ' but it is not connected to the relay on your PC.\n\nThe tunnel may not have finished starting, or relay.js / cloudflared stopped. Look at the relay window for errors, restart relay.js, wait for the link to appear, and paste the new link on both devices.' }; } catch { /* nothing reached */ }
-      return { kind: 'dns', msg: 'This device cannot reach ' + host + '.\n\nA brand-new tunnel address can take a minute or two to become visible on some networks. If it never does, the cause is usually DNS or a block on this device: a VPN, private DNS, content filter, or a Wi-Fi that blocks trycloudflare.com. Try mobile data or another Wi-Fi, or set this device’s DNS to 1.1.1.1. To check, open https://' + host + '/ in this device’s browser: it should say "OXLSP relay is running."' };
+      const tryFetch = async (opts) => { const c = new AbortController(), t = setTimeout(() => c.abort(), 3000); try { return await fetch(url, Object.assign({ cache: 'no-store', signal: c.signal }, opts)); } finally { clearTimeout(t); } };
+      try { const r = await tryFetch({ mode: 'cors' }); if (/OXLSP relay/.test(await r.text())) return { kind: 'refused', msg: 'Relay refused the connection. Check the link or key.' }; } catch { /* try the next probe */ }
+      try { await tryFetch({ mode: 'no-cors' }); return { kind: 'edge', msg: 'Relay is not running on your PC.' }; } catch { /* nothing reached */ }
+      return { kind: 'dns', msg: 'Cannot reach the relay.' };
     }
     // one connection attempt ended before the other device joined
     async function failed(code) {
@@ -5598,18 +5598,18 @@
       // the relay is busy with another pair (4003), or the device we were matched with had already gone (4001, only on the shared 'Sync now' code): just wait and try again
       if (code === 4003 || (auto && code === 4001)) {
         busyTries++;
-        if (busyTries <= 120) { if (onRetry) onRetry(busyTries, 'busy'); retryTimer = setTimeout(attempt, code === 4003 ? 4000 : 1500); return; }
-        ch.why = 'The relay stayed busy for too long. Try again in a moment.';
+        if (busyTries <= 120) { if (onRetry) onRetry(busyTries, 'busy'); retryTimer = setTimeout(attempt, code === 4003 ? 2000 : 1000); return; }
+        ch.why = 'Relay stayed busy. Try again.';
         return finish();
       }
-      if (code === 4002) ch.why = 'Nobody joined within 15 minutes, so the relay dropped this code.';
-      else if (code === 4001) ch.why = 'The other device left before the sync started.';
+      if (code === 4002) ch.why = 'Nobody joined in time.';
+      else if (code === 4001) ch.why = 'The other device left.';
       if (ch.why) return finish();
       let d;
       try { d = await diagnose(); } catch { d = { kind: 'dns', msg: 'Could not reach the relay.' }; }
       if (ended || userClosed) return finish();
       if (d.kind !== 'refused' && tries < MAX_TRIES) { if (onRetry) onRetry(tries, d.kind); retryTimer = setTimeout(attempt, GAP); return; }
-      ch.why = d.msg + (tries > 1 ? '\n\n(It kept trying for ' + Math.round(((tries - 1) * GAP) / 1000) + ' seconds.)' : '');
+      ch.why = d.msg;
       finish();
     }
     function attempt() {
@@ -5617,7 +5617,7 @@
       tries++;
       let sock;
       try { sock = new WebSocket(base + '?room=' + encodeURIComponent(room)); } catch {
-        ch.why = 'The relay link is not valid.';
+        ch.why = 'Relay link is not valid.';
         setTimeout(finish, 0);
         return;
       }
@@ -5748,13 +5748,13 @@
         if (link) {
           log('relay address found through the sync key');
           phase('relay');
-          wire(relayChannel(link, AUTO_ROOM, hooks && hooks.onWait, hooks && hooks.onRetry, true, 12));
+          wire(relayChannel(link, AUTO_ROOM, hooks && hooks.onWait, hooks && hooks.onRetry, true, 40));
           return;
         }
         if (tries === 1 || tries % 6 === 0) log('no relay found yet: ' + discoverWhy);
         phase('find');
-        if (Date.now() - t0 < (waitMs || 0)) { findTimer = setTimeout(look, 5000); return; }
-        ch.why = 'No relay found (' + discoverWhy + ').\n\nStart it on your PC: open OXLSP there and tap Sync now (one-time setup under Sync Devices > Set up "Start relay"), or run  node relay.js --key YOURKEY.';
+        if (Date.now() - t0 < (waitMs || 0)) { findTimer = setTimeout(look, 1500); return; }
+        ch.why = 'No relay found. Start it on your PC.';
         finish();
       };
       look();
@@ -6352,13 +6352,11 @@
     if (s.statusEl && s.statusEl.isConnected) s.statusEl.textContent = text;
   }
   const waitText = (s) => {
-    const secs = Math.round((Date.now() - (s.since || Date.now())) / 1000);
-    if (s.phase === 'find') return (s.starting ? 'Starting the relay on this PC' : 'Looking for your relay') + '... (' + secs + 's) If it is not running, start it by tapping Sync now in OXLSP on your PC. This keeps checking by itself.';
-    if (s.busy) return 'The relay is busy with another sync. Trying again by itself... (' + secs + 's)';
-    if (!s.relayOk && s.retry) return 'Cannot reach the relay address yet' + (s.retry >= 2 ? ' (try ' + s.retry + ')' : '') + '. A brand-new tunnel address can take a minute or two to appear on some networks, so this keeps retrying by itself... (' + secs + 's)';
-    if (!s.relayOk) return 'Connecting to your PC relay... (' + secs + 's)';
-    if (s.auto) return 'Connected to the relay. Waiting for your other device to tap Sync now... (' + secs + 's)';
-    return 'Connected to the relay. Waiting for the other device to join with code ' + s.code + '... (' + secs + 's)';
+    if (s.phase === 'find') return s.starting ? 'Starting relay\u2026' : 'Looking for relay\u2026';
+    if (s.busy) return 'Relay busy. Retrying\u2026';
+    if (!s.relayOk) return 'Connecting\u2026';
+    if (s.auto) return 'Waiting for other device\u2026';
+    return 'Waiting for other device (code ' + s.code + ')\u2026';
   };
   // gives up if the other device never shows up, and keeps the on-screen status fresh meanwhile
   function armConnect(s, ms) {
@@ -6367,7 +6365,7 @@
     s.timer = setTimeout(() => {
       if (syncSess !== s || s.open) return;
       if (s.quiet) { slog('auto sync: nobody else showed up, stopped listening'); syncTeardown(); return; }
-      syncReport(s.relayOk ? (s.auto ? 'The other device did not tap Sync now within 15 minutes. Start again, and tap Sync now on the other device too.' : 'The other device did not join with code ' + s.code + '. Start again and enter the code there quickly.') : 'Could not reach the relay.\n\nCheck that relay.js is running on your PC (tap Sync now there) and that both devices use the same sync key.', 'Could not connect');
+      syncReport(s.relayOk ? 'The other device did not join.' : 'Could not reach the relay.', 'Could not connect');
     }, ms);
     const tick = setInterval(() => {
       if (syncSess !== s || s.open) { clearInterval(tick); return; }
@@ -6387,7 +6385,7 @@
     if (syncSess) {
       syncPanel((panel) => {
         syncHead(panel, 'Sync Devices');
-        syncSess.statusEl = syncNote(panel, syncSess.status || 'Sync in progress. Keep this screen open.');
+        syncSess.statusEl = syncNote(panel, syncSess.status || 'Syncing\u2026');
         syncBtn(panel, 'Stop sync', () => syncStop('Sync stopped'));
         sheetCancel(panel, 'Close');
       });
@@ -6396,7 +6394,6 @@
     if (ioBusy || normBusy) { toast('Please wait, still working...'); return; }
     syncPanel((panel) => {
       syncHead(panel, 'Sync Devices');
-      syncNote(panel, 'Keeps songs, playlists, covers, titles and listening stats the same on two devices, from any network. The data passes through a relay program running on your own PC (nothing goes to anyone else’s server) and is not kept there.\n\nSet up (one time):\n1. Sync key: on one device tap Sync key > Create a new key, then on your other device tap Sync key and enter the same key.\n2. Set up “Start relay”: on the PC that will run the relay (needs Node.js), tap Set up “Start relay” on this PC and run the command it shows in a terminal.\n\nOnce it is set up, your devices sync automatically when the app opens (you can turn this off under Sync key).\n\nManual Syncing:\nTap Sync now on both devices and keep both screens on until it finishes. On the PC, Sync now also starts the relay for you. Only what one device lacks is copied, so after the first long sync it takes seconds.');
       // on a PC (mouse and trackpad) this also starts the relay on this PC first
       const go = (dir) => {
         const desktop = window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches;
@@ -6430,7 +6427,7 @@
           clearTimeout(s.timer);
           s.open = true;
           ioBusy = true; took = true;
-          s.status = 'Syncing. Keep this screen open until it finishes.';
+          s.status = 'Syncing\u2026';
           closeSheet();
           ioProg('Syncing: comparing libraries', 0);
           try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then((w) => { if (syncSess === s) s.wake = w; else w.release(); }).catch(() => {}); } catch { /* ignore */ }
@@ -6441,7 +6438,7 @@
       if (syncSess === s) {
         if (!s.open && s.quiet) { slog('auto sync stopped: ' + String(ch.why || (e && e.message) || 'unknown').replace(/\n+/g, ' ')); syncTeardown(); }
         else if (!s.open && ch.why) syncReport(ch.why, 'Could not connect');
-        else syncReport('Sync stopped: ' + ((e && e.message) || 'unknown error') + '.\n\nRun it again and it carries on where it left off. Songs that already arrived are kept.');
+        else syncReport('Sync stopped: ' + ((e && e.message) || 'unknown error'));
       }
     } finally {
       if (took) { ioProgEnd(); ioBusy = false; }
@@ -6482,7 +6479,6 @@
     const key = syncKey();
     syncOpen(AUTO_ROOM, false, (panel, s) => {
       syncHead(panel, 'Syncing\u2026');
-      syncNote(panel, 'Open OXLSP on your other device (with auto-sync on it finds this one by itself), or tap Sync now there. The sync starts as soon as both are connected. Keep this screen open.');
       s.statusEl = syncNote(panel, s.status);
       syncBtn(panel, 'Stop sync', () => syncStop('Sync stopped'));
     }, { key, starting: !!starting, dir: dir || 'merge' });
@@ -6581,7 +6577,6 @@
       const big = syncNote(panel, code.slice(0, 3) + ' ' + code.slice(3));
       big.style.fontSize = '36px'; big.style.fontWeight = '700'; big.style.letterSpacing = '4px'; big.style.textAlign = 'center';
       s.statusEl = syncNote(panel, s.status);
-      syncNote(panel, 'Syncing starts by itself as soon as the other device joins. Keep this screen open.');
       syncBtn(panel, 'Stop sync', () => syncStop('Sync stopped'));
     });
   }
@@ -6597,7 +6592,6 @@
         syncOpen(code, false, (q, s) => {
           syncHead(q, 'Joining...');
           s.statusEl = syncNote(q, s.status);
-          syncNote(q, 'Syncing starts by itself once both devices are connected. Keep this screen open.');
           syncBtn(q, 'Stop sync', () => syncStop('Sync stopped'));
         });
       }, true);
