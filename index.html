@@ -3229,8 +3229,7 @@
     }
     opt('Stats', () => afterSheet(() => openSongStats(s.id)));
     opt('Reset stats', () => afterSheet(() => resetStats([s.id])), true);
-    opt('Rename', () => renameSong(s));
-    opt(songArtist(s) ? 'Edit artist' : 'Add artist', () => editArtist(s));
+    opt('Title/Artist\u2026', () => afterSheet(() => openTitleArtistMenu(s.id)));
     opt('Delete', () => removeSong(s), true);
     sheetCancel(panel, 'Cancel');
     showSheet();
@@ -3325,6 +3324,34 @@
       glow.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 800, easing: 'ease-in-out', fill: 'forwards' }).onfinish = () => glow.remove();
     }
     centerRowSettled(find);
+  }
+
+  // the title and artist controls of a song, plus a swap button
+  function openTitleArtistMenu(songId) {
+    const s = songById(songId);
+    if (!s) return;
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'Title/Artist';
+    panel.appendChild(h);
+    sheetOpt(panel, 'Rename', () => { closeSheet(); renameSong(s); });
+    sheetOpt(panel, songArtist(s) ? 'Edit artist' : 'Add artist', () => { closeSheet(); editArtist(s); });
+    sheetOpt(panel, 'Swap artist and title', () => { closeSheet(); swapTitleArtist(s); });
+    sheetOpt(panel, 'Back', () => { closeSheet(); afterSheet(() => openSongMenu(songId)); });
+    sheetCancel(panel, 'Cancel');
+    showSheet();
+  }
+
+  async function swapTitleArtist(s) {
+    const title = songTitle(s), artist = songArtist(s);
+    if (!artist) { toast('This song has no artist to swap'); return; }
+    await saveSongMeta(s.id, { title: artist, artist: cleanArtist(title) });
+    s.title = artist;
+    s.artist = cleanArtist(title) || undefined;
+    if (s.id === curId) { $('#now').textContent = s.title; setSessionMeta(s); }
+    await loadAll();
+    toast('Swapped artist and title');
   }
 
   async function renameSong(s) {
@@ -3895,6 +3922,42 @@
     panel.appendChild(done);
   }
 
+  // Songs that were never played have no known length yet. Read it from each file so durations and stats can use it.
+  function audioLength(blob) {
+    return new Promise((res) => {
+      const url = URL.createObjectURL(blob);
+      const a = new Audio();
+      let done = false;
+      const end = (d) => { if (done) return; done = true; clearTimeout(t); a.removeAttribute('src'); try { a.load(); } catch { /* ignore */ } URL.revokeObjectURL(url); res(d); };
+      const t = setTimeout(() => end(0), 10000);
+      a.preload = 'metadata';
+      a.addEventListener('loadedmetadata', () => end(isFinite(a.duration) ? a.duration : 0));
+      a.addEventListener('error', () => end(0));
+      a.src = url;
+    });
+  }
+  async function measureUnlistened() {
+    if (normBusy || ioBusy) { toast('Please wait, still working...'); return; }
+    const todo = songs.filter((x) => !(statOf(x.id).dur > 0));
+    if (!songs.length) { toast('No songs yet'); return; }
+    if (!todo.length) { toast('Every song already has its length'); return; }
+    normBusy = true;
+    let ok = 0, failed = 0;
+    try {
+      for (let i = 0; i < todo.length; i++) {
+        toast('Measuring song ' + (i + 1) + ' of ' + todo.length + '...', { progress: true });
+        const x = todo[i];
+        if (!songById(x.id)) continue; // deleted meanwhile
+        const d = x.blob ? await audioLength(x.blob) : 0;
+        if (d > 0) { recordDuration(x.id, d); ok++; } else failed++;
+        await new Promise((res) => setTimeout(res, 0));
+      }
+    } finally {
+      normBusy = false;
+    }
+    toast('Measured ' + plural(ok, 'song') + (failed ? ', ' + failed + ' could not be read' : ''));
+  }
+
   // ---------- Fix submenu ----------
   function openFixMenu() {
     const panel = $('#sheetPanel');
@@ -3903,6 +3966,7 @@
     h.textContent = 'Fix';
     panel.appendChild(h);
     sheetOpt(panel, 'Normalize audio of all songs', () => { closeSheet(); normalizeAllSongs(); });
+    sheetOpt(panel, 'Measure length of unlistened songs', () => { closeSheet(); measureUnlistened(); });
     sheetOpt(panel, 'Scan for duplicate songs\u2026', () => { closeSheet(); afterSheet(openDuplicateScan); });
     sheetOpt(panel, 'Sync delete records\u2026', () => { closeSheet(); afterSheet(openTombMenu); });
     sheetCancel(panel, 'Cancel');
