@@ -5706,6 +5706,31 @@
     } catch (e) { discoverWhy = 'could not reach ntfy.sh (' + ((e && e.name === 'AbortError') ? 'timed out' : (e && e.message) || 'network error') + ')'; return null; } finally { clearTimeout(t); }
   }
 
+  // Waits on ntfy.sh for the relay's announcement to be PUSHED to us (an open stream), instead of asking again and again.
+  // A relay that is starting up is found the moment it announces itself, not on the next poll. Returns the link, or null after ms.
+  async function discoverRelayLive(km, ms, setAbort) {
+    const c = new AbortController(), t = setTimeout(() => c.abort(), ms);
+    if (setAbort) setAbort(c);
+    try {
+      const r = await fetch(NTFY + '/' + km.rel + '/json?since=latest', { cache: 'no-store', signal: c.signal });
+      if (!r.ok || !r.body) return null;
+      const rd = r.body.getReader(), dec = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { value, done } = await rd.read();
+        if (done) return null;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split('\n'); buf = lines.pop();
+        for (const line of lines) {
+          let m; try { m = JSON.parse(line); } catch { continue; }
+          if (!m || m.event !== 'message') continue;
+          const o = await unseal(km, m.message);
+          if (o && o.u && Date.now() / 1000 - m.time < 1500) { c.abort(); return String(o.u).replace(/\/+$/, '') + '/' + km.token; }
+        }
+      }
+    } catch { return null; } finally { clearTimeout(t); if (setAbort) setAbort(null); }
+  }
+
   // A channel that looks like the one relayChannel gives. It finds the relay through the sync key (the relay announces its current
   // address, encrypted, in the key's mailbox) and connects straight to it: no direct device-to-device attempt first.
   // While no relay has announced itself yet (for example it was just started from the app) it keeps looking for up to waitMs.
@@ -5714,13 +5739,13 @@
     const ch = new EventTarget();
     ch.readyState = 'connecting'; ch.binaryType = 'arraybuffer'; ch.bufferedAmountLowThreshold = 0; ch.why = '';
     const fire = (type, extra) => { const ev = Object.assign(new Event(type), extra || {}); ch.dispatchEvent(ev); const h = ch['on' + type]; if (typeof h === 'function') h.call(ch, ev); };
-    let target = null, poll = null, findTimer = null, ended = false, userClosed = false, opened = false;
+    let target = null, poll = null, findTimer = null, ended = false, userClosed = false, opened = false, liveAbort = null;
     const phase = (p) => { if (hooks && hooks.onPhase) hooks.onPhase(p); };
     const log = (m) => { if (hooks && hooks.log) hooks.log(m); };
     Object.defineProperty(ch, 'bufferedAmount', { get: () => (target ? target.bufferedAmount : 0) });
     ch.send = (d) => target.send(d);
-    const finish = () => { if (ended) return; ended = true; clearTimeout(findTimer); clearInterval(poll); ch.readyState = 'closed'; fire('close'); };
-    ch.close = () => { userClosed = true; clearTimeout(findTimer); try { if (target) target.close(); } catch { /* ignore */ } if (!opened) finish(); };
+    const finish = () => { if (ended) return; ended = true; clearTimeout(findTimer); clearInterval(poll); try { if (liveAbort) liveAbort.abort(); } catch { /* ignore */ } ch.readyState = 'closed'; fire('close'); };
+    ch.close = () => { userClosed = true; clearTimeout(findTimer); try { if (liveAbort) liveAbort.abort(); } catch { /* ignore */ } try { if (target) target.close(); } catch { /* ignore */ } if (!opened) finish(); };
     const wire = (t) => {
       target = t;
       const up = () => {
@@ -5753,7 +5778,15 @@
         }
         if (tries === 1 || tries % 6 === 0) log('no relay found yet: ' + discoverWhy);
         phase('find');
-        if (Date.now() - t0 < (waitMs || 0)) { findTimer = setTimeout(look, 1500); return; }
+        const left = (waitMs || 0) - (Date.now() - t0);
+        if (left > 0) {
+          // keep a stream open so the announcement reaches us the instant the relay sends it; if the stream drops, look again shortly
+          const live = await discoverRelayLive(km, Math.min(left, 40000), (c) => { liveAbort = c; });
+          if (ended || userClosed) return finish();
+          if (live) { log('relay announced itself'); phase('relay'); wire(relayChannel(live, AUTO_ROOM, hooks && hooks.onWait, hooks && hooks.onRetry, true, 40)); return; }
+          findTimer = setTimeout(look, 300);
+          return;
+        }
         ch.why = 'No relay found. Start it on your PC.';
         finish();
       };

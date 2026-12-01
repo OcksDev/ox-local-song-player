@@ -180,7 +180,8 @@ const TOKEN = cfg.key ? crypto.createHash('sha256').update('oxlsp/relay/' + cfg.
 const sameToken = (a) => { const x = Buffer.from(a), y = Buffer.from(TOKEN); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
 const ts = () => new Date().toLocaleTimeString();
-const log = (m) => console.log(ts() + '  ' + m);
+const T0 = Date.now();
+const log = (m) => console.log(ts() + ' (+' + ((Date.now() - T0) / 1000).toFixed(1) + 's)  ' + m); // +Ns = time since this relay started, to see where start-up time goes
 const fmt = (b) => (b >= 1073741824 ? (b / 1073741824).toFixed(2) + ' GB' : (b / 1048576).toFixed(1) + ' MB');
 
 // ----- minimal WebSocket framing (RFC 6455) -----
@@ -414,14 +415,14 @@ async function dnsCheck(url) {
   if (typeof fetch !== 'function' || typeof AbortSignal.timeout !== 'function') return;
   const host = url.replace(/^https:\/\//, '');
   const t0 = Date.now();
-  const seen = async (u, h) => { try { const x = await fetch(u + host + '&type=A', { headers: h, signal: AbortSignal.timeout(4000) }); const j = await x.json(); return !!(j && j.Answer && j.Answer.length); } catch { return false; } };
+  const seen = async (u, h) => { try { const x = await fetch(u + host + '&type=A', { headers: h, signal: AbortSignal.timeout(2500) }); const j = await x.json(); return !!(j && j.Answer && j.Answer.length); } catch { return false; } };
   while (Date.now() - t0 < 120000) {
     const [a, b] = await Promise.all([
       seen('https://cloudflare-dns.com/dns-query?name=', { accept: 'application/dns-json' }),
       seen('https://dns.google/resolve?name=', {}),
     ]);
     if (a && b) { log('Address is public. Ready.'); return; }
-    await new Promise((r2) => setTimeout(r2, 400));
+    await new Promise((r2) => setTimeout(r2, 250));
   }
   log('Address still not visible on public DNS after 2 minutes. Announcing anyway.');
 }
@@ -431,23 +432,30 @@ function startTunnel() {
   if (!args.includes('--quic')) targs.push('--protocol', 'http2');
   targs.push('--url', 'http://127.0.0.1:' + PORT);
   const t = spawn('cloudflared', targs, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-  let url = null, shown = false;
+  let url = null, shown = false, registered = false, dnsOk = false, announcedNow = false;
   const tail = [];
+  // announce only when BOTH are true: the tunnel is connected and the name is visible on public DNS. The DNS check starts
+  // the moment the address is assigned, in parallel with the tunnel connecting, instead of after it.
+  const go = () => {
+    if (announcedNow || !registered || !dnsOk) return;
+    announcedNow = true;
+    if (cfg.key) startAnnouncing('wss://' + url.slice(8));
+  };
   // The address is announced to the devices ONLY once it resolves on public DNS. Announcing earlier made devices ask for a name that did
   // not exist yet; their DNS then remembered "not found" and the first sync took a minute or two.
   const finish = () => {
     if (shown || !url) return;
     shown = true;
-    const base = 'wss://' + url.slice(8);
-    showLink(base, true);
-    dnsCheck(url).then(() => { if (cfg.key) startAnnouncing(base); });
+    log('Tunnel connected.');
+    showLink('wss://' + url.slice(8), true);
+    registered = true; go();
   };
   const onLine = (line) => {
     line = line.trim();
     if (!line) return;
     tail.push(line); if (tail.length > 12) tail.shift();
     const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(line);
-    if (m && !url) { url = m[0]; log('Tunnel address assigned, connecting the tunnel...'); }
+    if (m && !url) { url = m[0]; log('Tunnel address assigned, connecting the tunnel...'); dnsCheck(url).then(() => { dnsOk = true; log('Address visible on public DNS.'); go(); }); }
     if (/Registered tunnel connection/i.test(line)) finish();
     else if (/\b(ERR|error)\b/i.test(line)) console.log('  cloudflared: ' + line.slice(0, 220));
   };
