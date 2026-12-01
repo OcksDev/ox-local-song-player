@@ -1,5 +1,5 @@
 // Bump this version string whenever you change any app file. The app's footer shows it too.
-const CACHE = 'OXLSP - v160';
+const CACHE = 'OXLSP - v159';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -39,16 +39,5 @@ self.addEventListener('fetch', (e) => {
         return res;
       })
       .catch(() => caches.match(req, { ignoreSearch: true }).then((hit) => hit || caches.match('./index.html')))
-  );
-});
-
-// Tapping the sleep timer notification opens the app.
-self.addEventListener('notificationclick', (e) => {
-  e.notification.close();
-  e.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
-      for (const c of list) { if ('focus' in c) return c.focus(); }
-      return self.clients.openWindow('./');
-    })
   );
 });
