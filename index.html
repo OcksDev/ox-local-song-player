@@ -38,6 +38,14 @@
   @media (hover: hover) and (pointer: fine) { .sbar.show { pointer-events: auto; } }
   .sbar.drag::after, .sbar:hover::after { width: 5px; right: 2px; background: rgba(var(--accent-rgb), .75); }
   .sbar.hide { display: none; }
+  /* touch screens: a fat handle that can really be grabbed. It takes touches only while it is showing (right after scrolling),
+     and only along its own length, so the buttons at the row ends keep working the rest of the time */
+  @media (pointer: coarse) {
+    .sbar { width: 36px; }
+    .sbar.show { pointer-events: auto; }
+    .sbar::after { right: 6px; width: 7px; border-radius: 7px; background: rgba(var(--accent-rgb), .8); }
+    .sbar.drag::after { right: 4px; width: 12px; background: rgba(var(--accent-rgb), .95); }
+  }
   html { height: 100%; margin: 0; background: var(--panel); overflow: hidden; overscroll-behavior: none; }
   /* Desktop installed app with the manifest's "window-controls-overlay": the page fills the title bar, which then
      shows only this title and the window buttons. Everywhere else the strip stays hidden. */
@@ -882,7 +890,8 @@
     document.body.appendChild(bar);
     el._sbar = bar;
     let hideT = null, dragging = null;
-    const thumbMin = 36;
+    const coarse = window.matchMedia && matchMedia('(pointer: coarse)').matches;
+    const thumbMin = coarse ? 64 : 36;
     function metrics() {
       const ch = el.clientHeight, sh = el.scrollHeight;
       return { ch, sh, can: ch > 0 && sh > ch + 2 };
@@ -896,14 +905,14 @@
       const th = Math.max(thumbMin, Math.round(track * m.ch / m.sh));
       const max = m.sh - m.ch;
       const top = r.top + pad + (track - th) * (max ? Math.min(1, Math.max(0, el.scrollTop / max)) : 0);
-      bar.style.cssText = 'left:' + (r.right - 16) + 'px;top:' + Math.round(top) + 'px;height:' + th + 'px';
+      bar.style.cssText = 'left:' + (r.right - (bar.offsetWidth || 16)) + 'px;top:' + Math.round(top) + 'px;height:' + th + 'px';
       return true;
     }
     function flash() {
       if (!place()) return;
       bar.classList.add('show');
       clearTimeout(hideT);
-      hideT = setTimeout(() => { if (!dragging) bar.classList.remove('show'); }, 900);
+      hideT = setTimeout(() => { if (!dragging) bar.classList.remove('show'); }, coarse ? 2500 : 900);
     }
     el.addEventListener('scroll', flash, { passive: true });
     bar.addEventListener('pointerdown', (e) => {
@@ -3413,7 +3422,42 @@
     panel.appendChild(h);
     sheetOpt(panel, 'Normalize audio of all songs', () => { closeSheet(); normalizeAllSongs(); });
     sheetOpt(panel, 'Scan for duplicate songs\u2026', () => { closeSheet(); afterSheet(openDuplicateScan); });
+    sheetOpt(panel, 'Sync delete records\u2026', () => { closeSheet(); afterSheet(openTombMenu); });
     sheetCancel(panel, 'Cancel');
+    showSheet();
+  }
+
+  // ---------- sync delete records ----------
+  // Each device remembers what was deleted on it so the other device can delete it too. A wrong record makes sync offer to delete
+  // songs you still have. Here they can be cleared in one go or one by one; nothing is deleted from the library by doing so.
+  async function tombForget(list) {
+    const t = await tombRead();
+    list.forEach((e) => { if (e.kind === 's') delete t.songs[e.k]; else delete t.pls[e.k]; });
+    await tombSave(t);
+  }
+  async function openTombMenu() {
+    const t = await tombRead();
+    const have = new Set(songs.map((x) => songKey(x)));
+    const nameOf = (k) => { const np = nameParts(keyName(k)); return np ? np.artist + ' \u2013 ' + np.song : cleanName(keyName(k)); };
+    const all = [
+      ...Object.entries(t.songs).map(([k, ts]) => ({ kind: 's', k, ts, label: nameOf(k), kept: have.has(k) })),
+      ...Object.entries(t.pls).map(([u, o]) => ({ kind: 'p', k: u, ts: (o && o.t) || 0, label: 'Playlist: ' + ((o && o.name) || ''), kept: false }))
+    ].sort((a, b) => b.ts - a.ts);
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'Sync delete records';
+    panel.appendChild(h);
+    const kept = all.filter((e) => e.kept);
+    syncNote(panel, all.length
+      ? plural(all.length, 'delete record') + ' on this device' + (kept.length ? ', ' + kept.length + ' of them for songs you still have (those are wrong).' : '.') + '\nSync tells the other device to delete these songs. Forgetting a record never deletes anything from your library.'
+      : 'No delete records on this device.');
+    const again = async (fn, msg) => { closeSheet(); await fn(); toast(msg); afterSheet(openTombMenu); };
+    if (kept.length) sheetOpt(panel, 'Forget the wrong ones (' + kept.length + ' songs you still have)', () => again(() => tombForget(kept), 'Forgot ' + plural(kept.length, 'record')));
+    if (all.length) sheetOpt(panel, 'Forget all ' + all.length + ' records', () => again(() => tombForget(all), 'Forgot all delete records'), true);
+    all.slice(0, 40).forEach((e) => sheetOpt(panel, 'Forget: ' + e.label + (e.kept ? ' (still here)' : ''), () => again(() => tombForget([e]), 'Forgot it')));
+    if (all.length > 40) syncNote(panel, 'Showing the newest 40 of ' + all.length + '.');
+    sheetCancel(panel, 'Done');
     showSheet();
   }
 
@@ -4998,6 +5042,10 @@
     const tombs = await tombRead();
     const idToKey = new Map(), keyToRec = new Map();
     for (const s of songRecs) { const k = songKey(s); idToKey.set(s.id, k); if (!keyToRec.has(k)) keyToRec.set(k, s); }
+    // a delete record for a song this device has is wrong (the song came back): drop it, so it never makes the other device delete the song
+    let tombFixed = false;
+    for (const k of Object.keys(tombs.songs)) if (keyToRec.has(k)) { delete tombs.songs[k]; tombFixed = true; }
+    if (tombFixed) { try { await tombSave(tombs); } catch { /* ignore */ } }
     const coverOf = new Map(covs.map((c) => [c.id, c.dataUrl]));
     // every playlist gets a hidden id the first time, so two devices can tell which playlist is which
     for (const p of pls) {
@@ -5141,7 +5189,7 @@
         const remKeySet = new Set(rem.songs.map((x) => x.k));
         const del = role === 'mirror'
           ? fresh.filter((x) => !remKeySet.has(songKey(x))) // an exact copy of the other device: whatever it does not have goes
-          : fresh.filter((x) => { const k = songKey(x), t = remT.songs[k], rs = remSong.get(k); return t && t > (x.added || 0) && !(rs && (rs.a || 0) >= t); }); // a delete the other device has since undone does not count
+          : fresh.filter((x) => { const k = songKey(x), t = remT.songs[k], rs = remSong.get(k); return t && t > (x.added || 0) && !rs; }); // if the other device still has the song, its old delete record is stale and is ignored
         if (del.length) {
           let go = true;
           if (role !== 'mirror' && del.length >= 10) go = confirm('The other device says it deleted ' + plural(del.length, 'song') + ', so ' + (del.length === 1 ? 'it' : 'they') + ' would be deleted here too.\n\nOK = delete ' + (del.length === 1 ? 'it' : 'them') + ' here.\nCancel = keep ' + (del.length === 1 ? 'it' : 'them') + ' here.\n\nIf the other device deleted them by mistake, cancel, then run Sync again and choose \"Copy this device to the other\" to put them back there.');
@@ -5278,11 +5326,13 @@
         if (role === 'mirror') { // the copy also takes over the master's delete records, which clears any wrong ones it had
           const t = await tombRead();
           t.songs = Object.assign({}, remT.songs || {}); t.pls = Object.assign({}, remT.pls || {});
+          for (const k of Object.keys(t.songs)) if (keyToIds.has(k)) delete t.songs[k];
           await tombSave(t);
         } else if (acceptTombs) {
           const t = await tombRead();
           for (const [k, v] of Object.entries(remT.songs || {})) if (v > (t.songs[k] || 0)) t.songs[k] = v;
           for (const [k, v] of Object.entries(remT.pls || {})) if (!t.pls[k] || v.t > t.pls[k].t) t.pls[k] = v;
+          for (const k of Object.keys(t.songs)) if (keyToIds.has(k)) delete t.songs[k]; // a song that exists here is not deleted
           await tombSave(t);
         }
 
