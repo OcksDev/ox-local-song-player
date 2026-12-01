@@ -8136,13 +8136,13 @@
   // ---------- in-app volume (desktop only) ----------
   // A per-device multiplier on top of the system volume, kept in localStorage (so it is never synced or exported).
   // The slider is on a decibel scale because loudness is not linear: the middle is 1.0x (no change), the left end
-  // goes down to silence, and the right end boosts up to 4x (+12 dB). Browsers cannot read or set the system volume,
+  // goes down gently to silence (-25 dB just above mute), and the right end boosts up to about 8x (+18 dB). Browsers cannot read or set the system volume,
   // so phones and tablets (touch) get no slider here: their hardware volume buttons already do that job.
   const VOL_KEY = 'oxlsp-volume';
   const volDesktop = !!(window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches);
   let volPos = 50;
   try { const v = parseInt(localStorage.getItem(VOL_KEY), 10); if (Number.isFinite(v) && v >= 0 && v <= 100) volPos = v; } catch { /* ignore */ }
-  const volGain = (p) => (p <= 0 ? 0 : Math.pow(10, (p <= 50 ? (p - 50) * 0.8 : (p - 50) * 0.24) / 20));
+  const volGain = (p) => (p <= 0 ? 0 : Math.pow(10, (p <= 50 ? (p - 50) * 0.5 : (p - 50) * 0.36) / 20));
   let volCtx = null, volNode = null;
   const volSrc = new WeakMap();
   // Volume above 1x needs Web Audio, so the audio element is routed through a gain node. That only happens once the
