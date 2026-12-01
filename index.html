@@ -730,7 +730,7 @@
   .hcard .hdice { flex: none; align-self: center; width: 44px; height: 44px; margin-right: 10px; border: 0; border-radius: 50%; background: rgba(var(--accent-rgb), .18); color: var(--accent); display: grid; place-items: center; }
   .hcard .hdice svg { width: 28px; height: 28px; }
   .hcard .hdice:active { transform: scale(.93); }
-  @keyframes diceSpin { from { transform: rotate(0deg); } to { transform: rotate(720deg); } }
+  @keyframes diceSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
   .hcard .hdice + .hplay { margin-left: 0; }
   /* Random button under a playlist's cover art */
   .randbtn { display: grid; place-items: center; width: 52px; height: 52px; margin: 0 auto 6px; padding: 0; border: 0; border-radius: 50%; background: var(--panel); color: var(--accent); }
@@ -969,6 +969,7 @@
     recentAt = {};
     merged.forEach(([u, t]) => { recentAt[byUid.get(u)] = t; });
     if (recentPls.length) lastPlayedPl = recentPls[0];
+    homeRecentSnap = null;
     saveRecentPls();
   }
   let openArtist = null;   // artist key while one artist's songs are open inside the Artists page
@@ -2433,7 +2434,7 @@
     empty.classList.add('hidden');
     count.textContent = '';
     if (tab !== 'profile') { const pf = $('#profile'); pf.classList.add('hidden'); pf.innerHTML = ''; pfPaint = null; }
-    if (tab !== 'home') { const hm = $('#home'); hm.classList.add('hidden'); hm.innerHTML = ''; }
+    if (tab !== 'home') { const hm = $('#home'); hm.classList.add('hidden'); hm.innerHTML = ''; homeRecentSnap = null; }
     if (tab === 'artists' && openArtist !== null && !artistGroups().some((g) => g.key === openArtist)) openArtist = null; // that artist is gone
 
     // the search text belongs to one list; switching lists starts a fresh search
@@ -2647,7 +2648,7 @@
   // a tilted die: rounded outline with five pips
   const diceSvg = (cls) => '<svg' + (cls ? ' class="' + cls + '"' : '') + ' viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(-12 12 12)"><rect x="3.8" y="3.8" width="16.4" height="16.4" rx="4.2" fill="none" stroke="currentColor" stroke-width="1.9"/><circle cx="8.6" cy="8.6" r="1.55" fill="currentColor"/><circle cx="15.4" cy="8.6" r="1.55" fill="currentColor"/><circle cx="12" cy="12" r="1.55" fill="currentColor"/><circle cx="8.6" cy="15.4" r="1.55" fill="currentColor"/><circle cx="15.4" cy="15.4" r="1.55" fill="currentColor"/></g></svg>';
   // the die spins when pressed; if the screen redraws mid-spin, the new die carries on from where the old one was
-  const DICE_MS = 2200;
+  const DICE_MS = 900;
   let diceSpinAt = 0, diceSpinKey = '';
   const DICE_EASE = 'cubic-bezier(.3,.6,.3,1)';
   function spinDice(el, key) {
@@ -2711,19 +2712,22 @@
     return card;
   }
 
+  let homeRecentSnap = null;
   function renderHome() {
     const box = $('#home');
     box.classList.remove('hidden');
     box.innerHTML = '';
     const nArtists = artistGroups().length;
     // at the top: your 3 most recently played playlists (tap to open one, the dice for a random song, or the round button to play it)
-    const recent = recentPls.map((id) => playlists.find((x) => x.id === id)).filter(Boolean).slice(0, 3);
+    // the order is kept while you stay on Home, so pressing a card's buttons does not move it (it re-sorts next time you come back)
+    if (!homeRecentSnap) homeRecentSnap = recentPls.slice(0, 3);
+    const recent = homeRecentSnap.map((id) => playlists.find((x) => x.id === id)).filter(Boolean);
     const jump = document.createElement('div');
     jump.className = 'hlist';
     if (recent.length) {
       recent.forEach((lp, i) => {
         const n = validIds(lp).length;
-        jump.appendChild(mkHomeCard(HOME_ICON.list, lp.name, (i === 0 ? 'Last played \u00b7 ' : '') + plural(n, 'song'),
+        jump.appendChild(mkHomeCard(HOME_ICON.list, lp.name, (lp.id === recentPls[0] ? 'Last played \u00b7 ' : '') + plural(n, 'song'),
           () => { tab = 'playlists'; openPl = lp.id; openArtist = null; render(); },
           n ? () => playPlaylist(lp) : null, 'Play ' + lp.name, covers.get(lp.id) || null,
           n ? () => playRandom(lp) : null));
