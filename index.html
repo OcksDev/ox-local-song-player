@@ -3407,6 +3407,9 @@
       sheetOpt(panel, 'Edit YouTube link\u2026', () => { closeSheet(); editYoutubeLink(pl); });
       const nIgn = (pl.youtube.ignored || []).length;
       if (nIgn) sheetOpt(panel, 'Ignored videos (' + nIgn + ')\u2026', () => { closeSheet(); afterSheet(() => openIgnoredSheet(pl)); });
+      sheetOpt(panel, 'Unlink from YouTube', () => { closeSheet(); unlinkYoutube(pl); });
+    } else {
+      sheetOpt(panel, 'Link\u2026', () => { closeSheet(); afterSheet(() => openLinkMenu(pl)); });
     }
     sheetOpt(panel, 'Delete playlist', () => { closeSheet(); deletePlaylist(pl); }, true);
     sheetCancel(panel, 'Cancel');
@@ -7299,6 +7302,45 @@
     const id = await dbRun('playlists', 'readwrite', (s) => s.add({ name, songIds: [], addedAt: {}, createdAt: Date.now() }));
     await loadAll();
     return playlists.find((p) => p.id === id) || null;
+  }
+
+  // Link...: the services a playlist can be linked to (only YouTube for now)
+  function openLinkMenu(pl) {
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'Link "' + pl.name + '" to\u2026';
+    panel.appendChild(h);
+    const yb = sheetOpt(panel, 'YouTube playlist\u2026', () => { closeSheet(); linkToYoutube(pl); });
+    if (yb) yb.prepend(mkYtIcon(''));
+    sheetCancel(panel, 'Cancel');
+    showSheet();
+  }
+  // turns a normal playlist into one linked to a YouTube playlist; the songs it already has stay
+  async function linkToYoutube(pl) {
+    if (!pl || pl.youtube) return;
+    const raw = prompt('Paste a link to a YouTube playlist');
+    if (raw === null || !raw.trim()) return;
+    const yt = parseYtPlaylist(raw);
+    if (!yt) { toast('That does not look like a YouTube playlist link'); return; }
+    const other = playlists.find((p) => p.id !== pl.id && p.youtube && p.youtube.id === yt.id);
+    if (other) { toast('Already linked to "' + other.name + '"'); return; }
+    pl.youtube = yt;
+    await savePlaylist(pl);
+    await loadAll();
+    toast('Linked to YouTube');
+    const fresh = playlists.find((p) => p.id === pl.id) || pl;
+    setTimeout(() => syncYoutube(fresh, { quiet: true }), 800); // then fetch its videos
+  }
+  // the playlist becomes a normal one again; every song in it stays
+  async function unlinkYoutube(pl) {
+    if (!pl || !pl.youtube) return;
+    if (!confirm('Unlink "' + pl.name + '" from YouTube? Its songs stay in the playlist, but it will no longer refresh from YouTube and the list of videos only on YouTube is removed.')) return;
+    delete pl.youtube;
+    await savePlaylist(pl);
+    await loadAll();
+    toast('Unlinked from YouTube');
+    render();
   }
 
   async function editYoutubeLink(pl) {
