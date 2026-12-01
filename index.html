@@ -5878,15 +5878,16 @@
           try { ch.close(); } catch { /* ignore */ }
           sum.sent = sentCount;
           const bits = [];
-          bits.push(sum.added ? 'received ' + plural(sum.added, 'song') : 'no new songs received');
+          if (sum.added) bits.push('received ' + plural(sum.added, 'song'));
           if (role === 'mirror') bits.push('this device now matches the other');
           if (role === 'source') bits.push('the other device now matches this one');
           if (sum.sent) bits.push('sent ' + plural(sum.sent, 'song'));
           if (sum.deleted) bits.push('deleted ' + plural(sum.deleted, 'song'));
           if (sum.playlists) bits.push(plural(sum.playlists, 'playlist') + ' updated');
           if (sum.failed) bits.push(sum.failed + ' failed (storage full?)');
-          resolve('Sync done: ' + bits.join(', '));
-          slog('done: ' + bits.join(', '));
+          // nothing to report (no songs, playlists or deletions changed): just say it synced
+          resolve(bits.length ? 'Sync done: ' + bits.join(', ') : 'Synced');
+          slog('done: ' + (bits.length ? bits.join(', ') : 'synced, nothing changed'));
         }, 400);
       };
 
