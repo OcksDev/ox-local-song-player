@@ -1999,17 +1999,58 @@
     .sort((a, b) => statOf(b).lastPlayed - statOf(a).lastPlayed);
   // Songs are grouped by artist name, ignoring capitals, accents and extra spaces.
   const artistKey = (n) => norm(n).replace(/\s+/g, ' ').trim();
+  // ---------- splitting a credit into separate artists ----------
+  // "Drake feat. Future", "A x B", "A & B", "A, B" and "Song (ft. C)" credit several artists on one song. Each of them gets the song.
+  // Band names that really contain a separator stay whole (and can be extended here).
+  const NO_SPLIT = [
+    'Simon & Garfunkel', 'Earth, Wind & Fire', 'Earth, Wind and Fire', 'Tyler, The Creator', 'Hall & Oates', 'Brooks & Dunn', 'Big & Rich',
+    'Crosby, Stills, Nash & Young', 'Crosby, Stills & Nash', 'Emerson, Lake & Palmer', 'Blood, Sweat & Tears', 'Peter, Paul and Mary',
+    'Sonny & Cher', 'Loggins & Messina', 'Ashford & Simpson', 'Sam & Dave', 'Seals and Crofts', 'Peaches & Herb', 'Ike & Tina Turner',
+    'Mumford & Sons', 'Years & Years', 'Of Monsters and Men', 'Dan + Shay', 'Dan & Shay', 'Matt & Kim', 'Chase & Status', 'Macklemore & Ryan Lewis',
+    'Florence + The Machine', 'Florence and the Machine', 'Hootie & the Blowfish', 'Hootie and the Blowfish', 'Kool & the Gang', 'Sly & the Family Stone',
+    'Echo & the Bunnymen', 'Echo and the Bunnymen', 'Katrina & the Waves', 'Huey Lewis & the News', 'Huey Lewis and the News', 'Tom Petty & the Heartbreakers',
+    'Tom Petty and the Heartbreakers', 'Bob Marley & the Wailers', 'Bob Marley and the Wailers', 'Diana Ross & the Supremes', 'Gladys Knight & the Pips',
+    'Smokey Robinson & the Miracles', 'Martha and the Vandellas', 'Martha Reeves & the Vandellas', 'Marina and the Diamonds', 'Prince and the Revolution',
+    'Bruce Springsteen & the E Street Band', 'Bruce Springsteen and the E Street Band', 'Lil Nas X', 'Salt-N-Pepa', 'AC/DC', 'Guns N\u2019 Roses', "Guns N' Roses"
+  ];
+  const reEsc = (t) => t.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&');
+  const NO_SPLIT_RE = new RegExp('(^|[^\\w])(' + NO_SPLIT.slice().sort((a, b) => b.length - a.length).map(reEsc).join('|') + ')(?=$|[^\\w])', 'gi');
+  const SPLIT_MAIN = /\s*,\s*|\s*;\s*|\s+\/\s+|\s+(?:&|\+|and|with|vs\.?|versus)\s+|\s+(?:feat\.?|ft\.?|featuring)\s+/i;
+  const SPLIT_X = /\s+(?:[x\u00d7]|X(?=\s+[A-Z]))\s+/; // " x " in lowercase; a capital " X " only before another capitalised name ("Lil Nas X" stays whole)
+  const splitCache = new Map();
+  function splitArtists(raw) {
+    const r = typeof raw === 'string' ? raw : '';
+    let hit = splitCache.get(r);
+    if (hit) return hit;
+    let t = r.replace(/\s+/g, ' ').trim().replace(/\s*[-\u2013\u2014]\s*topic$/i, ''); // YouTube's "Artist - Topic"
+    const keep = [];
+    t = t.replace(NO_SPLIT_RE, (m, pre, name) => { keep.push(name); return pre + '\u0001' + (keep.length - 1) + '\u0001'; });
+    t = t.replace(/[(\[]\s*(?:feat\.?|ft\.?|featuring|with)\s+([^)\]]*)[)\]]/gi, ', $1'); // "Artist (feat. B)"
+    const seen = new Set(), out = [];
+    t.split(SPLIT_MAIN).flatMap((x) => (x || '').split(SPLIT_X)).forEach((x) => {
+      const name = (x || '').replace(/\u0001(\d+)\u0001/g, (m, i) => keep[+i]).replace(/\s+/g, ' ').trim().slice(0, 200);
+      const k = name ? artistKey(name) : '';
+      if (k && !seen.has(k)) { seen.add(k); out.push(name); }
+    });
+    if (!out.length && t.trim()) out.push(r.trim().slice(0, 200));
+    if (splitCache.size > 5000) splitCache.clear();
+    splitCache.set(r, out);
+    return out;
+  }
   function artistGroups() {
     const g = new Map();
     songs.forEach((s) => {
-      const a = songArtist(s);
-      const k = a ? artistKey(a) : '';
-      if (!k) return;
-      let e = g.get(k);
-      if (!e) { e = { key: k, name: a, ids: [], plays: 0, time: 0 }; g.set(k, e); }
-      e.ids.push(s.id);
-      e.plays += statOf(s.id).plays || 0;
-      e.time += timeOf(s.id);
+      const names = splitArtists(songArtist(s));
+      if (!names.length) return;
+      const plays = statOf(s.id).plays || 0, tm = timeOf(s.id);
+      for (const a of names) { // a song with several artists counts for each of them
+        const k = artistKey(a);
+        let e = g.get(k);
+        if (!e) { e = { key: k, name: a, ids: [], plays: 0, time: 0 }; g.set(k, e); }
+        e.ids.push(s.id);
+        e.plays += plays;
+        e.time += tm;
+      }
     });
     return [...g.values()];
   }
@@ -2036,7 +2077,7 @@
       [fmtLong(timeOf(id)), 'listened'],
       [st.dur ? fmtTime(st.dur) : '—', 'length']
     ]);
-    if (songArtist(s)) statRow(panel, 'Artist', songArtist(s), () => openArtistStats(songArtist(s), () => openSongStats(id, back)));
+    splitArtists(songArtist(s)).forEach((a) => statRow(panel, 'Artist', a, () => openArtistStats(a, () => openSongStats(id, back))));
     statSec(panel, 'Listening');
     statRow(panel, 'Last heard', when(st.lastPlayed));
     statRow(panel, 'First heard', when(st.firstPlayed));
@@ -2603,10 +2644,10 @@
         empty.classList.remove('hidden');
       }
       const cs = curId !== null ? songById(curId) : null;
-      const curKey = cs && songArtist(cs) ? artistKey(songArtist(cs)) : '';
+      const curKeys = cs ? splitArtists(songArtist(cs)).map(artistKey) : [];
       for (const g of shown) {
         const open = () => { openArtist = g.key; render(); };
-        const row = mkRow({ title: g.name, meta: plural(g.ids.length, 'song'), current: g.key === curKey && curKey !== '', onPick: open });
+        const row = mkRow({ title: g.name, meta: plural(g.ids.length, 'song'), current: curKeys.includes(g.key), onPick: open });
         row.classList.add('aritem');
         const av = document.createElement('div');
         av.className = 'art';
@@ -4016,11 +4057,13 @@
     // artists ranked by their songs' listens in the last 12 months
     const am = new Map();
     heard.forEach((r) => {
-      const k = r.artist ? artistKey(r.artist) : '';
-      if (!k) return;
-      let e = am.get(k);
-      if (!e) { e = { name: r.artist, plays: 0, minutes: 0, songs: 0 }; am.set(k, e); }
-      e.plays += r.plays; e.minutes += r.minutes; e.songs++;
+      splitArtists(r.artist).forEach((a) => {
+        const k = artistKey(a);
+        if (!k) return;
+        let e = am.get(k);
+        if (!e) { e = { name: a, plays: 0, minutes: 0, songs: 0 }; am.set(k, e); }
+        e.plays += r.plays; e.minutes += r.minutes; e.songs++;
+      });
     });
     const artists = [...am.values()].sort((a, b) => b.plays - a.plays || b.minutes - a.minutes || a.name.localeCompare(b.name));
     const byId = new Map(rows.map((r) => [r.id, r]));
