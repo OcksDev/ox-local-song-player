@@ -116,6 +116,7 @@
   .idx { flex: none; text-align: right; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; padding-right: 2px; }
   li.plrow.current .idx { color: var(--accent); }
   li.plrow .idx + .pick { padding-left: 6px; }
+  li.plrow.nohandle .idx { padding-left: 14px; }
   .sortrow { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 8px; margin: 2px 0 4px; }
   li { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   .chk { position: relative; flex: none; width: 22px; height: 22px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--muted); margin: 0 6px 0 10px; display: grid; place-items: center; }
@@ -1637,6 +1638,7 @@
     sheetOpt(panel, 'Add to end of queue', () => { closeSheet(); addManyToQueue(ids, 'end'); exitSelect(); });
     sheetOpt(panel, 'Add to playlist\u2026', () => { closeSheet(); afterSheet(() => openAddManySheet(ids)); });
     if (pl) sheetOpt(panel, 'Remove from this playlist', () => { closeSheet(); removeManyFromPlaylist(pl, ids); }, true);
+    sheetOpt(panel, 'Reset stats', () => { closeSheet(); afterSheet(async () => { await resetStats(ids); exitSelect(); }); }, true);
     sheetOpt(panel, 'Delete from library', () => { closeSheet(); afterSheet(() => deleteManySongs(ids)); }, true);
     sheetCancel(panel, 'Cancel');
     showSheet();
@@ -2907,9 +2909,9 @@
       return li;
     }
     if (plSort(pl) !== 'manual') {
-      // a sorted list decides its own order; dragging only works in Manual
-      handle.style.opacity = '0.3';
-      handle.addEventListener('click', () => toast('Sorted by ' + sortInfo(plSort(pl)).label + '. Switch to Manual to reorder'));
+      // a sorted list decides its own order; dragging only works in Manual, so the handle is not shown at all
+      handle.remove();
+      li.classList.add('nohandle');
       return li;
     }
     attachDrag(li, handle, {
@@ -3188,6 +3190,7 @@
       opt('Remove from playlist\u2026', () => afterSheet(() => openSongPlaylistPicker(s.id, 'remove')), true);
     }
     opt('Stats', () => afterSheet(() => openSongStats(s.id)));
+    opt('Reset stats', () => afterSheet(() => resetStats([s.id])), true);
     opt('Rename', () => renameSong(s));
     opt(songArtist(s) ? 'Edit artist' : 'Add artist', () => editArtist(s));
     opt('Delete', () => removeSong(s), true);
@@ -4795,9 +4798,52 @@
       afterSheet(() => { setYtKey(); openSettingsMenu(); });
     });
     sheetOpt(panel, 'Message log\u2026', () => openLogMenu(true));
+    sheetOpt(panel, 'Reset all stats', () => { closeSheet(); resetStats(null); }, true);
     sheetOpt(panel, 'Clear all data', () => { closeSheet(); clearAllData(); }, true);
     sheetCancel(panel, 'Done');
     if (!redraw) showSheet();
+  }
+
+  // Resets listening stats (plays, skips, listening time, dates, history) for some songs, or for all of them when ids is null.
+  // The song itself stays; only its stats go. The cached duration is kept because it is not a listening stat.
+  async function resetStats(ids) {
+    if (ioBusy) { toast('Please wait, still working...'); return; }
+    const all = ids === null || ids === undefined;
+    const targets = all ? Array.from(stats.keys()) : ids.filter((id) => songById(id));
+    const withStats = targets.filter((id) => stats.has(id) || pendTime.has(id));
+    if (!withStats.length) { toast(all ? 'There are no stats to reset' : (targets.length === 1 ? 'No stats to reset for that song' : 'No stats to reset for those songs')); return; }
+    const msg = all
+      ? 'Reset ALL stats? This permanently clears plays, skips, listening time and history for every song. Your songs and playlists are not touched. This cannot be undone.'
+      : (targets.length === 1
+          ? 'Reset stats for \u201c' + songTitle(songById(targets[0])) + '\u201d? Its plays, skips, listening time and history are cleared. This cannot be undone.'
+          : 'Reset stats for ' + plural(targets.length, 'song') + '? Their plays, skips, listening time and history are cleared. This cannot be undone.');
+    if (!confirm(msg)) return;
+    try {
+      // drop listening time that has not been saved yet, so it cannot be written back after the reset
+      withStats.forEach((id) => pendTime.delete(id));
+      const db = await dbReady;
+      await new Promise((resolve, reject) => {
+        const t = db.transaction('stats', 'readwrite');
+        const os = t.objectStore('stats');
+        for (const id of withStats) {
+          const old = stats.get(id);
+          if (old && old.dur) os.put({ id, plays: 0, skips: 0, lastPlayed: 0, firstPlayed: 0, dur: old.dur, time: 0 });
+          else os.delete(id);
+        }
+        t.oncomplete = () => resolve();
+        t.onerror = () => reject(t.error);
+        t.onabort = () => reject(t.error);
+      });
+      for (const id of withStats) {
+        const old = stats.get(id);
+        if (old && old.dur) stats.set(id, { id, plays: 0, skips: 0, lastPlayed: 0, firstPlayed: 0, dur: old.dur, time: 0 });
+        else stats.delete(id);
+      }
+      render();
+      toast(all ? 'All stats reset' : 'Stats reset for ' + plural(withStats.length, 'song'));
+    } catch (e) {
+      toast('Could not reset stats: ' + ((e && e.name) || 'unknown error'));
+    }
   }
 
   // Wipes everything in the current save data: songs, playlists, covers, titles and listening stats.
@@ -9215,6 +9261,15 @@
   countEl.classList.add('jump');
   countEl.addEventListener('click', () => {
     if (curId === null) { toast('Nothing is playing', { instant: true }); return; }
+    if (tab === 'playlists' && openPl === null) {
+      // on the playlist overview: open the playlist that is playing and scroll to the song
+      const ppl = queuePlId !== null ? playlists.find((p) => p.id === queuePlId) : null;
+      if (!ppl) { toast('The playing song is not from a playlist', { instant: true }); return; }
+      if (!ppl.songIds.includes(curId)) { toast('The playing song is not in that playlist', { instant: true }); return; }
+      haptic('light');
+      jumpToSongInPlaylist(ppl, curId);
+      return;
+    }
     const li = Array.from(document.querySelectorAll('#list li[data-sid]')).find((x) => x.dataset.sid === String(curId));
     if (!li) { toast('The playing song is not in this list', { instant: true }); return; }
     li.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' });
