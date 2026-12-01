@@ -2584,8 +2584,8 @@
       rb.className = 'randbtn';
       rb.setAttribute('aria-label', 'Random: play a random song from ' + pl.name + ' with shuffle on');
       rb.innerHTML = diceSvg();
-      rb.addEventListener('click', () => { spinDice(rb); playRandom(pl); });
-      resumeDiceSpin(rb);
+      rb.addEventListener('click', () => { spinDice(rb, 'pl:' + pl.id); playRandom(pl); });
+      resumeDiceSpin(rb, 'pl:' + pl.id);
       head.appendChild(rb);
     }
     const sortRow = document.createElement('div');
@@ -2647,20 +2647,23 @@
   // a tilted die: rounded outline with five pips
   const diceSvg = (cls) => '<svg' + (cls ? ' class="' + cls + '"' : '') + ' viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(-12 12 12)"><rect x="3.8" y="3.8" width="16.4" height="16.4" rx="4.2" fill="none" stroke="currentColor" stroke-width="1.9"/><circle cx="8.6" cy="8.6" r="1.55" fill="currentColor"/><circle cx="15.4" cy="8.6" r="1.55" fill="currentColor"/><circle cx="12" cy="12" r="1.55" fill="currentColor"/><circle cx="8.6" cy="15.4" r="1.55" fill="currentColor"/><circle cx="15.4" cy="15.4" r="1.55" fill="currentColor"/></g></svg>';
   // the die spins when pressed; if the screen redraws mid-spin, the new die carries on from where the old one was
-  const DICE_MS = 800;
-  let diceSpinAt = 0;
-  function spinDice(el) {
+  const DICE_MS = 2200;
+  let diceSpinAt = 0, diceSpinKey = '';
+  const DICE_EASE = 'cubic-bezier(.3,.6,.3,1)';
+  function spinDice(el, key) {
     const sv = el && el.querySelector && el.querySelector('svg');
     if (!sv) return;
     diceSpinAt = Date.now();
+    diceSpinKey = key;
     sv.style.animation = 'none';
     void sv.getBoundingClientRect();
-    sv.style.animation = 'diceSpin ' + DICE_MS + 'ms cubic-bezier(.25,.8,.3,1) 1';
+    sv.style.animation = 'diceSpin ' + DICE_MS + 'ms ' + DICE_EASE + ' 1';
   }
-  function resumeDiceSpin(el) {
+  function resumeDiceSpin(el, key) {
+    if (key !== diceSpinKey) return; // only the die that was pressed
     const el2 = Date.now() - diceSpinAt;
     const sv = el.querySelector('svg');
-    if (sv && el2 < DICE_MS) sv.style.animation = 'diceSpin ' + DICE_MS + 'ms cubic-bezier(.25,.8,.3,1) -' + el2 + 'ms 1';
+    if (sv && el2 < DICE_MS) sv.style.animation = 'diceSpin ' + DICE_MS + 'ms ' + DICE_EASE + ' -' + el2 + 'ms 1';
   }
   const homeSvg = (path, cls) => '<svg' + (cls ? ' class="' + cls + '"' : '') + ' viewBox="0 0 24 24" aria-hidden="true"><path d="' + path + '"/></svg>';
   function mkHomeCard(iconPath, title, sub, onOpen, onPlay, playLabel, cover, onRandom) {
@@ -2692,8 +2695,8 @@
       db.className = 'hdice';
       db.setAttribute('aria-label', 'Play a random song from ' + title);
       db.innerHTML = diceSvg();
-      db.addEventListener('click', (e) => { e.stopPropagation(); spinDice(db); onRandom(); });
-      resumeDiceSpin(db);
+      db.addEventListener('click', (e) => { e.stopPropagation(); spinDice(db, 'home:' + title); onRandom(); });
+      resumeDiceSpin(db, 'home:' + title);
       card.appendChild(db);
     }
     if (onPlay) {
