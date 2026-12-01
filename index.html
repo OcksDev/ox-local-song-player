@@ -103,7 +103,7 @@
   .art img { width: 100%; height: 100%; object-fit: cover; display: block; -webkit-user-drag: none; }
   .art svg { width: 22px; height: 22px; fill: var(--muted); }
   .art.big { width: 68px; height: 68px; border-radius: 12px; margin-left: 0; }
-  .art.huge { width: min(72vw, 300px); height: min(72vw, 300px); border-radius: 16px; margin: 4px auto 14px; }
+  .art.huge { width: min(72vw, 300px); height: min(72vw, 300px); border-radius: 29%; margin: 4px auto 14px; }
   /* back button | title | options. Both side columns are the same width so the title stays centred. */
   .plnamerow { display: grid; grid-template-columns: 72px minmax(0, 1fr) 72px; align-items: center; margin-bottom: 6px; }
   .plnamerow .back { justify-self: start; padding: 8px 0; white-space: nowrap; }
@@ -603,7 +603,7 @@
   main.compact li:is([data-sid], [data-yt]) .act.plus, main.compact li:is([data-sid], [data-yt]) .act.more { padding-top: 3px; padding-bottom: 3px; }
   /* playlist screen: expanded by default (bigger covers and names, YouTube mark on the cover's corner);
      compact (pinch in, or the button beside New playlist) brings back the dense rows with the mark next to the name */
-  li.plitem .art { position: relative; width: 72px; height: 72px; border-radius: 12px; }
+  li.plitem .art { position: relative; width: 72px; height: 72px; border-radius: 29%; }
   li.plitem .art > svg { width: 30px; height: 30px; }
   li.plitem { margin-bottom: 10px; }
   li.plitem .pick { padding-top: 10px; padding-bottom: 10px; }
@@ -612,7 +612,7 @@
   li.plitem .title .ytbadge { max-width: 0; margin-right: 0; opacity: 0; transform: scale(0); overflow: hidden; }
   li.plitem .art .ytbadge.corner { position: absolute; right: 4px; bottom: 4px; margin: 0; padding: 2px 4px; font-size: 15px; line-height: 1;
     background: rgba(0, 0, 0, .6); border-radius: 7px; transform-origin: right bottom; }
-  main.plcompact li.plitem .art { width: 44px; height: 44px; border-radius: 8px; }
+  main.plcompact li.plitem .art { width: 44px; height: 44px; border-radius: 29%; }
   main.plcompact li.plitem .art > svg { width: 22px; height: 22px; }
   main.plcompact li.plitem { margin-bottom: 1px; }
   main.plcompact li.plitem .pick { padding-top: 9px; padding-bottom: 9px; }
@@ -673,6 +673,9 @@
   .fclose svg { width: 28px; height: 28px; fill: currentColor; }
   .fhead .ftext { flex: 1; min-width: 0; text-align: center; }
   .fhead .flabel { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+  .fhead .fname.link { cursor: pointer; text-decoration: underline; text-decoration-color: rgba(var(--accent-rgb), .5); text-underline-offset: 2px; }
+  .fartist:not(.hidden) { cursor: pointer; }
+  .qartist { color: var(--muted); font-weight: 400; margin-left: 6px; }
   .fhead .fname { font-size: 13px; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .fhead .fsleep { font-size: 12px; color: var(--muted); margin-top: 1px; }
   .fhead .fspacer { width: 44px; flex: none; }
@@ -1196,6 +1199,7 @@
     await putStat(rec);
   }
   async function recordListen(id) {
+    skipStack = []; // a real listen makes the earlier skips final
     const st = { ...statOf(id) };
     const now = Date.now();
     st.plays = (st.plays || 0) + 1;
@@ -1205,10 +1209,28 @@
     await putStat(st);
   }
   // A skip: you moved forward to the next song before a listen was counted for this one.
+  // Skips made since the last real listen, newest last. Going back to a song you just skipped takes its skip away again
+  // (a mis-tap on Next should not count against the song). Hearing a song for real, or picking one by hand, locks the skips in.
+  let skipStack = [];
   function recordSkip(id) {
     const st = { ...statOf(id) };
+    const ts = Date.now();
     st.skips = (st.skips || 0) + 1;
-    st.shist = (st.shist || []).concat(Date.now());
+    st.shist = (st.shist || []).concat(ts);
+    skipStack.push({ id, ts });
+    if (skipStack.length > 20) skipStack.shift();
+    return putStat(st);
+  }
+  function undoSkip(id) {
+    const top = skipStack[skipStack.length - 1];
+    if (!top || top.id !== id || !songById(id)) return;
+    skipStack.pop();
+    const st = { ...statOf(id) };
+    st.skips = Math.max(0, (st.skips || 0) - 1);
+    const h = (st.shist || []).slice();
+    const i = h.lastIndexOf(top.ts);
+    if (i >= 0) h.splice(i, 1);
+    if (h.length) st.shist = h; else delete st.shist;
     return putStat(st);
   }
   function maybeRecordSkip() {
@@ -4821,6 +4843,7 @@
     try {
       // drop listening time that has not been saved yet, so it cannot be written back after the reset
       withStats.forEach((id) => pendTime.delete(id));
+      skipStack = [];
       const db = await dbReady;
       await new Promise((resolve, reject) => {
         const t = db.transaction('stats', 'readwrite');
@@ -7661,6 +7684,15 @@
       else if (sc.scrollTop >= oldH - 4) sc.scrollTop += newH - oldH;
     }
   }
+  // Up next / Recently played: the artist follows the title in a dimmer color
+  function addQArtist(titleEl, s) {
+    const a = songArtist(s);
+    if (!a) return;
+    const sp = document.createElement('span');
+    sp.className = 'qartist';
+    sp.textContent = '\u00b7 ' + a;
+    titleEl.appendChild(sp);
+  }
   function mkHistRow(id) {
     const s = songById(id);
     const li = document.createElement('li');
@@ -7674,6 +7706,7 @@
     const t = document.createElement('span');
     t.className = 'title';
     t.textContent = songTitle(s);
+    addQArtist(t, s);
     pick.appendChild(t);
     slide.appendChild(pick);
     li.appendChild(slide);
@@ -7692,6 +7725,7 @@
     $('#fArtist').textContent = songArtist(s);
     $('#fArtist').classList.toggle('hidden', !songArtist(s));
     $('#fFrom').textContent = queueName + (shuffleMode === 2 ? ' \u00b7 Weighted shuffle' : shuffle ? ' \u00b7 Shuffled' : '');
+    $('#fFrom').classList.toggle('link', (queuePlId !== null && playlists.some((p) => p.id === queuePlId)) || queueKind === 'Artist');
     if (fullDragging) return;
     renderHist();
     const list = $('#fList');
@@ -7745,6 +7779,7 @@
     const t = document.createElement('span');
     t.className = 'title';
     t.textContent = songTitle(s);
+    addQArtist(t, s);
     pick.appendChild(t);
     slide.append(handle, pick);
     li.appendChild(slide);
@@ -8059,6 +8094,7 @@
   function playById(id, dir = 0) {
     const s = songById(id);
     if (!s) return;
+    if (dir === 0) skipStack = []; // picked by hand, not stepped with Next/Previous
     if (curId !== null && curId !== id) pushHist(curId);
     fxMedia();
     const wasIdle = document.querySelector('footer').classList.contains('idle');
@@ -8127,7 +8163,7 @@
 
   function next(fromEnded = false) {
     if (!order.length) return;
-    if (!fromEnded) maybeRecordSkip();
+    if (!fromEnded) maybeRecordSkip(); else skipStack = [];
     if (fromEnded && sleepAtEnd()) { sleepFire(true); return; }
     let pos = order.indexOf(curId) + 1;
     if (pos >= order.length) {
@@ -8138,11 +8174,13 @@
     playById(order[pos], 1);
   }
 
+  // Previous goes to the last song while the current one is younger than this; later it just restarts the current song.
+  const PREV_RESTART_SECS = 8;
   function prev() {
     if (!order.length) return;
     if (alarmActive) { pausePos = 0; resumeMusic(); return; }
     const here = userPaused ? pausePos : audio.currentTime;
-    if (here > 3) {
+    if (here > PREV_RESTART_SECS) {
       fxMedia();
       silenceStartDone = false; // restarting: skip the silent start again
       const rdur = userPaused ? pauseDur : audio.duration;
@@ -8152,7 +8190,9 @@
       return;
     }
     const i = order.indexOf(curId);
-    playById(order[i <= 0 ? order.length - 1 : i - 1], -1);
+    const target = order[i <= 0 ? order.length - 1 : i - 1];
+    undoSkip(target); // stepping back onto a song you just skipped removes that skip
+    playById(target, -1);
   }
 
   // ---------- sleep timer ----------
@@ -8416,7 +8456,7 @@
     $('#fVolRow').classList.remove('hidden');
     $('#fVol').addEventListener('input', (e) => {
       let v = parseInt(e.target.value, 10);
-      if (Math.abs(v - 500) <= 12) v = 500; // the notch at 1.0x pulls the slider in, so normal is easy to land on
+      if (Math.abs(v - 500) <= 30) v = 500; // the notch at 1.0x pulls the slider in, so normal is easy to land on
       setVol(v);
     });
     $('#fVolIcon').addEventListener('click', () => setVol(500));
@@ -8900,7 +8940,7 @@
     });
     set('pause', () => {
       // While we play silence, iOS may still show a "playing" state, so a tap there means "resume".
-      if (userPaused) { if (Date.now() - pausedAt > 250) resumeMusic(); } // only a very quick echo of our own pause is ignored
+      if (userPaused) { if (Date.now() - pausedAt > 150) resumeMusic(); } // only a very quick echo of our own pause is ignored
       else pauseMusic();
     });
     set('previoustrack', prev);
@@ -9222,6 +9262,39 @@
   juice('#playBtn', 'play'); juice('#fPlay', 'play');
   juice('#prevBtn', 'prev'); juice('#fPrev', 'prev');
   juice('#nextBtn', 'next'); juice('#fNext', 'next');
+  // open one artist's page (closes the full screen player)
+  function openArtistPage(key) {
+    closeFull();
+    query = ''; $('#search').value = '';
+    tab = 'artists'; openArtist = key; openPl = null;
+    render();
+  }
+  // full screen player: tap the artist to open their page (a picker when the song has several)
+  $('#fArtist').addEventListener('click', () => {
+    const cs = curId !== null ? songById(curId) : null;
+    const names = cs ? splitArtists(songArtist(cs)) : [];
+    if (!names.length) return;
+    haptic('light');
+    if (names.length === 1) { openArtistPage(artistKey(names[0])); return; }
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'Open artist';
+    panel.appendChild(h);
+    names.forEach((n) => sheetOpt(panel, n, () => { closeSheet(); openArtistPage(artistKey(n)); }));
+    sheetCancel(panel, 'Cancel');
+    showSheet();
+  });
+  // full screen player: tap "Playing from" to jump to the song's place in its playlist (or open the artist it is playing from)
+  $('#fFrom').addEventListener('click', (e) => {
+    if (curId === null) return;
+    const pl = queuePlId !== null ? playlists.find((p) => p.id === queuePlId) : null;
+    if (pl) { e.stopPropagation(); haptic('light'); jumpToSongInPlaylist(pl, curId); return; }
+    if (queueKind === 'Artist') {
+      const k = artistKey(queueName);
+      if (artistGroups().some((g) => g.key === k)) { e.stopPropagation(); haptic('light'); openArtistPage(k); }
+    }
+  });
   // tap the song title area in the full screen player to close it
   ['#fTitle', '.fhead .ftext'].forEach((sel) => {
     const el = document.querySelector(sel);
