@@ -5490,7 +5490,7 @@
         if (tries === 1 || tries % 6 === 0) log('no relay found yet: ' + discoverWhy);
         phase('find');
         if (Date.now() - t0 < (waitMs || 0)) { findTimer = setTimeout(look, 5000); return; }
-        ch.why = 'No relay found (' + discoverWhy + ').\n\nStart it on your PC: open OXLSP there and tap Sync > Start relay on this PC (one-time setup under Sync > Set up "Start relay"), or run  node relay.js --key YOURKEY.';
+        ch.why = 'No relay found (' + discoverWhy + ').\n\nStart it on your PC: open OXLSP there and tap Sync now (one-time setup under Sync Devices > Set up "Start relay"), or run  node relay.js --key YOURKEY.';
         finish();
       };
       look();
@@ -6082,7 +6082,7 @@
   }
   const waitText = (s) => {
     const secs = Math.round((Date.now() - (s.since || Date.now())) / 1000);
-    if (s.phase === 'find') return (s.starting ? 'Starting the relay on this PC' : 'Looking for your relay') + '... (' + secs + 's) If it is not running, start it on your PC with Sync > Start relay on this PC. This keeps checking by itself.';
+    if (s.phase === 'find') return (s.starting ? 'Starting the relay on this PC' : 'Looking for your relay') + '... (' + secs + 's) If it is not running, start it by tapping Sync now in OXLSP on your PC. This keeps checking by itself.';
     if (s.busy) return 'The relay is busy with another sync. Trying again by itself... (' + secs + 's)';
     if (!s.relayOk && s.retry) return 'Cannot reach the relay address yet' + (s.retry >= 2 ? ' (try ' + s.retry + ')' : '') + '. A brand-new tunnel address can take a minute or two to appear on some networks, so this keeps retrying by itself... (' + secs + 's)';
     if (!s.relayOk) return 'Connecting to your PC relay... (' + secs + 's)';
@@ -6096,7 +6096,7 @@
     s.timer = setTimeout(() => {
       if (syncSess !== s || s.open) return;
       if (s.quiet) { slog('auto sync: nobody else showed up, stopped listening'); syncTeardown(); return; }
-      syncReport(s.relayOk ? (s.auto ? 'The other device did not tap Sync now within 15 minutes. Start again, and tap Sync now on the other device too.' : 'The other device did not join with code ' + s.code + '. Start again and enter the code there quickly.') : 'Could not reach the relay.\n\nCheck that relay.js is running on your PC (Start relay on this PC) and that both devices use the same sync key.', 'Could not connect');
+      syncReport(s.relayOk ? (s.auto ? 'The other device did not tap Sync now within 15 minutes. Start again, and tap Sync now on the other device too.' : 'The other device did not join with code ' + s.code + '. Start again and enter the code there quickly.') : 'Could not reach the relay.\n\nCheck that relay.js is running on your PC (tap Sync now there) and that both devices use the same sync key.', 'Could not connect');
     }, ms);
     const tick = setInterval(() => {
       if (syncSess !== s || s.open) { clearInterval(tick); return; }
@@ -6125,15 +6125,19 @@
     if (ioBusy || normBusy) { toast('Please wait, still working...'); return; }
     syncPanel((panel) => {
       syncHead(panel, 'Sync Devices');
-      syncNote(panel, 'Keeps songs, playlists, covers, titles and listening stats the same on two devices, from any network. The data passes through a relay program running on your own PC (nothing goes to anyone else’s server) and is not kept there.\n\nSet up (one time):\n1. Sync key: on one device tap Sync key > Create a new key, then on your other device tap Sync key and enter the same key.\n2. Set up “Start relay”: on the PC that will run the relay (needs Node.js), tap Set up “Start relay” on this PC and run the command it shows in a terminal.\n\nEach time you sync:\n3. On the PC, tap Start relay on this PC.\n4. Tap Sync now on both devices and keep both screens on until it finishes. Only what one device lacks is copied, so after the first long sync it takes seconds.');
-      const go = (dir) => (syncKey() || relayUrl() ? syncAuto(false, dir) : openKeyMenu('Create a sync key on one device and enter it on the other (one time only).'));
-      syncNote(panel, 'Sync now merges both devices: each gets what the other has, and deletes are passed on. If one device is wrong (for example it is missing songs, or wants to delete ones you still have), make the other one the master instead: the device that is copied is left untouched, and the device that receives the copy ends up exactly like it. You are told what would be deleted before anything happens.');
+      syncNote(panel, 'Keeps songs, playlists, covers, titles and listening stats the same on two devices, from any network. The data passes through a relay program running on your own PC (nothing goes to anyone else’s server) and is not kept there.\n\nSet up (one time):\n1. Sync key: on one device tap Sync key > Create a new key, then on your other device tap Sync key and enter the same key.\n2. Set up “Start relay”: on the PC that will run the relay (needs Node.js), tap Set up “Start relay” on this PC and run the command it shows in a terminal.\n\nOnce it is set up, your devices sync automatically when the app opens (you can turn this off under Sync key).\n\nManual Syncing:\nTap Sync now on both devices and keep both screens on until it finishes. On the PC, Sync now also starts the relay for you. Only what one device lacks is copied, so after the first long sync it takes seconds.');
+      // on a PC (mouse and trackpad) this also starts the relay on this PC first
+      const go = (dir) => {
+        const desktop = window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches;
+        if (desktop && syncKey()) startRelayHere(dir);
+        else if (syncKey() || relayUrl()) syncAuto(false, dir);
+        else openKeyMenu('Create a sync key on one device and enter it on the other (one time only).');
+      };
       sheetOpt(panel, 'Sync now (both ways)', () => go('merge'));
       sheetOpt(panel, 'Copy THIS device to the other device\u2026', () => go('push'));
       sheetOpt(panel, 'Copy the OTHER device to this device\u2026', () => go('pull'));
       sheetOpt(panel, 'Sync key' + (syncKey() ? ' (set)' : ' (not set)') + '\u2026', () => openKeyMenu());
       sheetOpt(panel, 'Set up \u201cStart relay\u201d on this PC\u2026', () => openLauncherMenu());
-      sheetOpt(panel, 'Start relay on this PC', () => startRelayHere());
       if (relayUrl()) sheetOpt(panel, 'Use a pairing code instead\u2026', () => openCodeMenu());
       sheetOpt(panel, 'Message log…', () => openLogMenu(false));
       sheetCancel(panel, 'Cancel');
@@ -6217,7 +6221,7 @@
   // A web app cannot run programs by itself, so relay.js installs a small link handler on the PC once
   // (node relay.js --key YOURKEY --install-launcher). Opening an oxlsp-relay:// link then starts the relay, hidden, on that PC.
   // If it is already running, nothing changes. The sync then waits for the relay to announce itself through the sync key.
-  function startRelayHere() {
+  function startRelayHere(dir) {
     if (!syncKey()) { openKeyMenu('Set a sync key first, then set up "Start relay" on your PC with it.'); return; }
     slog('asking this PC to start the relay (oxlsp-relay://start)');
     const a = document.createElement('a');
@@ -6226,7 +6230,7 @@
     document.body.appendChild(a);
     a.click();
     a.remove();
-    syncAuto(true);
+    syncAuto(true, dir);
   }
   function openLauncherMenu() {
     syncPanel((panel) => {
@@ -6238,7 +6242,7 @@
       const box = syncInput(panel, cmd, '');
       box.readOnly = true;
       syncBtn(panel, 'Copy command', async () => { try { await navigator.clipboard.writeText(cmd); toast('Command copied'); } catch { toast('Could not copy. Select the command and copy it by hand.'); } }, true);
-      syncNote(panel, 'After that, "Start relay on this PC" in OXLSP on that PC starts the relay hidden in the background (your browser may ask once whether to open the link: allow it and tick "always"). The relay stops by itself after 30 minutes with no syncing. To undo:  node relay.js --uninstall-launcher\n\nThe button only works on that PC. On your phone, just tap Sync now: it finds the relay once the PC has started it.');
+      syncNote(panel, 'After that, tapping Sync now in OXLSP on that PC starts the relay hidden in the background (your browser may ask once whether to open the link: allow it and tick "always"). The relay stops by itself after 30 minutes with no syncing. To undo:  node relay.js --uninstall-launcher\n\nStarting the relay only works on that PC. On your phone, just tap Sync now: it finds the relay once the PC has started it.');
       syncBtn(panel, 'Back', () => openSyncMenu());
     });
   }
