@@ -766,6 +766,11 @@
   html[data-theme="christmas"] .homebrand b i { color: #f0414f; text-shadow: 0 0 12px currentColor; }
   html[data-theme="christmas"] .homebrand b i:nth-child(even) { color: #3ccf7a; }
   html[data-theme="christmas"] .homebrand b i:nth-child(3) { color: #f2c94c; }
+  html[data-theme="cny"] .homebrand b i { color: #ffc928; text-shadow: 0 0 12px rgba(232, 33, 47, .75), 0 2px 0 #a50f1b; }
+  html[data-theme="hanukkah"] .homebrand b i { position: relative; color: #dbe8ff; text-shadow: 0 0 14px rgba(91, 157, 255, .65); }
+  html[data-theme="hanukkah"] .homebrand b i::after { content: ''; position: absolute; left: 50%; top: -7px; width: 9px; height: 15px; margin-left: -4.5px; pointer-events: none; transform-origin: 50% 100%;
+    border-radius: 50% 50% 50% 50% / 62% 62% 38% 38%; background: radial-gradient(ellipse at 50% 78%, #fff6c8 0 22%, #ffd36b 46%, #ff9a2e 82%); box-shadow: 0 0 10px 2px rgba(255, 190, 70, .6); }
+  html[data-theme="vets"] .homebrand b i { color: #efe9d2; text-shadow: 0 2px 0 #0b0f08, 0 0 10px rgba(214, 178, 94, .35); }
   @media (prefers-reduced-motion: no-preference) {
     /* New Year's: a gold glow travels along the letters; tap and they pop in a wave */
     html[data-theme="newyear"] .homebrand b i { animation: tNyGlow 2.6s ease-in-out infinite; animation-delay: calc(var(--i) * .24s); }
@@ -812,6 +817,25 @@
     html[data-theme="christmas"] .homebrand b i { animation: tBulb 2.7s steps(1) infinite; animation-delay: calc(var(--i) * -.54s); }
     @keyframes tBulb { 0% { color: #f0414f; text-shadow: 0 0 14px #f0414f, 0 0 30px rgba(240, 65, 79, .5); } 33% { color: #3ccf7a; text-shadow: 0 0 14px #3ccf7a, 0 0 30px rgba(60, 207, 122, .5); } 66% { color: #f2c94c; text-shadow: 0 0 14px #f2c94c, 0 0 30px rgba(242, 201, 76, .5); } }
     html[data-theme="christmas"] .homebrand b.hit i { animation: tBulb .45s steps(1) 4; animation-delay: calc(var(--i) * -.09s); }
+    /* Chinese New Year: the letters ripple like a dragon dance, gold and red; tap and they go off like a string of firecrackers */
+    html[data-theme="cny"] .homebrand b i { animation: tDragon 3s ease-in-out infinite; animation-delay: calc(var(--i) * -.32s); }
+    @keyframes tDragon { 0%, 100% { transform: none; color: #ffc928; } 25% { transform: translateY(-7px) rotate(-3deg); color: #ffe9a0; text-shadow: 0 0 16px #ff3b3b, 0 0 30px rgba(255, 201, 40, .7); } 50% { transform: none; color: #ffc928; } 75% { transform: translateY(5px) rotate(3deg); color: #ff5a3a; text-shadow: 0 0 14px rgba(232, 33, 47, .9); } }
+    html[data-theme="cny"] .homebrand b.hit i { animation: tCracker .75s linear both; animation-delay: calc(var(--i) * .09s); }
+    @keyframes tCracker { 0% { transform: none; color: #ffc928; } 12% { transform: translate(-3px, -10px) scale(1.5) rotate(-8deg); color: #fff6c8; text-shadow: 0 0 22px #fff, 0 0 44px #ff3b3b; } 24% { transform: translate(3px, -4px) scale(1.2) rotate(6deg); color: #ff3b3b; } 36% { transform: translate(-2px, -8px) scale(1.35) rotate(-4deg); color: #fff6c8; text-shadow: 0 0 22px #fff, 0 0 44px #ff3b3b; } 50% { transform: translate(2px, 0) scale(1.1); color: #ff3b3b; } 100% { transform: none; color: #ffc928; } }
+    /* Hanukkah: every letter is a candle with its own flickering flame; tap and the flames flare up one after another */
+    html[data-theme="hanukkah"] .homebrand b i { animation: tMenorah 4s ease-in-out infinite; animation-delay: calc(var(--i) * -.5s); }
+    @keyframes tMenorah { 0%, 100% { color: #cfe0ff; text-shadow: 0 0 10px rgba(91, 157, 255, .5); } 50% { color: #ffffff; text-shadow: 0 0 18px rgba(138, 187, 255, .95), 0 0 34px rgba(91, 157, 255, .5); } }
+    html[data-theme="hanukkah"] .homebrand b i::after { animation: tFlame 1.3s ease-in-out infinite; animation-delay: calc(var(--i) * -.27s); }
+    @keyframes tFlame { 0%, 100% { transform: scale(1, 1) rotate(-3deg); opacity: .95; } 20% { transform: scale(.88, 1.12) rotate(3deg); } 45% { transform: scale(1.06, .94) rotate(-2deg); opacity: .85; } 70% { transform: scale(.92, 1.1) rotate(4deg); opacity: 1; } }
+    html[data-theme="hanukkah"] .homebrand b.hit i { animation: tShine .9s ease-out both; animation-delay: calc(var(--i) * .1s); }
+    html[data-theme="hanukkah"] .homebrand b.hit i::after { animation: tFlare .9s ease-out both; animation-delay: calc(var(--i) * .1s); }
+    @keyframes tShine { 0%, 100% { color: #dbe8ff; } 30% { color: #fff3c4; text-shadow: 0 0 24px #ffd36b, 0 0 48px rgba(255, 211, 107, .8); } }
+    @keyframes tFlare { 0%, 100% { transform: scale(1); } 30% { transform: translateY(-4px) scale(1.9, 2.3); box-shadow: 0 0 22px 8px rgba(255, 200, 90, .95); } }
+    /* Veterans Day: the letters ripple like a flag in the wind; tap and they snap to attention one by one, flashing red, white and blue */
+    html[data-theme="vets"] .homebrand b i { animation: tFlagWave 3.2s ease-in-out infinite; animation-delay: calc(var(--i) * -.4s); transform-origin: 0 50%; }
+    @keyframes tFlagWave { 0%, 100% { transform: skewY(-5deg) translateY(1px) scaleX(.97); filter: brightness(.82); } 50% { transform: skewY(5deg) translateY(-3px) scaleX(1.02); filter: brightness(1.18); } }
+    html[data-theme="vets"] .homebrand b.hit i { animation: tAttention 1s cubic-bezier(.3, 0, .2, 1) both; animation-delay: calc(var(--i) * .12s); transform-origin: 50% 100%; }
+    @keyframes tAttention { 0% { transform: none; color: #efe9d2; } 18% { transform: translateY(-14px) scale(1.05); color: #ffffff; } 30% { transform: translateY(-14px) scale(1.05); color: #ff3b46; } 40% { transform: translateY(2px) scale(1.04, .94); color: #ffffff; } 48% { transform: none; } 70% { color: #5a86ff; } 100% { transform: none; color: #efe9d2; } }
   }
   /* the recent playlists: a list of up to 3 */
   .hlist { display: flex; flex-direction: column; gap: 10px; }
@@ -847,6 +871,11 @@
   .homesync:active { background: rgba(var(--accent-rgb), .18); }
   .homesync.busy { pointer-events: none; opacity: .75; }
   .homesync.busy svg { animation: ytspin .9s linear infinite; }
+  .homebtns { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+  .homebtns .homesync { margin-top: 0; }
+  .homesync.checking { pointer-events: none; opacity: .75; }
+  .homesync.checking svg { animation: updbob .8s ease-in-out infinite; }
+  @keyframes updbob { 0%, 100% { transform: translateY(-2px); } 50% { transform: translateY(2px); } }
   /* artist rows: a round badge with the artist's first letter */
   li.aritem { margin-bottom: 4px; }
   li.aritem .art { width: 56px; height: 56px; border-radius: 50%; font-size: 22px; font-weight: 800; color: var(--accent); }
@@ -2843,6 +2872,7 @@
 
   // ---------- Home: last played playlist, Songs and Artists ----------
   const HOME_ICON = {
+    update: 'M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z',
     songs: 'M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z',
     artists: 'M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z',
     play: 'M8 5v14l11-7L8 5z',
@@ -2948,8 +2978,8 @@
     brand.innerHTML = '<b>' + [...'OXLSP'].map((ch, i) => '<i style="--i:' + i + '">' + ch + '</i>').join('') + '</b><span class="homever"></span><div class="hbfx" aria-hidden="true"></div>';
     brand.querySelector('.homever').textContent = versionOf(appVersion);
     brand.setAttribute('role', 'button');
-    brand.setAttribute('aria-label', 'OXLSP ' + versionOf(appVersion) + '. Check for updates');
-    brand.addEventListener('click', () => { try { titleTap(brand); } catch { /* ignore */ } checkForUpdates(); });
+    brand.setAttribute('aria-label', 'OXLSP ' + versionOf(appVersion));
+    brand.addEventListener('click', () => { try { titleTap(brand); } catch { /* ignore */ } });
     const row = document.createElement('div');
     row.className = 'hrow';
     row.append(
@@ -2966,7 +2996,16 @@
       const desktop = window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches;
       if (desktop && !syncSess && !ioBusy && !normBusy) startRelayHere(); else syncNow();
     });
-    box.append(brand, jump, row, sb);
+    const ub = document.createElement('button');
+    ub.type = 'button';
+    ub.className = 'homesync homeupd' + (updChecking ? ' checking' : '');
+    ub.setAttribute('aria-label', 'Check for updates');
+    ub.innerHTML = homeSvg(HOME_ICON.update) + '<span>Check for updates</span>';
+    ub.addEventListener('click', () => { checkForUpdates(); });
+    const btns = document.createElement('div');
+    btns.className = 'homebtns';
+    btns.append(sb, ub);
+    box.append(brand, jump, row, btns);
   }
 
   // the pinned row at the top of Songs and Artists: a back button on the left and the title in the middle
@@ -9764,6 +9803,7 @@
     if (!swReg) { toast('Updates are not available here'); return; }
     if (updChecking) return;
     updChecking = true;
+    document.querySelectorAll('.homeupd').forEach((b) => b.classList.add('checking'));
     toast('Checking for updates...', { progress: true });
     try {
       await swReg.update();
@@ -9771,7 +9811,7 @@
       // if a newer version was found it installs and the app refreshes itself; otherwise we are current
       if (swReg.installing || swReg.waiting) toast('Updating...', { progress: true });
       else toast('Up to date!');
-    } catch { toast('Could not check. Are you offline?'); } finally { updChecking = false; }
+    } catch { toast('Could not check. Are you offline?'); } finally { updChecking = false; document.querySelectorAll('.homeupd').forEach((b) => b.classList.remove('checking')); }
   }
   $('#storage').addEventListener('click', checkForUpdates);
   if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = null; } catch { /* ignore */ } }
@@ -9792,7 +9832,9 @@
     flake: 'M22 11h-4.17l3.24-3.24-1.41-1.42L15 11h-2V9l4.66-4.66-1.42-1.41L13 6.17V2h-2v4.17L7.76 2.93 6.34 4.34 11 9v2H9L4.34 6.34 2.93 7.76 6.17 11H2v2h4.17l-3.24 3.24 1.41 1.42L9 13h2v2l-4.66 4.66 1.42 1.41L11 17.83V22h2v-4.17l3.24 3.24 1.42-1.41L13 15v-2h2l4.66 4.66 1.41-1.42L17.83 13H22z',
     leaf: 'M17 8C8 10 5.9 16.17 3.82 21.34l1.89.66.95-2.3c.48.17.98.3 1.34.3C19 20 22 3 22 3c-1 2-8 2.25-13 3.25S2 11.5 2 13.5s1.75 3.75 1.75 3.75C7 8 17 8 17 8z',
     bat: 'M12 8.2c-.5 0-.9.4-1.1.9l-.6-1.3-.4 1.9C8.4 9.5 6.7 8.6 5.4 7.2c.2 1.5-.5 2.8-1.7 3.4-1 .5-2.1.4-2.9-.1 1.4 1.4 2.5 3 2.7 5 1-.9 2.5-1 3.5-.1.5-1.1 1.6-1.8 2.9-1.6L12 16.8l2.1-3c1.3-.2 2.4.5 2.9 1.6 1-.9 2.5-.8 3.5.1.2-2 1.3-3.6 2.7-5-.8.5-1.9.6-2.9.1-1.2-.6-1.9-1.9-1.7-3.4-1.3 1.4-3 2.3-4.5 2.5l-.4-1.9-.6 1.3c-.2-.5-.6-.9-1.1-.9z',
-    star: 'M12 0 Q12 12 24 12 Q12 12 12 24 Q12 12 0 12 Q12 12 12 0z'
+    star: 'M12 0 Q12 12 24 12 Q12 12 12 24 Q12 12 0 12 Q12 12 12 0z',
+    star5: 'M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z',
+    david: 'M12 2L21.5 18.5H2.5zM12 22L2.5 5.5h19z'
   };
   function titleTap(brand) {
     const t = activeTheme;
@@ -9862,6 +9904,21 @@
       case 'christmas':
         n(16).forEach((i) => { const e = bit(TP.flake, rand(8, 18), pick(['#ffffff', '#c9f2d8', '#e8f4ff']), at(), y0 - 6); const dx = rand(-24, 24); go(e, [{ transform: 'translate(0, 0) rotate(0deg)', opacity: 0 }, { opacity: 1, offset: 0.15 }, { transform: 'translate(' + dx + 'px, ' + (h * 1.7) + 'px) rotate(' + rand(-180, 180) + 'deg)', opacity: 0 }], rand(1300, 1900), i * 60, 'ease-in'); });
         break;
+      case 'cny':
+        Array.from(b.children).forEach((l, k) => { // a little firework over each letter, one after another
+          const cx = l.offsetLeft + l.offsetWidth / 2, cy = ym - 6;
+          n(7).forEach((i) => { const a = i / 7 * 6.283 + rand(-0.3, 0.3), r = rand(26, 52); go(dot(rand(3, 5), pick(['#ffc928', '#ff3b3b', '#fff1b0']), cx, cy), [{ transform: 'translate(0, 0) scale(1)', opacity: 1 }, { transform: 'translate(' + Math.cos(a) * r + 'px, ' + (Math.sin(a) * r + 12) + 'px) scale(.3)', opacity: 0 }], rand(600, 900), k * 90, 'cubic-bezier(.1, .8, .3, 1)'); });
+        });
+        n(10).forEach((i) => { const e = dot(rand(5, 7), pick(['#e8212f', '#ffc928', '#e8212f']), at(), y0 + rand(-6, 6)); e.style.borderRadius = '1px'; const dx = rand(-30, 30); go(e, [{ transform: 'translate(0, 0) rotate(0deg)', opacity: 0 }, { opacity: 1, offset: 0.15 }, { transform: 'translate(' + dx + 'px, ' + h * 1.3 + 'px) rotate(' + rand(-300, 300) + 'deg)', opacity: 0 }], rand(1000, 1500), i * 50, 'ease-in'); });
+        break;
+      case 'hanukkah':
+        n(9).forEach((i) => { const e = bit(TP.david, rand(10, 20), pick(['#ffffff', '#a9c8ff', '#5b9dff', '#ffd36b']), at(), y0 + rand(0, h * 0.4)); const dx = rand(-24, 24); go(e, [{ transform: 'translate(0, 0) rotate(0deg) scale(.4)', opacity: 0 }, { opacity: 1, offset: 0.2 }, { transform: 'translate(' + dx + 'px, ' + (-rand(30, 60)) + 'px) rotate(' + rand(-120, 120) + 'deg) scale(1)', opacity: 0 }], rand(1100, 1600), i * 60); });
+        n(14).forEach((i) => { const e = dot(rand(2, 4), pick(['#ffd36b', '#ffb347', '#fff1b0']), at(), y0 + rand(0, 8)); go(e, [{ transform: 'translate(0, 0)', opacity: 1 }, { transform: 'translate(' + rand(-12, 12) + 'px, ' + (-rand(26, 56)) + 'px)', opacity: 0 }], rand(800, 1300), i * 40); });
+        break;
+      case 'vets':
+        n(12).forEach((i) => lob(bit(TP.star5, rand(10, 18), pick(['#ffffff', '#d6b25e', '#e0343c', '#5a86ff']), at(), ym), rand(-60, 60), rand(30, 70), rand(40, 80), rand(900, 1300), i * 50, rand(-180, 180)));
+        n(8).forEach((i) => lob(dot(rand(5, 8), '#c1272d', at(), ym), rand(-40, 40), rand(20, 50), rand(50, 90), rand(1000, 1500), 200 + i * 60, rand(-90, 90)));
+        break;
     }
   }
 
@@ -9896,7 +9953,16 @@
       stars: ['#e8892b', '#f2b45c', '#c4561f', '#f7d28a', '#a8431a', '#ffb347'] },
     { id: 'christmas', name: 'Christmas', when: 'Dec 24 – 25', hello: 'Merry Christmas!',
       ink: '#020806', panel: '#0d1f16', panel2: '#183626', text: '#f2fbf5', muted: '#94b4a3', accent: '#f0414f', accentInk: '#ffffff',
-      stars: ['#f0414f', '#ffffff', '#3ccf7a', '#f2c94c', '#ff8a93', '#c9f2d8'] }
+      stars: ['#f0414f', '#ffffff', '#3ccf7a', '#f2c94c', '#ff8a93', '#c9f2d8'] },
+    { id: 'cny', name: 'Chinese New Year', when: 'Lunar New Year\u2019s Eve to day 3', hello: 'Happy Chinese New Year! \u65b0\u5e74\u5feb\u4e50',
+      ink: '#0c0101', panel: '#2a0709', panel2: '#4b0f13', text: '#fff1dc', muted: '#d3a389', accent: '#ffc928', accentInk: '#2a0500',
+      stars: ['#ffc928', '#e8212f', '#ffe08a', '#ff5a4a', '#ffffff', '#f5a623'] },
+    { id: 'hanukkah', name: 'Hanukkah', when: 'All 8 days of Hanukkah', hello: 'Happy Hanukkah!',
+      ink: '#01030a', panel: '#09163a', panel2: '#122a66', text: '#eef4ff', muted: '#9bb0e0', accent: '#5b9dff', accentInk: '#001030',
+      stars: ['#5b9dff', '#ffffff', '#a9c8ff', '#ffd36b', '#c8d7f0', '#3d7cf0'] },
+    { id: 'vets', name: 'Veterans Day', when: 'Nov 11', hello: 'Thank you to all who served.',
+      ink: '#050704', panel: '#141b12', panel2: '#273222', text: '#f1efe2', muted: '#a5ab91', accent: '#d6b25e', accentInk: '#1c1400',
+      stars: ['#d6b25e', '#f1efe2', '#c1272d', '#3c5a99', '#8a9a5b', '#e8d9a0'] }
   ];
   const themeById = (id) => THEMES.find((t) => t.id === id) || null;
   // Wrapped slides use six gradients (dark, bright, light). The usual purple theme keeps its mix of colours;
@@ -9944,18 +10010,51 @@
     const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
     return [month, day];
   }
+  // Lunar New Year (Gregorian dates, 2025-2045; later years fall back on the browser's Chinese calendar)
+  const CNY = { 2025: '1-29', 2026: '2-17', 2027: '2-6', 2028: '1-26', 2029: '2-13', 2030: '2-3', 2031: '1-23', 2032: '2-11', 2033: '1-31', 2034: '2-19', 2035: '2-8',
+    2036: '1-28', 2037: '2-15', 2038: '2-4', 2039: '1-24', 2040: '2-12', 2041: '2-1', 2042: '1-22', 2043: '2-10', 2044: '1-30', 2045: '2-17' };
+  let lunarFmt = null, hebFmt = null;
+  try { lunarFmt = new Intl.DateTimeFormat('en-u-ca-chinese-nu-latn', { day: 'numeric', month: 'numeric' }); } catch { /* no Chinese calendar here */ }
+  try { hebFmt = new Intl.DateTimeFormat('en-u-ca-hebrew-nu-latn', { day: 'numeric', month: 'long' }); } catch { /* no Hebrew calendar here */ }
+  const shiftDay = (dt, k) => new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + k, 12);
+  function isLunarNewYear(x) {
+    const k = CNY[x.getFullYear()];
+    if (k) return k === (x.getMonth() + 1) + '-' + x.getDate();
+    if (!lunarFmt) return false;
+    try { const p = {}; for (const q of lunarFmt.formatToParts(x)) p[q.type] = q.value; return p.month === '1' && p.day === '1'; } catch { return false; }
+  }
+  // Lunar New Year's Eve through the 3rd day
+  const cnyOn = (dt) => [-1, 0, 1, 2].some((k) => isLunarNewYear(shiftDay(dt, -k)));
+  // Hanukkah runs 8 days from the 25th of Kislev: which day of it is it (1-8), or 0
+  let hanukkahDay = 0;
+  function hanukkahDayOf(dt) {
+    if (!hebFmt) return 0;
+    for (let k = 0; k < 8; k++) {
+      try {
+        const p = {};
+        for (const q of hebFmt.formatToParts(shiftDay(dt, -k))) p[q.type] = q.value;
+        if (/^kislev$/i.test(p.month || '') && parseInt(p.day, 10) === 25) return k + 1;
+      } catch { return 0; }
+    }
+    return 0;
+  }
   // which holiday (if any) today is, on this device's clock
   function holidayOn(dt) {
+    hanukkahDay = 0;
     const y = dt.getFullYear(), mo = dt.getMonth() + 1, d = dt.getDate();
     if ((mo === 12 && d === 31) || (mo === 1 && d === 1)) return 'newyear';
+    if (cnyOn(dt)) return 'cny';
     if (mo === 2 && d === 14) return 'valentine';
     if (mo === 3 && d === 17) return 'stpatrick';
     const [em, ed] = easterOf(y);
     if (mo === em && d === ed) return 'easter';
     if (mo === 7 && d === 4) return 'july4';
     if (mo === 10 && d === 31) return 'halloween';
+    if (mo === 11 && d === 11) return 'vets';
     if (mo === 11 && dt.getDay() === 4 && d >= 22 && d <= 28) return 'thanksgiving'; // the 4th Thursday always lands on the 22nd-28th
     if (mo === 12 && (d === 24 || d === 25)) return 'christmas';
+    hanukkahDay = hanukkahDayOf(dt);
+    if (hanukkahDay) return 'hanukkah';
     return null;
   }
   let themePref = 'auto';
@@ -10008,6 +10107,7 @@
   const P_LEAF = new Path2D('M17 8C8 10 5.9 16.17 3.82 21.34l1.89.66.95-2.3c.48.17.98.3 1.34.3C19 20 22 3 22 3c-1 2-8 2.25-13 3.25S2 11.5 2 13.5s1.75 3.75 1.75 3.75C7 8 17 8 17 8z');
   const P_BAT = new Path2D('M12 8.2c-.5 0-.9.4-1.1.9l-.6-1.3-.4 1.9C8.4 9.5 6.7 8.6 5.4 7.2c.2 1.5-.5 2.8-1.7 3.4-1 .5-2.1.4-2.9-.1 1.4 1.4 2.5 3 2.7 5 1-.9 2.5-1 3.5-.1.5-1.1 1.6-1.8 2.9-1.6L12 16.8l2.1-3c1.3-.2 2.4.5 2.9 1.6 1-.9 2.5-.8 3.5.1.2-2 1.3-3.6 2.7-5-.8.5-1.9.6-2.9.1-1.2-.6-1.9-1.9-1.7-3.4-1.3 1.4-3 2.3-4.5 2.5l-.4-1.9-.6 1.3c-.2-.5-.6-.9-1.1-.9z');
   const P_GHOST = new Path2D('M12 2C7.6 2 5 5.2 5 9.5V21l2.3-1.6L9.6 21 12 19.4l2.4 1.6 2.3-1.6L19 21V9.5C19 5.2 16.4 2 12 2zM9.5 11.5a1.5 1.8 0 1 1 0-3.6 1.5 1.8 0 0 1 0 3.6zm5 0a1.5 1.8 0 1 1 0-3.6 1.5 1.8 0 0 1 0 3.6z');
+  const P_DAVID = new Path2D('M12 2L21.5 18.5H2.5zM12 22L2.5 5.5h19z');
   function icon(c, path, x, y, size, rot = 0, sx = 1, sy = 1, rule) {
     c.save();
     c.translate(x, y);
@@ -10502,6 +10602,164 @@
           c.globalAlpha = 0.6; c.fillStyle = '#5c6e64';
           c.fillRect(x - 1.7, y + 0.6, 3.4, 2.4);
         }
+        c.globalAlpha = 1;
+      } };
+    },
+
+    // Chinese New Year: red lanterns (each with a gold \u798f) sway along the top and fireworks burst in gold and red;
+    // touch the screen and a small firework pops under your finger
+    cny() {
+      const lanterns = [], sparks = [];
+      const cols = ['#ffc928', '#ff3b3b', '#ffe9a0', '#ff7a3a'];
+      let lw = 0, nextBurst = 1.5, wasDown = false;
+      const burst = (x, y, n, spd, life) => { for (let i = 0; i < n; i++) { const a = rand(0, 6.283), v = rand(spd * 0.35, spd); sparks.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, age: 0, life: rand(life * 0.7, life), col: pick(cols), r: rand(1.3, 2.3) }); } };
+      return { frame(c, dt, t) {
+        if (lw !== S.W) {
+          lw = S.W;
+          const n = Math.max(3, Math.round(S.W / 110));
+          lanterns.length = 0;
+          for (let i = 0; i < n; i++) lanterns.push({ x: (i + 0.5) * S.W / n + rand(-10, 10), len: rand(6, 24), s: rand(15, 20), ph: rand(0, 6.3), sp: rand(0.8, 1.3) });
+        }
+        if ((nextBurst -= dt) <= 0) { burst(rand(S.W * 0.12, S.W * 0.88), rand(S.top + 90, Math.max(S.top + 120, S.foot * 0.5)), 36, 160, 1.5); nextBurst = rand(2.4, 4.6); }
+        if (fxTouch.down && !wasDown) burst(fxTouch.x, fxTouch.y, 16, 120, 0.9);
+        wasDown = fxTouch.down;
+        for (let i = sparks.length - 1; i >= 0; i--) {
+          const p = sparks[i];
+          p.age += dt;
+          if (p.age >= p.life) { sparks.splice(i, 1); continue; }
+          p.vy += 140 * dt; p.vx *= 1 - 0.9 * dt; p.vy *= 1 - 0.6 * dt;
+          p.x += p.vx * dt; p.y += p.vy * dt;
+          const k = 1 - p.age / p.life;
+          c.globalAlpha = 0.85 * k; c.fillStyle = p.col;
+          c.beginPath(); c.arc(p.x, p.y, p.r * (0.5 + 0.5 * k), 0, 7); c.fill();
+        }
+        for (const L of lanterns) {
+          const s = L.s, by = L.len + s * 0.58; // by = the middle of the lantern
+          c.save();
+          c.translate(L.x, S.top + 1);
+          c.rotate(Math.sin(t * L.sp + L.ph) * 0.09);
+          c.globalAlpha = 0.7; c.strokeStyle = '#ffc928'; c.lineWidth = 1;
+          c.beginPath(); c.moveTo(0, 0); c.lineTo(0, L.len); c.stroke();
+          c.globalCompositeOperation = 'lighter';
+          const g = c.createRadialGradient(0, by, 0, 0, by, s * 1.5);
+          g.addColorStop(0, 'rgba(255, 90, 40, .5)'); g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          c.globalAlpha = 0.55 + 0.2 * Math.sin(t * 2 + L.ph); c.fillStyle = g;
+          c.beginPath(); c.arc(0, by, s * 1.5, 0, 7); c.fill();
+          c.globalCompositeOperation = 'source-over';
+          c.globalAlpha = 0.92; c.fillStyle = '#d4141f';
+          c.beginPath(); c.ellipse(0, by, s * 0.5, s * 0.58, 0, 0, 7); c.fill();
+          c.strokeStyle = 'rgba(120, 0, 10, .55)'; c.lineWidth = 1;
+          c.beginPath(); c.ellipse(0, by, s * 0.27, s * 0.58, 0, 0, 7); c.stroke();
+          c.fillStyle = '#ffc928';
+          c.fillRect(-s * 0.26, by - s * 0.58 - 2, s * 0.52, 3.5);
+          c.fillRect(-s * 0.26, by + s * 0.58 - 1.5, s * 0.52, 3.5);
+          c.fillStyle = '#ffd75a'; c.font = '700 ' + Math.round(s * 0.55) + 'px serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+          c.fillText('\u798f', 0, by + 1);
+          c.strokeStyle = '#ffc928'; c.lineWidth = 1.4;
+          c.beginPath(); c.moveTo(0, by + s * 0.58 + 2); c.lineTo(0, by + s * 0.58 + 9 + Math.sin(t * 3 + L.ph)); c.stroke();
+          c.beginPath(); c.arc(0, by + s * 0.58 + 10, 1.6, 0, 7); c.fill();
+          c.restore();
+        }
+        c.globalAlpha = 1;
+      } };
+    },
+
+    // Hanukkah: a menorah stands on the player bar. Each night one more candle is lit (all eight if the theme is forced);
+    // the flames flicker and send up gold sparks, and stars of David drift slowly down
+    hanukkah() {
+      const lit = hanukkahDay || 8;
+      const stars = Array.from({ length: 9 }, () => ({ x: rand(0, 1), y: rand(0, 1), s: rand(9, 17), vy: rand(10, 24), rot: rand(0, 6.3), vr: rand(-0.5, 0.5), ph: rand(0, 6.3), col: pick(['#ffffff', '#a9c8ff', '#5b9dff', '#cfe0ff']) }));
+      const embers = [];
+      return { frame(c, dt, t) {
+        for (const st of stars) {
+          st.y += st.vy * dt / Math.max(1, S.foot) ; st.rot += st.vr * dt;
+          if (st.y > 1.04) { st.y = -0.04; st.x = rand(0, 1); }
+          c.globalAlpha = 0.28; c.fillStyle = st.col;
+          icon(c, P_DAVID, st.x * S.W + Math.sin(t * 0.5 + st.ph) * 10, st.y * S.foot, st.s, st.rot);
+        }
+        const sp = Math.min(24, (S.W - 40) / 9), cx = S.W / 2, base = S.foot, yArm = base - 5 - sp * 0.8;
+        c.lineCap = 'round'; c.lineWidth = 2.2; c.strokeStyle = '#d9b45a'; c.fillStyle = '#d9b45a'; c.globalAlpha = 0.9;
+        c.beginPath(); c.moveTo(cx, base - 4); c.lineTo(cx, yArm - 4); c.stroke();
+        c.fillRect(cx - sp * 0.9, base - 3, sp * 1.8, 3);
+        c.fillRect(cx - sp * 0.35, base - 8, sp * 0.7, 5);
+        for (let i = 1; i <= 4; i++) for (const sg of [-1, 1]) { c.beginPath(); c.ellipse(cx + sg * i * sp / 2, yArm, i * sp / 2, i * sp * 0.2, 0, 0, Math.PI); c.stroke(); }
+        for (let p = -4; p <= 4; p++) {
+          const x = cx + p * sp, h = p === 0 ? 20 : 15, by = p === 0 ? yArm - 4 : yArm, top = by - h;
+          c.globalAlpha = 0.9; c.fillStyle = '#d9b45a';
+          c.fillRect(x - 3.5, by - 1.5, 7, 2.5);
+          c.fillStyle = p % 2 ? '#9cc2ff' : '#f4f7ff';
+          c.fillRect(x - 2.2, top, 4.4, h - 1);
+          const order = p === 0 ? 0 : (p > 0 ? 5 - p : 4 - p); // the first night lights the candle on the right, the shamash always burns
+          if (order > lit) continue;
+          const fl = 1 + 0.13 * Math.sin(t * 9 + p * 2.1) + 0.07 * Math.sin(t * 17 + p * 4.3), sw = Math.sin(t * 4.5 + p * 1.7) * 0.8, fy = top - 5;
+          c.globalCompositeOperation = 'lighter';
+          const g = c.createRadialGradient(x, fy, 0, x, fy, 15);
+          g.addColorStop(0, 'rgba(255, 190, 80, .55)'); g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          c.globalAlpha = 0.5 + 0.2 * (fl - 1) / 0.2; c.fillStyle = g;
+          c.beginPath(); c.arc(x, fy, 15, 0, 7); c.fill();
+          c.globalCompositeOperation = 'source-over';
+          c.globalAlpha = 0.95; c.fillStyle = '#ff9a2e';
+          c.beginPath(); c.ellipse(x + sw, fy, 2.7, 5.2 * fl, 0, 0, 7); c.fill();
+          c.fillStyle = '#fff0b0';
+          c.beginPath(); c.ellipse(x + sw * 0.8, fy + 1.4, 1.4, 2.8 * fl, 0, 0, 7); c.fill();
+          if (Math.random() < 0.6 * dt) embers.push({ x: x + sw, y: fy - 3, vx: rand(-6, 6), vy: -rand(14, 30), age: 0, life: rand(1, 1.8) });
+        }
+        for (let i = embers.length - 1; i >= 0; i--) {
+          const e = embers[i];
+          e.age += dt;
+          if (e.age >= e.life) { embers.splice(i, 1); continue; }
+          e.x += (e.vx + Math.sin(t * 3 + i) * 5) * dt; e.y += e.vy * dt;
+          c.globalAlpha = 0.8 * (1 - e.age / e.life); c.fillStyle = '#ffd36b';
+          c.beginPath(); c.arc(e.x, e.y, 1.3, 0, 7); c.fill();
+        }
+        c.globalAlpha = 1;
+      } };
+    },
+
+    // Veterans Day: a red, white and blue ribbon ripples along the top, red poppies sway on the player bar,
+    // white and gold stars twinkle slowly and a poppy petal now and then drifts down
+    vets() {
+      const stars = Array.from({ length: 22 }, () => ({ x: rand(0, 1), y: rand(0.04, 0.5), r: rand(2, 4.5), sp: rand(0.6, 1.6), ph: rand(0, 6.3), col: pick(['#ffffff', '#f1efe2', '#d6b25e']) }));
+      const poppies = [], petals = [];
+      let pw = 0;
+      return { frame(c, dt, t) {
+        for (const st of stars) {
+          c.globalAlpha = Math.max(0, 0.1 + 0.4 * Math.sin(t * st.sp + st.ph)); c.fillStyle = st.col;
+          sparkle(c, st.x * S.W, S.top + 14 + st.y * S.foot, st.r);
+        }
+        if (Math.random() < 0.7 * dt) petals.push({ x: rand(0, S.W), y: -6, vy: rand(22, 38), ph: rand(0, 6.3), rot: rand(0, 6.3) });
+        c.fillStyle = '#c1272d';
+        for (let i = petals.length - 1; i >= 0; i--) {
+          const p = petals[i];
+          p.y += p.vy * dt; p.rot += 1.2 * dt;
+          if (p.y > S.foot) { petals.splice(i, 1); continue; }
+          c.globalAlpha = 0.6;
+          c.beginPath(); c.ellipse(p.x + Math.sin(t * 1.2 + p.ph) * 14, p.y, 3.2, 2.2, p.rot, 0, 7); c.fill();
+        }
+        if (pw !== S.W) {
+          pw = S.W; poppies.length = 0;
+          const n = Math.max(4, Math.floor(S.W / 52));
+          for (let i = 0; i < n; i++) poppies.push({ x: (i + 0.5) * S.W / n + rand(-12, 12), h: rand(14, 30), r: rand(4.5, 6), ph: rand(0, 6.3), sp: rand(0.7, 1.2) });
+        }
+        for (const q of poppies) {
+          c.save();
+          c.translate(q.x, S.foot + 1);
+          c.rotate(Math.sin(t * q.sp + q.ph) * 0.1);
+          c.globalAlpha = 0.9; c.strokeStyle = '#5b7a3a'; c.lineWidth = 1.6;
+          c.beginPath(); c.moveTo(0, 0); c.lineTo(0, -q.h); c.stroke();
+          c.fillStyle = '#c1272d';
+          for (let k = 0; k < 5; k++) { const a = k * 1.2566; c.beginPath(); c.arc(Math.cos(a) * q.r * 0.7, -q.h + Math.sin(a) * q.r * 0.7, q.r * 0.75, 0, 7); c.fill(); }
+          c.fillStyle = '#1a1a14';
+          c.beginPath(); c.arc(0, -q.h, q.r * 0.38, 0, 7); c.fill();
+          c.restore();
+        }
+        const ribbon = ['#c1272d', '#f1efe2', '#2f55b8'];
+        c.lineWidth = 2.6; c.lineCap = 'butt'; c.globalAlpha = 0.85;
+        ribbon.forEach((col, b) => {
+          c.strokeStyle = col; c.beginPath();
+          for (let x = 0; x <= S.W + 5; x += 5) { const y = S.top + 3 + b * 2.6 + 3 * Math.sin(x * 0.025 - t * 2 + b * 0.25); if (x) c.lineTo(x, y); else c.moveTo(x, y); }
+          c.stroke();
+        });
         c.globalAlpha = 1;
       } };
     }
