@@ -678,10 +678,14 @@
   .ftitle, .fhead .ftext { cursor: pointer; }
   .ftitle { font-size: 22px; font-weight: 700; text-align: center; overflow-wrap: anywhere; margin: 6px 0 14px; line-height: 1.25; max-height: 3.75em; overflow: hidden; }
   .fplayer .controls { margin-top: 14px; }
-  .volrow { display: flex; align-items: center; gap: 10px; margin: 10px 0 0; }
-  .volrow button { flex: none; width: 24px; height: 24px; padding: 0; border: 0; background: none; display: grid; place-items: center; }
-  .volrow button svg { width: 22px; height: 22px; fill: var(--muted); }
-  .volrow .time { min-width: 40px; }
+  /* same layout as the seek row (a 38px column on each side, the slider in between) so the two line up exactly */
+  .volrow { display: flex; align-items: center; gap: 10px; margin: 16px 0 2px; }
+  .volrow button.time { flex: none; box-sizing: border-box; width: 38px; padding: 0; border: 0; background: none; display: flex; align-items: center; justify-content: flex-start; }
+  .volrow button svg { width: 20px; height: 20px; fill: var(--muted); }
+  .volrow .time.right { flex: none; box-sizing: border-box; width: 38px; cursor: default; }
+  .volwrap { position: relative; flex: 1; display: flex; align-items: center; min-width: 0; }
+  .volwrap input[type=range] { position: relative; z-index: 1; width: 100%; margin: 0; }
+  .volnotch { position: absolute; left: 50%; top: 50%; width: 2px; height: 14px; margin: -7px 0 0 -1px; border-radius: 1px; background: var(--muted); pointer-events: none; }
   .fscroll {
     flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: auto; -webkit-overflow-scrolling: touch;
     padding: 0 12px; border-top: 1px solid var(--panel-2);
@@ -855,8 +859,8 @@
       <span class="time right" id="fDur">0:00</span>
     </div>
     <div class="volrow hidden" id="fVolRow">
-      <button type="button" id="fVolIcon" aria-label="Reset volume to normal"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.47 4.47 0 0 0 2.5-4zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg></button>
-      <input type="range" id="fVol" min="0" max="100" step="1" value="50" aria-label="Volume">
+      <button type="button" id="fVolIcon" class="time" aria-label="Reset volume to normal"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.47 4.47 0 0 0 2.5-4zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg></button>
+      <div class="volwrap"><i class="volnotch" aria-hidden="true"></i><input type="range" id="fVol" min="0" max="100" step="1" value="50" aria-label="Volume"></div>
       <span class="time right" id="fVolTxt">1.0×</span>
     </div>
     <div class="controls">
@@ -8179,7 +8183,11 @@
   }
   if (volDesktop) {
     $('#fVolRow').classList.remove('hidden');
-    $('#fVol').addEventListener('input', (e) => setVol(parseInt(e.target.value, 10)));
+    $('#fVol').addEventListener('input', (e) => {
+      let v = parseInt(e.target.value, 10);
+      if (Math.abs(v - 50) <= 2) v = 50; // the notch at 1.0x pulls the slider in, so normal is easy to land on
+      setVol(v);
+    });
     $('#fVolIcon').addEventListener('click', () => setVol(50));
     paintVol();
     volAttach();
