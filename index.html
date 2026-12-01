@@ -8329,10 +8329,45 @@
     if (sleep) { f.textContent = '\u23f2 Sleep timer: ' + sleepLabel(); f.classList.remove('hidden'); }
     else f.classList.add('hidden');
   }
-  function sleepClear() {
+  // Lock screen: a web page cannot add its own widget next to the media controls, so the timer is shown as a quiet
+  // notification instead (it appears on the lock screen as its own item, separate from the song). It is posted once with the
+  // clock time playback will stop, because a countdown would need a new notification every second. Needs notification permission;
+  // on iPhone the app must be added to the Home Screen first.
+  const SLEEP_NOTE_KEY = 'oxlsp-sleep-notif', SLEEP_NOTE_TAG = 'oxlsp-sleep';
+  let sleepNote = true;
+  try { sleepNote = localStorage.getItem(SLEEP_NOTE_KEY) !== '0'; } catch { /* ignore */ }
+  const noteOk = () => 'Notification' in window && 'serviceWorker' in navigator;
+  const noteReg = () => navigator.serviceWorker.ready.catch(() => null);
+  async function sleepNoteClear() {
+    if (!noteOk()) return;
+    try {
+      const reg = await noteReg();
+      if (!reg || !reg.getNotifications) return;
+      (await reg.getNotifications({ tag: SLEEP_NOTE_TAG })).forEach((n) => n.close());
+    } catch { /* ignore */ }
+  }
+  async function sleepNoteAsk() {
+    if (!noteOk() || Notification.permission !== 'default') return Notification.permission === 'granted';
+    try { return (await Notification.requestPermission()) === 'granted'; } catch { return false; }
+  }
+  async function sleepNotify() {
+    if (!sleep || !sleepNote || !noteOk()) { sleepNoteClear(); return; }
+    try {
+      if (Notification.permission === 'default') await sleepNoteAsk();
+      if (Notification.permission !== 'granted') return;
+      const reg = await noteReg();
+      if (!reg || !sleep) return; // cancelled while waiting
+      const body = sleep.kind === 'song' ? 'Playback stops at the end of this song'
+        : sleep.kind === 'queue' ? 'Playback stops at the end of the queue'
+        : 'Playback stops at ' + new Date(sleep.endAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      await reg.showNotification('Sleep timer', { body, tag: SLEEP_NOTE_TAG, silent: true, icon: './icon-180.png', badge: './icon-180.png' });
+    } catch { /* ignore */ }
+  }
+  function sleepClear(keepNote) {
     clearTimeout(sleepTimeout); clearInterval(sleepInterval);
     sleepTimeout = sleepInterval = null;
     sleep = null;
+    if (!keepNote) sleepNoteClear();
     paintSleep();
   }
   const sleepDue = () => !!sleep && sleep.kind === 'time' && Date.now() >= sleep.endAt;
@@ -8353,7 +8388,7 @@
   }
   function setSleepTimer(kind, minutes) {
     if (kind !== 'time' && curId === null) { toast('Nothing is playing'); return; }
-    sleepClear();
+    sleepClear(true); // the notification below replaces the old one
     if (kind === 'time') {
       sleep = { kind, endAt: Date.now() + minutes * 60000 };
       sleepTimeout = setTimeout(sleepTick, minutes * 60000 + 30);
@@ -8366,6 +8401,7 @@
       toast('Playback will stop at the end of the ' + (kind === 'song' ? 'song' : 'queue'));
     }
     paintSleep();
+    sleepNotify();
   }
   function customSleep() {
     const v = prompt('Stop playback after how many minutes?', '20');
@@ -8407,6 +8443,30 @@
       openSleepMenu(true); // redraw in place with the new state
     });
     panel.appendChild(ab);
+    if (noteOk()) {
+      const nb = document.createElement('button');
+      nb.type = 'button';
+      nb.className = 'opt' + (sleepNote ? ' member' : '');
+      const nl = document.createElement('span');
+      nl.textContent = 'Show on lock screen';
+      const nsub = document.createElement('span');
+      nsub.className = 'sub';
+      nsub.textContent = !sleepNote ? 'Off: no lock screen notification'
+        : Notification.permission === 'denied' ? 'On, but notifications are blocked in your system settings'
+        : 'On: a notification shows when the timer will stop';
+      nl.appendChild(nsub);
+      const ntick = document.createElement('span');
+      ntick.className = 'tick';
+      ntick.textContent = sleepNote ? '\u2713' : '';
+      nb.append(nl, ntick);
+      nb.addEventListener('click', async () => {
+        sleepNote = !sleepNote;
+        try { localStorage.setItem(SLEEP_NOTE_KEY, sleepNote ? '1' : '0'); } catch { /* ignore */ }
+        if (sleepNote) { await sleepNoteAsk(); if (sleep) sleepNotify(); } else sleepNoteClear();
+        openSleepMenu(true); // redraw in place with the new state
+      });
+      panel.appendChild(nb);
+    }
     for (const o of SLEEP_PRESETS) sheetOpt(panel, o.label, () => { closeSheet(); setSleepTimer('time', o.min); });
     sheetOpt(panel, 'Custom time\u2026', () => { closeSheet(); afterSheet(customSleep); });
     sheetOpt(panel, 'End of song', () => { closeSheet(); setSleepTimer('song'); });
