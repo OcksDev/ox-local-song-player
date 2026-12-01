@@ -3421,7 +3421,7 @@
   const dupArtist = (s) => songArtist(s) || (nameParts(s.name) || {}).artist || '';
   // comparison text for titles and artists in any script: letters and numbers of every language are kept
   // (the older normTitle only kept a-z and 0-9, so Japanese, Korean, Cyrillic... titles came out empty)
-  function dupNorm(t) {
+  function dupNorm(t, spaced) {
     return String(t || '')
       .normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFKC') // accents off, full-width and composed forms unified
       .toLowerCase()
@@ -3429,7 +3429,7 @@
       .replace(/&/g, ' and ')
       .replace(/[^\p{L}\p{N}]+/gu, ' ')
       .replace(YT_NOISE, ' ')
-      .replace(/\s+/g, '')
+      .replace(/\s+/g, spaced ? ' ' : '')
       .trim();
   }
   const dupKey = (s) => dupNorm(songTitle(s)) + '\\u0001' + dupNorm(dupArtist(s));
@@ -6118,6 +6118,137 @@
     };
   }
 
+  // ----- smarter matching of videos and downloads to songs (title AND artist) -----
+  // Artists written differently ("Dua Lipa", "Dua Lipa - Topic", "DuaLipaVEVO", "Dua Lipa feat. X") still count as the same.
+  const ARTIST_SPLIT = /\s*(?:,|;|\/|&|\+|\bx\b|\band\b|\bwith\b|\bfeat\.?|\bft\.?|\bfeaturing\b|\bvs\.?)\s*/i;
+  function artistNames(a) {
+    return String(a || '').replace(/\s*[-–—]\s*topic$/i, '').replace(/vevo$/i, '')
+      .split(ARTIST_SPLIT).map((x) => dupNorm(x, true)).filter((x) => x.length >= 2);
+  }
+  function artistsCompatible(a, b) {
+    const x = artistNames(a), y = artistNames(b);
+    for (const p of x) for (const q of y) {
+      if (p === q || p.replace(/ /g, '') === q.replace(/ /g, '') || (p.length >= 5 && q.length >= 5 && (hasWords(p, q) || hasWords(q, p)))) return true;
+    }
+    return false;
+  }
+  // every artist we know for a song: the tag and the one in the file name
+  const songArtists = (s) => [...new Set([songArtist(s), (nameParts(s.name) || {}).artist].filter(Boolean))];
+  // a title without its "feat. someone" part
+  function dupTitle(t) {
+    return String(t || '')
+      .replace(/[([{][^)\]}]*\b(?:feat|ft|featuring)\b[^)\]}]*[)\]}]/gi, ' ')
+      .replace(/\s(?:feat|ft|featuring)\.?\s.*$/i, ' ')
+      .replace(/\s[-–—]\s*topic$/i, ' ');
+  }
+  // a video title split into the parts that can hold the artist and the song ("Artist - Song (Official Video)")
+  function ytVideoForms(v) {
+    const full = String((v && v.title) || '');
+    const dash = full.split(/\s[-–—|]\s/);
+    return { full, songPart: dash.length > 1 ? dash.slice(1).join(' ') : full, artPart: dash.length > 1 ? dash[0] : '', channel: String((v && v.channel) || '') };
+  }
+  // 1 = the song's title is the video's title, 0.5-1 = it sits inside it (or the other way round), 0 = no match
+  function ytTitleScore(v, s) {
+    const f = ytVideoForms(v);
+    const n = dupNorm(dupTitle(songTitle(s)), true);
+    if (n.length < 2) return 0;
+    const forms = [f.full, f.songPart, f.artPart, f.channel && f.full ? f.channel + ' ' + f.full : '']
+      .filter(Boolean).map((x) => dupNorm(dupTitle(x), true)).filter((x) => x.length >= 2);
+    let best = 0;
+    for (const x of forms) {
+      if (x === n) return 1;
+      const [big, small] = x.length >= n.length ? [x, n] : [n, x];
+      if (small.length < 4 || !hasWords(big, small)) continue;
+      best = Math.max(best, small.length / big.length);
+    }
+    return best >= 0.5 ? best : 0;
+  }
+  // 1 = the song's artist is the video's channel / artist part / named in its title, 0 = the video names someone else, null = cannot tell
+  function ytArtistScore(v, s) {
+    const arts = songArtists(s);
+    if (!arts.length) return null;
+    const f = ytVideoForms(v);
+    const sig = [f.channel, f.artPart].filter(Boolean);
+    const hay = ' ' + dupNorm(f.full, true) + ' ';
+    for (const a of arts) {
+      for (const g of sig) if (artistsCompatible(a, g)) return 1;
+      for (const nm of artistNames(a)) if (nm.length >= 3 && hay.includes(' ' + nm + ' ')) return 1;
+    }
+    return sig.length ? 0 : null;
+  }
+  // how well a song fits a video, 0 = not at all; the artist breaks ties between songs with the same title
+  function videoSongScore(v, s) {
+    const t = ytTitleScore(v, s);
+    if (!t) return 0;
+    const a = ytArtistScore(v, s);
+    return t + (a === 1 ? 0.25 : a === 0 ? -0.15 : 0);
+  }
+  // Pairs downloads with the songs they produced, one song per video and one video per song, best pairs first.
+  // links: [{ p, sid }]; dupes: videos whose song was already taken by a better-fitting video (they stay unlinked, so both end up flagged);
+  // left: videos with no matching song yet (their file has not arrived).
+  function linkDownloads(pend, ids) {
+    const cands = [...new Set(ids)].map(songById).filter(Boolean);
+    const pairs = [];
+    pend.forEach((p, pi) => {
+      const v = { title: p.title, channel: p.channel };
+      cands.forEach((s) => { const sc = videoSongScore(v, s); if (sc > 0) pairs.push({ pi, sid: s.id, sc }); });
+    });
+    pairs.sort((a, b) => b.sc - a.sc);
+    const usedP = new Set(), usedS = new Set(), links = [], hadPair = new Set(pairs.map((x) => x.pi));
+    for (const x of pairs) {
+      if (usedP.has(x.pi) || usedS.has(x.sid)) continue;
+      usedP.add(x.pi); usedS.add(x.sid);
+      links.push({ p: pend[x.pi], sid: x.sid });
+    }
+    const dupes = [], left = [];
+    pend.forEach((p, pi) => { if (!usedP.has(pi)) (hadPair.has(pi) ? dupes : left).push(p); });
+    return { links, dupes, left };
+  }
+  // library songs by their cleaned-up title, for quick lookups
+  function buildTitleIndex() {
+    const idx = new Map();
+    for (const s of songs) {
+      const k = dupNorm(dupTitle(songTitle(s)));
+      if (k.length < 2) continue;
+      const l = idx.get(k);
+      if (l) l.push(s); else idx.set(k, [s]);
+    }
+    return idx;
+  }
+  // an existing song (or one added earlier in this batch) with the same title and a compatible artist, else null
+  function sameSongIn(idx, batch, title, artist) {
+    const k = dupNorm(dupTitle(title));
+    if (k.length < 2) return null;
+    for (const b of batch) if (dupNorm(dupTitle(b.title)) === k && artistsCompatible(b.artist, artist)) return songById(b.id) || { id: b.id };
+    for (const s of idx.get(k) || []) if (songArtists(s).some((a) => artistsCompatible(a, artist))) return s;
+    return null;
+  }
+  // Before downloading: a video whose song is already in the library (same title, same artist) is linked to it instead of
+  // being downloaded again. If another video of the playlist already has that song, nothing is downloaded and the video stays flagged.
+  async function ytSplitKnown(pl, list) {
+    const idx = buildTitleIndex();
+    const cur = pl ? (playlists.find((p) => p.id === pl.id) || pl) : null;
+    const todo = [], linked = [], flagged = [];
+    let changed = false;
+    for (const v of list) {
+      const f = ytVideoForms(v);
+      const cands = new Set();
+      [f.songPart, f.full].forEach((x) => { (idx.get(dupNorm(dupTitle(x))) || []).forEach((s) => cands.add(s)); });
+      let hit = null;
+      for (const s of cands) if (ytArtistScore(v, s) === 1) { hit = s; break; }
+      if (!hit) { todo.push(v); continue; }
+      if (cur && cur.youtube && Array.isArray(cur.youtube.videos)) {
+        if (ytSongHolder(cur, hit.id, v.id)) { flagged.push(v); continue; }
+        const vid = cur.youtube.videos.find((x) => x.id === v.id);
+        if (vid) { vid.sid = hit.id; changed = true; }
+        if (!cur.songIds.includes(hit.id)) { cur.songIds = [...cur.songIds, hit.id]; markAdded(cur, [hit.id]); changed = true; }
+      }
+      linked.push(v);
+    }
+    if (changed) { await savePlaylist(cur); refreshQueue(cur); render(); }
+    return { todo, linked, flagged };
+  }
+
   // ----- refresh a linked playlist from YouTube -----
   const ytSyncing = new Set();
   // Refreshing normally reads only the latest videos and checks them against the playlist size saved at the last
@@ -6238,11 +6369,19 @@
   // Everything is sent in ONE oxytdl:// link, so the program opens once and gets the whole list. There is no batching,
   // no queue and no cap in the app.
   async function downloadYtVideos(pl, videos) {
-    const list = [], seen = new Set();
+    let list = [];
+    const seen = new Set();
     for (const v of videos || []) {
       if (v && typeof v.id === 'string' && /^[A-Za-z0-9_-]{11}$/.test(v.id) && !seen.has(v.id)) { seen.add(v.id); list.push(v); }
     }
     if (!list.length) { toast('Nothing to download'); return; }
+    // songs that are already in the library are linked instead of being downloaded again
+    const known = await ytSplitKnown(pl, list);
+    const note = [];
+    if (known.linked.length) note.push(plural(known.linked.length, 'song') + ' already in your library, linked instead of downloaded');
+    if (known.flagged.length) note.push(plural(known.flagged.length, 'video') + ' match a song another video already has, not downloaded (resolve them by hand)');
+    list = known.todo;
+    if (!list.length) { toast(note.join('. ')); return; }
     if (!/Windows/i.test(navigator.userAgent)) { toast('Downloading only works on the Windows PC that has the downloader'); return; }
     // first time only: connect the folder the downloader saves into. Picking it uses up the tap, so start again after.
     if (window.showDirectoryPicker && !(await inboxGet())) { await inboxPick(); return; }
@@ -6256,7 +6395,7 @@
     document.body.appendChild(a);
     a.click();
     a.remove();
-    toast('Sent ' + plural(list.length, 'song') + ' to the downloader');
+    toast('Sent ' + plural(list.length, 'song') + ' to the downloader' + (note.length ? '. ' + note.join('. ') : ''));
     inboxPollUntil = Date.now() + 20 * 60 * 1000;
     inboxReconnect().then(() => inboxKick());
   }
@@ -6349,14 +6488,13 @@
     }
     for (const f of files) if (!r.okFiles.includes(f)) inboxFailed.add(f.name);
     // put each new song in the playlist its video was asked for from
-    const match = makeMatcher(r.ids);
-    const byPl = new Map(), left = [];
-    for (const p of pendingRead()) {
-      const sid = match({ title: p.title, channel: p.channel });
-      if (sid == null) { left.push(p); continue; }
-      if (!byPl.has(p.pl)) byPl.set(p.pl, []);
-      byPl.get(p.pl).push({ sid, vid: p.id });
+    const { links, dupes, left } = linkDownloads(pendingRead(), r.ids);
+    const byPl = new Map();
+    for (const l of links) {
+      if (!byPl.has(l.p.pl)) byPl.set(l.p.pl, []);
+      byPl.get(l.p.pl).push({ sid: l.sid, vid: l.p.id });
     }
+    let clashed = 0;
     pendingWrite(left);
     for (const [plId, items] of byPl) {
       const pl = playlists.find((x) => x.id === plId);
@@ -6366,7 +6504,10 @@
       const vids = pl.youtube && Array.isArray(pl.youtube.videos) ? pl.youtube.videos : [];
       for (const it of items) {
         const v = vids.find((x) => x.id === it.vid);
-        if (v && v.sid !== it.sid && !(pl.youtube.ignored || []).includes(v.id)) { v.sid = it.sid; changed = true; }
+        if (!v || v.sid === it.sid || (pl.youtube.ignored || []).includes(v.id)) continue;
+        if (ytSongHolder(pl, it.sid, v.id)) { clashed++; continue; } // another video already has this song: leave both flagged
+        v.sid = it.sid;
+        changed = true;
       }
       const fresh = [...new Set(items.map((it) => it.sid))].filter((id) => !pl.songIds.includes(id));
       if (fresh.length) {
@@ -6379,7 +6520,9 @@
       refreshQueue(pl);
     }
     render();
-    if (r.added) toast('Imported ' + plural(r.added, 'song'));
+    const nDup = dupes.length + clashed;
+    const dupMsg = nDup ? plural(nDup, 'video') + ' ended up on a song another video already has and ' + (nDup === 1 ? 'is' : 'are') + ' flagged under Only on YouTube' : '';
+    if (r.added || dupMsg) toast([r.added ? 'Imported ' + plural(r.added, 'song') : '', dupMsg].filter(Boolean).join('. '));
     if (r.failed) toast(plural(r.failed, 'downloaded file') + ' could not be added and ' + (r.failed === 1 ? 'was' : 'were') + ' left in the folder');
   }
   function inboxStart() {
@@ -7643,7 +7786,8 @@
     let added = 0, skipped = 0, failed = 0;
     const ids = [], okFiles = [];
     let notNorm = 0, k = 0;
-    const batchKeys = new Map(); // title+artist -> song id added earlier in this batch
+    const batchSongs = []; // songs added earlier in this batch: { id, title, artist }
+    const libIdx = opts.byTitle ? buildTitleIndex() : null;
     const targetId = 'targetId' in opts ? opts.targetId : ((tab === 'playlists' && openPl !== null) ? openPl : null);
     for (const f of files) {
       k++;
@@ -7653,15 +7797,12 @@
       for (const x of songs) {
         if (x.name === f.name && x.size === f.size && await sameBytes(x.blob, f)) { dup = x; break; }
       }
-      // downloaded files: the same title and artist as a song already in the library (or earlier in this batch) is the same song
-      let fkey = null;
+      // downloaded files: the same title and a compatible artist as a song already in the library (or earlier in this batch)
+      // is the same song, even when the artist is spelled a little differently ("X - Topic", "XVEVO", "feat." parts...)
+      let fnp = null;
       if (!dup && opts.byTitle) {
-        const np = nameParts(f.name);
-        if (np) {
-          fkey = dupNorm(np.song) + '\u0001' + dupNorm(np.artist);
-          if (batchKeys.has(fkey)) dup = songById(batchKeys.get(fkey)) || { id: batchKeys.get(fkey) };
-          else dup = songs.find((x) => dupKey(x) === fkey) || null;
-        }
+        fnp = nameParts(f.name);
+        if (fnp) dup = sameSongIn(libIdx, batchSongs, fnp.song, fnp.artist);
       }
       if (dup) { skipped++; ids.push(dup.id); okFiles.push(f); continue; }
       ioProg((opts.quiet ? 'Importing song ' : 'Adding song ') + k + ' of ' + files.length, (k - 1) / files.length);
@@ -7682,7 +7823,7 @@
         if (art || normed) { try { await saveSongMeta(id, { artist: art || undefined, norm: normed || undefined }); } catch { /* ignore */ } }
         ids.push(id);
         okFiles.push(f);
-        if (fkey) batchKeys.set(fkey, id);
+        if (fnp) batchSongs.push({ id, title: fnp.song, artist: fnp.artist });
         added++;
       } catch (err) {
         failed++;
