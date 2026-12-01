@@ -683,7 +683,7 @@
   .volrow button.time { flex: none; box-sizing: border-box; width: 38px; padding: 0; border: 0; background: none; display: flex; align-items: center; justify-content: flex-start; }
   .volrow button svg { width: 20px; height: 20px; fill: var(--muted); }
   .volrow .time.right { flex: none; box-sizing: border-box; width: 38px; cursor: default; }
-  .volwrap { position: relative; flex: 1; display: flex; align-items: center; min-width: 0; }
+  .volwrap { position: relative; flex: 1; margin: 0 2px; /* the seek bar's slider has the browser's default 2px side margin */ display: flex; align-items: center; min-width: 0; }
   .volwrap input[type=range] { position: relative; z-index: 1; width: 100%; margin: 0; }
   .volnotch { position: absolute; left: 50%; top: 50%; width: 2px; height: 14px; margin: -7px 0 0 -1px; border-radius: 1px; background: var(--muted); pointer-events: none; }
   .fscroll {
@@ -860,7 +860,7 @@
     </div>
     <div class="volrow hidden" id="fVolRow">
       <button type="button" id="fVolIcon" class="time" aria-label="Reset volume to normal"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.47 4.47 0 0 0 2.5-4zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg></button>
-      <div class="volwrap"><i class="volnotch" aria-hidden="true"></i><input type="range" id="fVol" min="0" max="100" step="1" value="50" aria-label="Volume"></div>
+      <div class="volwrap"><i class="volnotch" aria-hidden="true"></i><input type="range" id="fVol" min="0" max="1000" step="1" value="500" aria-label="Volume"></div>
       <span class="time right" id="fVolTxt">1.0×</span>
     </div>
     <div class="controls">
@@ -8138,11 +8138,11 @@
   // The slider is on a decibel scale because loudness is not linear: the middle is 1.0x (no change), the left end
   // goes down gently to silence (-25 dB just above mute), and the right end boosts up to about 8x (+18 dB). Browsers cannot read or set the system volume,
   // so phones and tablets (touch) get no slider here: their hardware volume buttons already do that job.
-  const VOL_KEY = 'oxlsp-volume';
+  const VOL_KEY = 'oxlsp-volume2'; // 0 to 1000, 500 = 1.0x
   const volDesktop = !!(window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches);
-  let volPos = 50;
-  try { const v = parseInt(localStorage.getItem(VOL_KEY), 10); if (Number.isFinite(v) && v >= 0 && v <= 100) volPos = v; } catch { /* ignore */ }
-  const volGain = (p) => (p <= 0 ? 0 : Math.pow(10, (p <= 50 ? (p - 50) * 0.5 : (p - 50) * 0.36) / 20));
+  let volPos = 500;
+  try { const v = parseInt(localStorage.getItem(VOL_KEY), 10); if (Number.isFinite(v) && v >= 0 && v <= 1000) volPos = v; } catch { /* ignore */ }
+  const volGain = (p) => (p <= 0 ? 0 : Math.pow(10, (p <= 500 ? (p - 500) * 0.05 : (p - 500) * 0.036) / 20));
   let volCtx = null, volNode = null;
   const volSrc = new WeakMap();
   // Volume above 1x needs Web Audio, so the audio element is routed through a gain node. That only happens once the
@@ -8171,7 +8171,7 @@
   function paintVol() {
     const sl = $('#fVol');
     sl.value = volPos;
-    sl.style.setProperty('--pct', volPos + '%');
+    sl.style.setProperty('--pct', volPos / 10 + '%');
     const g = volGain(volPos);
     $('#fVolTxt').textContent = g === 0 ? 'Mute' : g.toFixed(g < 0.1 ? 3 : g < 1 ? 2 : 1) + '\u00d7';
   }
@@ -8185,10 +8185,10 @@
     $('#fVolRow').classList.remove('hidden');
     $('#fVol').addEventListener('input', (e) => {
       let v = parseInt(e.target.value, 10);
-      if (Math.abs(v - 50) <= 2) v = 50; // the notch at 1.0x pulls the slider in, so normal is easy to land on
+      if (Math.abs(v - 500) <= 12) v = 500; // the notch at 1.0x pulls the slider in, so normal is easy to land on
       setVol(v);
     });
-    $('#fVolIcon').addEventListener('click', () => setVol(50));
+    $('#fVolIcon').addEventListener('click', () => setVol(500));
     paintVol();
     volAttach();
   }
