@@ -1308,8 +1308,8 @@
   // With the setting on, each song is decoded once in the background (at a low sample rate) to find where the sound
   // really starts and ends. The result is remembered, so the next play is instant. Skipped time never counts as listening.
   const SKIP_SIL_KEY = 'oxlsp-skip-silence', SIL_STORE = 'oxlsp-silence-v3';
-  let skipSilence = false;
-  try { skipSilence = localStorage.getItem(SKIP_SIL_KEY) === '1'; } catch { /* ignore */ }
+  let skipSilence = true;
+  try { skipSilence = localStorage.getItem(SKIP_SIL_KEY) !== '0'; } catch { /* ignore */ }
   const silCache = new Map(); // song id -> { size, inn, tail }: seconds of silence at the start and at the end
   try { localStorage.removeItem('oxlsp-silence'); localStorage.removeItem('oxlsp-silence-v2'); } catch { /* ignore */ } // results from the older, tighter start detection
   try {
@@ -4081,14 +4081,25 @@
     sheetOpt(panel, 'Wrapped: your last year', () => { closeSheet(); afterSheet(openWrapped); });
     sheetOpt(panel, sleep ? 'Sleep timer (on)\u2026' : 'Sleep timer\u2026', () => { closeSheet(); afterSheet(openSleepMenu); });
     sheetOpt(panel, 'Fix\u2026', () => { closeSheet(); afterSheet(openFixMenu); });
+    sheetOpt(panel, 'File Management\u2026', () => { closeSheet(); afterSheet(openFileMenu); });
+    sheetOpt(panel, 'Settings\u2026', () => { closeSheet(); afterSheet(openSettingsMenu); });
+    sheetCancel(panel, 'Cancel');
+    showSheet();
+  }
+
+  function openFileMenu() {
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'File Management';
+    panel.appendChild(h);
     sheetOpt(panel, 'Export library & playlists', () => { closeSheet(); exportLibrary(); });
     sheetOpt(panel, 'Import library & playlists', () => {
       closeSheet();
       if (ioBusy) { toast('Please wait, still working...'); return; }
       $('#importInput').click();
     });
-    sheetOpt(panel, 'Sync with another device\u2026', () => { closeSheet(); afterSheet(openSyncMenu); });
-    sheetOpt(panel, 'Settings\u2026', () => { closeSheet(); afterSheet(openSettingsMenu); });
+    sheetOpt(panel, 'Sync Devices\u2026', () => { closeSheet(); afterSheet(openSyncMenu); });
     sheetCancel(panel, 'Cancel');
     showSheet();
   }
@@ -5342,7 +5353,7 @@
       tries++;
       let sock;
       try { sock = new WebSocket(base + '?room=' + encodeURIComponent(room)); } catch {
-        ch.why = 'The relay link is not valid. Set it again under Sync > Relay link.';
+        ch.why = 'The relay link is not valid.';
         setTimeout(finish, 0);
         return;
       }
@@ -6085,7 +6096,7 @@
     s.timer = setTimeout(() => {
       if (syncSess !== s || s.open) return;
       if (s.quiet) { slog('auto sync: nobody else showed up, stopped listening'); syncTeardown(); return; }
-      syncReport(s.relayOk ? (s.auto ? 'The other device did not tap Sync now within 15 minutes. Start again, and tap Sync now on the other device too.' : 'The other device did not join with code ' + s.code + '. Start again and enter the code there quickly.') : 'Could not reach the relay.\n\nCheck that relay.js is running on your PC and the relay link is current.', 'Could not connect');
+      syncReport(s.relayOk ? (s.auto ? 'The other device did not tap Sync now within 15 minutes. Start again, and tap Sync now on the other device too.' : 'The other device did not join with code ' + s.code + '. Start again and enter the code there quickly.') : 'Could not reach the relay.\n\nCheck that relay.js is running on your PC (Start relay on this PC) and that both devices use the same sync key.', 'Could not connect');
     }, ms);
     const tick = setInterval(() => {
       if (syncSess !== s || s.open) { clearInterval(tick); return; }
@@ -6093,7 +6104,7 @@
     }, 1000);
   }
 
-  // The same as Sync with another device > Sync now (both ways); the Home page's Sync button calls this.
+  // The same as Sync Devices > Sync now (both ways); the Home page's Sync button calls this.
   function syncNow() {
     if (syncSess) { openSyncMenu(); return; } // already syncing: show how it is going
     if (ioBusy || normBusy) { toast('Please wait, still working...'); return; }
@@ -6104,7 +6115,7 @@
   function openSyncMenu() {
     if (syncSess) {
       syncPanel((panel) => {
-        syncHead(panel, 'Sync with another device');
+        syncHead(panel, 'Sync Devices');
         syncSess.statusEl = syncNote(panel, syncSess.status || 'Sync in progress. Keep this screen open.');
         syncBtn(panel, 'Stop sync', () => syncStop('Sync stopped'));
         sheetCancel(panel, 'Close');
@@ -6113,47 +6124,19 @@
     }
     if (ioBusy || normBusy) { toast('Please wait, still working...'); return; }
     syncPanel((panel) => {
-      syncHead(panel, 'Sync with another device');
-      syncNote(panel, 'Keeps songs, playlists, covers, titles and listening stats the same on two devices, from any network. The data passes through the relay program running on your own PC (nothing goes to anyone else’s server) and is not kept there. On the PC, tap Start relay on this PC (set it up once first), then Sync now on both devices and keep both screens on until it finishes. Only what one device lacks is copied, so after the first long sync it takes seconds.');
+      syncHead(panel, 'Sync Devices');
+      syncNote(panel, 'Keeps songs, playlists, covers, titles and listening stats the same on two devices, from any network. The data passes through a relay program running on your own PC (nothing goes to anyone else’s server) and is not kept there.\n\nSet up (one time):\n1. Sync key: on one device tap Sync key > Create a new key, then on your other device tap Sync key and enter the same key.\n2. Set up “Start relay”: on the PC that will run the relay (needs Node.js), tap Set up “Start relay” on this PC and run the command it shows in a terminal.\n\nEach time you sync:\n3. On the PC, tap Start relay on this PC.\n4. Tap Sync now on both devices and keep both screens on until it finishes. Only what one device lacks is copied, so after the first long sync it takes seconds.');
       const go = (dir) => (syncKey() || relayUrl() ? syncAuto(false, dir) : openKeyMenu('Create a sync key on one device and enter it on the other (one time only).'));
       syncNote(panel, 'Sync now merges both devices: each gets what the other has, and deletes are passed on. If one device is wrong (for example it is missing songs, or wants to delete ones you still have), make the other one the master instead: the device that is copied is left untouched, and the device that receives the copy ends up exactly like it. You are told what would be deleted before anything happens.');
       sheetOpt(panel, 'Sync now (both ways)', () => go('merge'));
       sheetOpt(panel, 'Copy THIS device to the other device\u2026', () => go('push'));
       sheetOpt(panel, 'Copy the OTHER device to this device\u2026', () => go('pull'));
-      sheetOpt(panel, 'Start relay on this PC', () => startRelayHere());
       sheetOpt(panel, 'Sync key' + (syncKey() ? ' (set)' : ' (not set)') + '\u2026', () => openKeyMenu());
       sheetOpt(panel, 'Set up \u201cStart relay\u201d on this PC\u2026', () => openLauncherMenu());
-      sheetOpt(panel, 'Use a pairing code instead\u2026', () => (relayUrl() ? openCodeMenu() : openRelayMenu('Set the relay link first.')));
-      sheetOpt(panel, 'Relay link (backup)' + (relayUrl() ? ' (set)' : ' (not set)') + '…', () => openRelayMenu());
+      sheetOpt(panel, 'Start relay on this PC', () => startRelayHere());
+      if (relayUrl()) sheetOpt(panel, 'Use a pairing code instead\u2026', () => openCodeMenu());
       sheetOpt(panel, 'Message log…', () => openLogMenu(false));
       sheetCancel(panel, 'Cancel');
-    });
-  }
-
-  function openRelayMenu(lead) {
-    syncPanel((panel) => {
-      syncHead(panel, 'Relay link');
-      if (lead) syncNote(panel, lead);
-      syncNote(panel, 'On your PC, run:  node relay.js  (needs Node.js). It prints a relay link starting with wss:// and copies it to the PC clipboard (it is also saved in relay-link.txt). Paste that link here on BOTH devices. For a link that NEVER changes, run it once with  --tunnel tailscale  (free Tailscale account) and add  --autostart  so the relay starts by itself when the PC starts; then you paste the link only once per device, ever. With the free quick tunnel the address changes at every start, so paste the new link then. Keep the link private.');
-      const url = syncInput(panel, relayUrl(), 'wss://something.trycloudflare.com/secret');
-      syncBtn(panel, 'Paste from clipboard and save', async () => {
-        let t = '';
-        try { t = await navigator.clipboard.readText(); } catch { /* blocked */ }
-        if (!t) { toast('Could not read the clipboard. Paste the link into the box by hand.'); return; }
-        url.value = t.trim();
-        saveBtn.click();
-      }, true);
-      const saveBtn = syncBtn(panel, 'Save', () => {
-        const n = normRelay(url.value);
-        if (!n) { toast(n === '' ? 'Paste the relay link first' : 'That is not a relay link (it should look like wss://…/secret)'); return; }
-        if (location.protocol === 'https:' && /^ws:/i.test(n) && !/^ws:\/\/(localhost|127\.0\.0\.1|\[::1\])/i.test(n)) { toast('This page is on https, so the link must start with wss://'); return; }
-        try { localStorage.setItem(RELAY_KEY, n); } catch { /* ignore */ }
-        slog('relay link saved (' + n.replace(/^wss?:\/\//, '').split('/')[0] + ')');
-        toast('Relay link saved');
-        openSyncMenu();
-      }, true);
-      if (relayUrl()) syncBtn(panel, 'Remove link', () => { try { localStorage.removeItem(RELAY_KEY); } catch { /* ignore */ } slog('relay link removed'); toast('Relay link removed'); openSyncMenu(); });
-      syncBtn(panel, 'Back', () => openSyncMenu());
     });
   }
 
@@ -6197,8 +6180,8 @@
     opts = opts || {};
     const key = opts.key || '';
     const base = key ? '' : relayUrl();
-    if (!key && !base) { openRelayMenu('Set the relay link first.'); return; }
-    if (base && location.protocol === 'https:' && /^ws:/i.test(base) && !/^ws:\/\/(localhost|127\.0\.0\.1|\[::1\])/i.test(base)) { syncReport('This page is on https, so the relay link must start with wss://. Set it again under Sync > Relay link.'); return; }
+    if (!key && !base) { openKeyMenu('Create a sync key on one device and enter it on the other (one time only).'); return; }
+    if (base && location.protocol === 'https:' && /^ws:/i.test(base) && !/^ws:\/\/(localhost|127\.0\.0\.1|\[::1\])/i.test(base)) { syncReport('This page is on https, so the relay link must start with wss://.'); return; }
     const auto = code === AUTO_ROOM;
     const s = { ch: null, status: '', statusEl: null, open: false, wake: null, timer: null, dir: opts.dir || 'merge', code, relayOk: false, since: Date.now(), auto, busy: false, quiet: !!opts.quiet, starting: !!opts.starting, phase: '' };
     syncSess = s;
@@ -6319,7 +6302,7 @@
     const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
     syncOpen(code, true, (panel, s) => {
       syncHead(panel, 'Start a sync');
-      syncNote(panel, 'On the other device open Library > Sync with another device > Join a sync, and enter this code:');
+      syncNote(panel, 'On the other device open Library > File Management > Sync Devices > Join a sync, and enter this code:');
       const big = syncNote(panel, code.slice(0, 3) + ' ' + code.slice(3));
       big.style.fontSize = '36px'; big.style.fontWeight = '700'; big.style.letterSpacing = '4px'; big.style.textAlign = 'center';
       s.statusEl = syncNote(panel, s.status);
@@ -8248,8 +8231,8 @@
   // Stops playback (a normal pause, so you can resume) after a set time, at the end of the song, or at the end of the queue.
   let sleepTimeout = null, sleepInterval = null;
   // optional alarm that plays when the timer stops playback (remembered on this device)
-  let sleepAlarm = false;
-  try { sleepAlarm = localStorage.getItem('oxlsp-sleep-alarm') === '1'; } catch { /* ignore */ }
+  let sleepAlarm = true;
+  try { sleepAlarm = localStorage.getItem('oxlsp-sleep-alarm') !== '0'; } catch { /* ignore */ }
   let alarmUrl = null;
   // A bell-like arpeggio built as a looping WAV, so the main audio element can play it (works with the screen locked).
   function alarmWav() {
