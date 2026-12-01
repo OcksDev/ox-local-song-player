@@ -1005,6 +1005,7 @@
   let profilePic = '';     // profile picture as a data URL; saved in the 'meta' store (id 'profilePic') and in backups
   let pfPaint = null;      // set while the Profile page is showing: redraws its Wrapped card
   let profileName = '';    // the name shown on the Profile page; saved in the 'meta' store and in backups
+  let profileNameAt = 0, profilePicAt = 0; // when the name / picture last changed (ms), so sync can keep the newest
   let covers = new Map();  // playlist id -> cover image as a data URL
   let stats = new Map();   // song id -> { id, plays, skips, lastPlayed, firstPlayed, dur, time }
   let query = '';          // search text for whichever list is showing
@@ -1120,8 +1121,10 @@
     const metaById = new Map(metas.map((m) => [m.id, m]));
     const pm = metas.find((m) => m.id === 'profile');
     profileName = pm && typeof pm.name === 'string' ? pm.name : '';
+    profileNameAt = pm && Number.isFinite(pm.mt) ? pm.mt : 0;
     const pp = metas.find((m) => m.id === 'profilePic');
     profilePic = pp && typeof pp.dataUrl === 'string' ? pp.dataUrl : '';
+    profilePicAt = pp && Number.isFinite(pp.mt) ? pp.mt : 0;
     songsNow.forEach((s) => {
       const m = metaById.get(s.id);
       if (!m) return;
@@ -4540,16 +4543,20 @@
   // The name is stored in the 'meta' store under the id 'profile' and travels with backups.
   const PROFILE_MAX = 40;
   const cleanProfileName = (s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, PROFILE_MAX);
-  async function saveProfileName(name) {
+  // mt: when the change was made (sync passes the other device's time so both devices end up with the same stamp)
+  async function saveProfileName(name, mt) {
     profileName = cleanProfileName(name);
+    profileNameAt = Number.isFinite(mt) ? mt : Date.now();
     try {
-      await dbRun('meta', 'readwrite', (st) => (profileName ? st.put({ id: 'profile', name: profileName }) : st.delete('profile')));
+      // a removed name is kept as an empty record with its time, so the removal can sync too
+      await dbRun('meta', 'readwrite', (st) => st.put({ id: 'profile', name: profileName, mt: profileNameAt }));
     } catch { /* ignore */ }
   }
-  async function saveProfilePic(dataUrl) {
+  async function saveProfilePic(dataUrl, mt) {
     profilePic = dataUrl || '';
+    profilePicAt = Number.isFinite(mt) ? mt : Date.now();
     try {
-      await dbRun('meta', 'readwrite', (st) => (profilePic ? st.put({ id: 'profilePic', dataUrl: profilePic }) : st.delete('profilePic')));
+      await dbRun('meta', 'readwrite', (st) => st.put({ id: 'profilePic', dataUrl: profilePic, mt: profilePicAt }));
     } catch { /* ignore */ }
   }
   // the picture and name boxes in the header (only shown on the Profile page)
@@ -5591,7 +5598,7 @@
       const mem = playlists.find((x) => x.id === p.id);
       if (mem) mem.uid = p.uid;
     }
-    const man = { songs: [], playlists: [], tombs: { songs: tombs.songs, pls: tombs.pls }, profile: { n: profileName || '', pic: profilePic ? 1 : 0 } };
+    const man = { songs: [], playlists: [], tombs: { songs: tombs.songs, pls: tombs.pls }, profile: { n: profileName || '', nt: profileNameAt || 0, pic: profilePic ? 1 : 0, pt: profilePicAt || 0 } };
     { // the playlists played most recently on this device (by their hidden ids) so the other device can show them too
       const uidOfId = new Map(pls.map((p) => [p.id, p.uid]));
       man.recent = recentPls.filter((id) => uidOfId.get(id)).map((id) => [uidOfId.get(id), recentAt[id] || 0]);
@@ -5877,11 +5884,18 @@
         }
 
         // 5. profile name now; covers and the profile picture are asked for
+        // the newest change wins (a device that is being made an exact copy takes the other's); older devices without a time only fill in what is empty
         const rp = rem.profile || {};
-        if (rp.n && !profileName) { try { await saveProfileName(cleanProfileName(rp.n)); } catch { /* ignore */ } }
-        const wantPic = !!(rp.pic && !profilePic);
+        const rn = cleanProfileName(rp.n || ''), rnt = Number(rp.nt) || 0, rpt = Number(rp.pt) || 0;
+        if (rn !== profileName && (role === 'mirror' ? true : rnt > profileNameAt || (rnt === profileNameAt && !profileName))) {
+          try { await saveProfileName(rn, rnt); } catch { /* ignore */ }
+        }
+        const picNewer = role === 'mirror' ? rpt !== profilePicAt : rpt > profilePicAt;
+        let wantPic = false;
+        if (rp.pic && (!profilePic || picNewer)) wantPic = true;
+        else if (!rp.pic && profilePic && picNewer) { try { await saveProfilePic('', rpt); } catch { /* ignore */ } } // the picture was removed on the other device
         if (wantCov.size || wantPic) {
-          covWait = { map: wantCov, pic: wantPic };
+          covWait = { map: wantCov, pic: wantPic, picAt: rpt };
           await send({ t: 'wantcov', u: [...wantCov.keys()], pic: wantPic });
         } else await wrapUp();
       };
@@ -5978,7 +5992,7 @@
             break;
           }
           case 'pic':
-            if (covWait && covWait.pic && !profilePic && typeof o.du === 'string' && o.du.startsWith('data:image/') && (await imageWorks(o.du))) await saveProfilePic(o.du);
+            if (covWait && covWait.pic && typeof o.du === 'string' && o.du.startsWith('data:image/') && (await imageWorks(o.du))) await saveProfilePic(o.du, covWait.picAt);
             break;
           case 'covend': covWait = null; await wrapUp(); break;
           case 'done': peerDone = true; checkEnd(); break;
