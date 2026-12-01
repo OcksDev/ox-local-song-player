@@ -310,7 +310,8 @@
     position: absolute; left: 0; right: 0; bottom: 0; z-index: 5;
     background: var(--panel);
     border-radius: 18px 18px 0 0;
-    padding: 22px 18px calc(env(safe-area-inset-bottom, 0px) * 0.4 + 14px);
+    border-top: 2px solid var(--ink); /* a dark rim so the player stands out from the lists; --ink is set by every theme */
+    padding: 20px 18px calc(env(safe-area-inset-bottom, 0px) * 0.4 + 14px);
   }
   .now { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 20px; }
   .seek-row { display: flex; align-items: center; gap: 10px; margin: 6px 0 2px; }
