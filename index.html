@@ -689,7 +689,7 @@
   /* long lists: rows off screen cost almost nothing; while dragging, everything is laid out exactly */
   #list > li.plrow, #list > li[data-sid], #fList > li { content-visibility: auto; contain-intrinsic-size: auto 56px; }
   #list.reordering > li:not(.dragging), #fList.reordering > li:not(.dragging) { transition: transform .15s ease !important; }
-  /* Home page: a title in the header and three big buttons (Songs, Artists, Recently Played) */
+  /* Home page: a title in the header and three big buttons (your last played playlist, Songs, Artists) */
   .hometitle { display: none; flex: 1; min-width: 0; padding-left: 4px; font-size: 28px; font-weight: 800; letter-spacing: -.02em; }
   body.onhome .hometitle { display: block; }
   .homepage { display: flex; flex-direction: column; gap: 12px; padding: 8px 2px; }
@@ -698,6 +698,8 @@
   .hcard .hmain:active { background: rgba(var(--accent-rgb), .14); }
   .hicon { flex: none; width: 58px; height: 58px; border-radius: 17px; display: grid; place-items: center; background: rgba(var(--accent-rgb), .18); }
   .hicon svg { width: 30px; height: 30px; fill: var(--accent); }
+  .hicon.cover { background: none; overflow: hidden; }
+  .hicon.cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .htext { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
   .htext b { font-size: 23px; letter-spacing: -.01em; }
   .htext .hsub { font-size: 14px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -739,7 +741,6 @@
 <nav class="tabs">
   <button type="button" id="tabProfile">Profile</button>
   <button type="button" id="tabHome" class="on">Home</button>
-  <button type="button" id="tabSongs">Songs</button>
   <button type="button" id="tabPlaylists">Playlists</button>
 </nav>
 
@@ -882,10 +883,12 @@
   let shuffle = false;     // true for both shuffle modes
   let shuffleMode = 0;     // 0 off, 1 random, 2 weighted (songs nearer the top of the list come up more)
   let loop = false; // true = the current song restarts when it ends, ignoring the queue
-  let tab = 'home';        // 'home' | 'artists' | 'recent' (both under Home) | 'songs' | 'playlists' | 'profile'
+  let tab = 'home';        // 'home' | 'songs' | 'artists' (both under Home) | 'playlists' | 'profile'
   let openPl = null;
+  let lastPlayedPl = null; // the playlist you last started playing (not just opened), kept on this device
+  try { const v = parseInt(localStorage.getItem('oxlsp-last-played-playlist'), 10); if (Number.isFinite(v)) lastPlayedPl = v; } catch { /* ignore */ }
   let openArtist = null;   // artist key while one artist's songs are open inside the Artists page
-  const onGroupSongs = () => (tab === 'artists' && openArtist !== null) || tab === 'recent'; // lists of songs inside Home
+  const onGroupSongs = () => tab === 'artists' && openArtist !== null; // one artist's songs, inside Home
   // the playlist you opened most recently, kept on this device so a swipe can jump straight back into it
   let lastPl = null;
   try { const v = parseInt(localStorage.getItem('oxlsp-last-playlist'), 10); if (Number.isFinite(v)) lastPl = v; } catch { /* ignore */ }
@@ -1171,8 +1174,6 @@
         const op = tab === 'playlists' && openPl !== null ? playlists.find((p) => p.id === openPl) : null;
         if (op && plSort(op) !== 'manual' && !document.querySelector('li.plrow.dragging')) {
           if (document.hidden) listDirty = true; else renderList();
-        } else if (tab === 'home') {
-          if (document.hidden) listDirty = true; else renderList(); // the Recently Played button shows your latest song
         }
       });
     }
@@ -2255,12 +2256,11 @@
     $('#tabProfile').classList.toggle('on', tab === 'profile');
     document.body.classList.toggle('onprofile', tab === 'profile');
     if (tab === 'profile') paintProfileHeader();
-    $('#tabHome').classList.toggle('on', tab === 'home' || tab === 'artists' || tab === 'recent');
+    $('#tabHome').classList.toggle('on', tab === 'home' || tab === 'artists' || tab === 'songs');
     document.body.classList.toggle('onhome', tab === 'home');
-    $('#tabSongs').classList.toggle('on', tab === 'songs');
     $('#tabPlaylists').classList.toggle('on', tab === 'playlists');
     $('#addBtn').setAttribute('aria-label', (tab === 'playlists' && openPl !== null) ? 'Add songs to this playlist' : 'Add songs');
-    $('#search').setAttribute('aria-label', tab === 'profile' || tab === 'home' ? 'Search' : tab === 'artists' ? (openArtist === null ? 'Search artists' : 'Search this artist') : tab === 'recent' ? 'Search recently played' : tab === 'songs' ? 'Search songs' : openPl === null ? 'Search playlists' : 'Search this playlist');
+    $('#search').setAttribute('aria-label', tab === 'profile' || tab === 'home' ? 'Search' : tab === 'artists' ? (openArtist === null ? 'Search artists' : 'Search this artist') : tab === 'songs' ? 'Search songs' : openPl === null ? 'Search playlists' : 'Search this playlist');
     updateNowLabel();
     renderList();
     updateStorage();
@@ -2283,7 +2283,7 @@
   function animateView(fromKey, toKey) {
     $('main').scrollTop = 0;
     if (reduceMotion()) return;
-    const rank = (k) => (k === 'profile' ? -2 : k === 'home' ? -1 : k === 'artists' || k === 'recent' ? -0.8 : k.startsWith('artist:') ? -0.6 : k === 'songs' ? 0 : k === 'pl:null' ? 1 : 2);
+    const rank = (k) => (k === 'profile' ? -2 : k === 'home' ? -1 : k === 'artists' || k === 'songs' ? -0.8 : k.startsWith('artist:') ? -0.6 : k === 'pl:null' ? 1 : 2);
     const dir = rank(toKey) >= rank(fromKey) ? 1 : -1;
     const el = document.querySelector('.scrollin');
     if (el && el.animate) {
@@ -2314,7 +2314,7 @@
     // the search text belongs to one list; switching lists starts a fresh search
     if (openPl !== null && !playlists.some((p) => p.id === openPl)) openPl = null;
     if (openPl !== null && openPl !== lastPl) rememberPl(openPl);
-    const key = tab === 'profile' ? 'profile' : tab === 'home' ? 'home' : tab === 'recent' ? 'recent'
+    const key = tab === 'profile' ? 'profile' : tab === 'home' ? 'home'
       : tab === 'artists' ? (openArtist === null ? 'artists' : 'artist:' + openArtist) : tab === 'songs' ? 'songs' : 'pl:' + openPl;
     if (key !== scopeKey) {
       const prevKey = scopeKey;
@@ -2328,9 +2328,10 @@
     if (tab === 'profile') { renderProfile(); return; }
     if (tab === 'home') { renderHome(); return; }
     if (tab === 'artists') { renderArtists(); return; }
-    if (tab === 'recent') { renderRecent(); return; }
 
     if (tab === 'songs') {
+      pin.classList.remove('hidden');
+      pin.appendChild(pinTitleRow('\u2039 Home', 'Back to Home', () => { tab = 'home'; render(); }, 'Songs'));
       const shown = libIds().map((id) => songById(id)).filter((s) => matchesQuery(songSearchText(s)));
       count.textContent = songs.length ? countText(shown.length, songs.length, 'song') : '';
       if (songs.length) {
@@ -2497,22 +2498,16 @@
     shownIds.forEach((id) => list.appendChild(mkPlaylistRow(pl, id, shownIds, pos.get(id), numCh)));
   }
 
-  // ---------- Home: Songs, Artists and Recently Played ----------
+  // ---------- Home: last played playlist, Songs and Artists ----------
   const HOME_ICON = {
     songs: 'M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z',
     artists: 'M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z',
-    recent: 'M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z',
     play: 'M8 5v14l11-7L8 5z',
+    list: 'M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z',
     chev: 'M8.59 16.59 13.17 12 8.59 7.41 10 6l6 6-6 6z'
   };
   const homeSvg = (path, cls) => '<svg' + (cls ? ' class="' + cls + '"' : '') + ' viewBox="0 0 24 24" aria-hidden="true"><path d="' + path + '"/></svg>';
-  const RECENT_MAX = 50;
-  // the songs you listened to most recently, newest first (a listen counts after about half a song, as in the stats)
-  const recentIds = () => songs.filter((x) => statOf(x.id).lastPlayed > 0)
-    .sort((a, b) => statOf(b.id).lastPlayed - statOf(a.id).lastPlayed)
-    .slice(0, RECENT_MAX).map((x) => x.id);
-
-  function mkHomeCard(iconPath, title, sub, onOpen, onPlay, playLabel) {
+  function mkHomeCard(iconPath, title, sub, onOpen, onPlay, playLabel, cover) {
     const card = document.createElement('div');
     card.className = 'hcard';
     const main = document.createElement('button');
@@ -2522,6 +2517,7 @@
     const ic = document.createElement('span');
     ic.className = 'hicon';
     ic.innerHTML = homeSvg(iconPath);
+    if (cover) { ic.classList.add('cover'); ic.innerHTML = ''; const im = document.createElement('img'); im.src = cover; im.alt = ''; im.draggable = false; ic.appendChild(im); }
     const tx = document.createElement('span');
     tx.className = 'htext';
     const b = document.createElement('b');
@@ -2546,28 +2542,27 @@
     return card;
   }
 
-  function playRecent() {
-    const ids = recentIds();
-    if (!ids.length) { toast('Nothing played yet'); return; }
-    startQueue(ids, 'Recently played', null, ids[0]);
-  }
-
   function renderHome() {
     const box = $('#home');
     box.classList.remove('hidden');
     box.innerHTML = '';
     const nArtists = artistGroups().length;
-    const rec = recentIds();
-    let recSub = 'Nothing played yet';
-    if (rec.length) recSub = 'Last: ' + songTitle(songById(rec[0])) + ' \u00b7 ' + ago(statOf(rec[0]).lastPlayed);
+    const lp = lastPlayedPl !== null ? playlists.find((x) => x.id === lastPlayedPl) : null;
+    // at the top: straight back to the playlist you last played (tap to open it, or the round button to play it)
+    const jump = lp
+      ? mkHomeCard(HOME_ICON.list, lp.name, 'Last played \u00b7 ' + plural(validIds(lp).length, 'song'),
+          () => { tab = 'playlists'; openPl = lp.id; openArtist = null; render(); },
+          validIds(lp).length ? () => playPlaylist(lp) : null, 'Play ' + lp.name, covers.get(lp.id) || null)
+      : mkHomeCard(HOME_ICON.list, 'Last played playlist', 'Play a playlist and it will show up here',
+          () => { tab = 'playlists'; openPl = null; openArtist = null; render(); });
     box.append(
+      jump,
       mkHomeCard(HOME_ICON.songs, 'Songs', songs.length ? plural(songs.length, 'song') : 'Add some music to get started', () => { tab = 'songs'; openArtist = null; render(); }),
-      mkHomeCard(HOME_ICON.artists, 'Artists', nArtists ? plural(nArtists, 'artist') : 'No artists yet', () => { tab = 'artists'; openArtist = null; render(); }),
-      mkHomeCard(HOME_ICON.recent, 'Recently Played', recSub, () => { tab = 'recent'; openArtist = null; render(); }, rec.length ? playRecent : null, 'Play recently played songs')
+      mkHomeCard(HOME_ICON.artists, 'Artists', nArtists ? plural(nArtists, 'artist') : 'No artists yet', () => { tab = 'artists'; openArtist = null; render(); })
     );
   }
 
-  // the pinned row at the top of Artists and Recently Played: a back button on the left and the title in the middle
+  // the pinned row at the top of Songs and Artists: a back button on the left and the title in the middle
   function pinTitleRow(backText, backLabel, backFn, titleText) {
     const row = document.createElement('div');
     row.className = 'plnamerow';
@@ -2645,35 +2640,6 @@
     for (const id of shownIds) {
       const sg = songById(id);
       list.appendChild(mkSongRowIn(sg, shownIds, g.name, 'Artist', fmtSize(sg.size)));
-    }
-  }
-
-  function renderRecent() {
-    const list = $('#list'), pin = $('#pinHead'), empty = $('#empty'), count = $('#count');
-    const ids = recentIds();
-    const shownIds = ids.filter((id) => matchesQuery(songSearchText(songById(id))));
-    count.textContent = ids.length ? (filtering() ? shownIds.length + ' of ' : '') + plural(ids.length, 'song') : '';
-    pin.classList.remove('hidden');
-    pin.appendChild(pinTitleRow('\u2039 Home', 'Back to Home', () => { tab = 'home'; render(); }, 'Recently Played'));
-    if (ids.length) {
-      const acts = document.createElement('div');
-      acts.className = 'sortrow';
-      acts.appendChild(mkBtn('pill primary', '\u25b6 Play', 'Play recently played songs', () => {
-        if (!shownIds.length) return;
-        startQueue(shownIds, 'Recently played', null, shownIds[0]);
-      }));
-      pin.appendChild(acts);
-    }
-    if (!ids.length) {
-      empty.innerHTML = '<strong>Nothing played yet.</strong><br>Songs you listen to show up here, newest first, so you can jump straight back in.';
-      empty.classList.remove('hidden');
-    } else if (!shownIds.length) {
-      empty.innerHTML = '<strong>No songs match.</strong><br>Try a different search.';
-      empty.classList.remove('hidden');
-    }
-    for (const id of shownIds) {
-      const sg = songById(id);
-      list.appendChild(mkSongRowIn(sg, shownIds, 'Recently played', '', [songArtist(sg), ago(statOf(id).lastPlayed)].filter(Boolean).join(' \u00b7 ')));
     }
   }
 
@@ -7689,6 +7655,7 @@
     queueName = name;
     queuePlId = plId;
     queueKind = kind || '';
+    if (plId !== null && plId !== lastPlayedPl) { lastPlayedPl = plId; try { localStorage.setItem('oxlsp-last-played-playlist', String(plId)); } catch { /* ignore */ } }
     curId = startId;
     rebuildOrder();
     playById(startId);
@@ -8629,11 +8596,10 @@
   });
   $('#tabProfile').addEventListener('click', () => { tab = 'profile'; openPl = null; openArtist = null; render(); });
   $('#tabHome').addEventListener('click', () => { tab = 'home'; openPl = null; openArtist = null; render(); });
-  $('#tabSongs').addEventListener('click', () => { tab = 'songs'; openArtist = null; render(); });
   $('#tabPlaylists').addEventListener('click', () => { tab = 'playlists'; openPl = null; openArtist = null; render(); });
-  // Pages sit in a row: Profile, Home, Songs, Playlists. Swipe left on the song list to reach playlists, swipe right to reach Home.
-  // From Playlists, swipe right to go back (out of a playlist, then to songs); from Profile, swipe left returns to Home.
-  // Artists and Recently Played sit under Home: swipe right to go back (out of an artist, then to Home).
+  // Pages sit in a row: Profile, Home, Playlists. Swipe left on Home to reach playlists, swipe right to reach Profile.
+  // From Playlists, swipe right to go back (out of a playlist, then to Home); from Profile, swipe left returns to Home.
+  // Songs and Artists sit under Home: swipe right to go back (out of an artist, then to Home).
     // In the list of playlists a left swipe enters the last-opened one. Inside a playlist a left swipe is left alone, since on a row it removes the song.
   (() => {
     const main = $('main');
@@ -8651,11 +8617,9 @@
       const dx = t.clientX - sx, dy = t.clientY - sy;
       if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5 || e.timeStamp - st > 800) return;
       if (tab === 'profile') { if (dx < 0) { tab = 'home'; render(); } }
-      else if (tab === 'home') { if (dx > 0) { tab = 'profile'; render(); } else { tab = 'songs'; render(); } }
+      else if (tab === 'home') { if (dx > 0) { tab = 'profile'; render(); } else { tab = 'playlists'; openPl = null; render(); } }
       else if (tab === 'artists') { if (dx > 0) { if (openArtist !== null) openArtist = null; else tab = 'home'; render(); } }
-      else if (tab === 'recent') { if (dx > 0) { tab = 'home'; render(); } }
-      else if (tab === 'songs' && dx > 0) { tab = 'home'; openPl = null; render(); }
-      else if (tab === 'songs' && dx < 0) { tab = 'playlists'; openPl = null; render(); }
+      else if (tab === 'songs') { if (dx > 0) { tab = 'home'; openPl = null; render(); } }
       else if (tab === 'playlists' && openPl === null && dx < 0) {
         // enter the last playlist you were in, or the first one in the list if you have not opened any yet
         const target = playlists.find((p) => p.id === lastPl) || playlists[0];
@@ -8663,7 +8627,7 @@
       }
       else if (tab === 'playlists' && dx > 0) {
         if (openPl !== null) openPl = null; // inside a playlist: back out to the list of playlists
-        else tab = 'songs';
+        else tab = 'home';
         render();
       }
     }, { passive: true });
