@@ -691,7 +691,9 @@
     flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: auto; -webkit-overflow-scrolling: touch;
     padding: 0 12px; border-top: 1px solid var(--panel-2);
   }
-  .fin { min-height: calc(100% + 1px); padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 24px); }
+  .fscroll { overflow-anchor: none; } /* the history above is kept in place by hand */
+  .fhist li { opacity: .72; }
+  .fin { min-height: calc(100% + 1px + var(--hist-h, 0px)); padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 24px); }
   .fqhead { display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; font-weight: 600; letter-spacing: 0.04em; padding: 14px 6px 8px; }
   .fempty { color: var(--muted); font-size: 14px; line-height: 1.5; padding: 10px 6px; }
   /* holiday scenes: one canvas under the player bar; taps go straight through it */
@@ -887,6 +889,10 @@
   </div>
   <div class="fscroll" id="fScroll">
     <div class="fin">
+      <div class="fhist hidden" id="fHist">
+        <div class="fqhead"><span>Recently played</span><span id="fHistCount"></span></div>
+        <ul id="fHistList"></ul>
+      </div>
       <div class="fqhead"><span>Up next</span><span id="fCount"></span></div>
       <ul id="fList"></ul>
       <div class="fempty hidden" id="fEmpty"></div>
@@ -1878,10 +1884,18 @@
   // Shown under Menu > Settings > Message log. Kept on this device (localStorage), last 400 entries.
   const MSG_LOG_KEY = 'oxlsp-message-log';
   const MSG_LOG_MAX = 400;
+  const MSG_LOG_AGE = 2 * 24 * 3600 * 1000; // entries older than 2 days are dropped
   let msgLog = [];
-  try { const raw = JSON.parse(localStorage.getItem(MSG_LOG_KEY) || '[]'); if (Array.isArray(raw)) msgLog = raw.filter((e) => e && typeof e.m === 'string').slice(-MSG_LOG_MAX); } catch { /* ignore */ }
+  try { const raw = JSON.parse(localStorage.getItem(MSG_LOG_KEY) || '[]'); if (Array.isArray(raw)) msgLog = raw.filter((e) => e && typeof e.m === 'string' && Date.now() - e.t < MSG_LOG_AGE).slice(-MSG_LOG_MAX); } catch { /* ignore */ }
+  function pruneLog() {
+    const keep = msgLog.filter((e) => Date.now() - e.t < MSG_LOG_AGE);
+    if (keep.length === msgLog.length) return;
+    msgLog = keep;
+    try { localStorage.setItem(MSG_LOG_KEY, JSON.stringify(msgLog)); } catch { /* ignore */ }
+  }
   function logMsg(text) {
     try {
+      pruneLog();
       msgLog.push({ t: Date.now(), m: String(text).slice(0, 2000) });
       if (msgLog.length > MSG_LOG_MAX) msgLog.splice(0, msgLog.length - MSG_LOG_MAX);
       localStorage.setItem(MSG_LOG_KEY, JSON.stringify(msgLog));
@@ -1892,6 +1906,7 @@
     return (same ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ') + d.toLocaleTimeString([], { hour12: false }) + '  ' + e.m;
   };
   function openLogMenu(fromSettings) {
+    pruneLog();
     syncPanel((panel) => {
       syncHead(panel, 'Message log');
       const box = document.createElement('div');
@@ -7493,6 +7508,19 @@
     try { startQueue(ids, pl.name, pl.id, ids[Math.floor(Math.random() * ids.length)]); } finally { holdScroll = false; }
   }
 
+  // ---------- play history ----------
+  // The songs you played before the current one, oldest first. Shown above "Up next" in the full player (scroll up).
+  // Kept on this device only.
+  const HIST_KEY = 'oxlsp-play-history', HIST_MAX = 50, HIST_SHOW = 30;
+  let playHistory = [];
+  try { const a = JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); if (Array.isArray(a)) playHistory = a.filter((x) => Number.isFinite(x)).slice(-HIST_MAX); } catch { /* ignore */ }
+  function pushHist(id) {
+    playHistory = playHistory.filter((x) => x !== id);
+    playHistory.push(id);
+    if (playHistory.length > HIST_MAX) playHistory.splice(0, playHistory.length - HIST_MAX);
+    try { localStorage.setItem(HIST_KEY, JSON.stringify(playHistory)); } catch { /* ignore */ }
+  }
+
   // ---------- play queue ----------
   // 'order' is the true play sequence (already shuffled when shuffle is on), so the songs after
   // the current one in 'order' are exactly what will play next.
@@ -7547,6 +7575,7 @@
     fullEl.classList.remove('hidden', 'closing', 'open');
     void fullEl.offsetWidth;
     fullEl.classList.add('open');
+    histOpening = true;
     renderFull();
     paintSeek();
     paintPlayIcon();
@@ -7562,6 +7591,53 @@
     fullTimer = setTimeout(() => { fullEl.classList.add('hidden'); fullEl.classList.remove('closing'); }, reduceMotion() ? 0 : 180);
   }
 
+  // The history sits above "Up next" inside the same scroller. The view starts on "Up next", so the history is only
+  // seen by scrolling up, and it stays put when a new row is added to it.
+  let histOpening = false, histSig = '';
+  function renderHist() {
+    const box = $('#fHist'), sc = $('#fScroll'), fin = sc.firstElementChild;
+    const ids = playHistory.filter((id) => songMap.has(id)).slice(-HIST_SHOW);
+    const sig = ids.join(',');
+    if (sig !== histSig || histOpening) {
+      const oldH = box.classList.contains('hidden') ? 0 : box.offsetHeight;
+      if (sig !== histSig) {
+        histSig = sig;
+        const ul = $('#fHistList');
+        const frag = document.createDocumentFragment();
+        for (const id of ids) frag.appendChild(mkHistRow(id));
+        ul.replaceChildren(frag);
+        $('#fHistCount').textContent = ids.length ? plural(ids.length, 'song') : '';
+        box.classList.toggle('hidden', !ids.length);
+      }
+      const newH = ids.length ? box.offsetHeight : 0;
+      fin.style.setProperty('--hist-h', newH + 'px');
+      if (histOpening) { sc.scrollTop = newH; histOpening = false; }
+      else if (sc.scrollTop >= oldH - 4) sc.scrollTop += newH - oldH;
+    }
+  }
+  function mkHistRow(id) {
+    const s = songById(id);
+    const li = document.createElement('li');
+    li.className = 'plrow';
+    li._id = id;
+    const slide = document.createElement('div');
+    slide.className = 'slide';
+    const pick = document.createElement('button');
+    pick.type = 'button';
+    pick.className = 'pick';
+    const t = document.createElement('span');
+    t.className = 'title';
+    t.textContent = songTitle(s);
+    pick.appendChild(t);
+    slide.appendChild(pick);
+    li.appendChild(slide);
+    return li;
+  }
+  $('#fHistList').addEventListener('click', (e) => {
+    const li = e.target.closest('li');
+    if (li && e.target.closest('.pick') && li._id !== undefined) playById(li._id, -1);
+  });
+
   function renderFull() {
     if (!fullOpen) return;
     const s = curId !== null ? songById(curId) : null;
@@ -7571,6 +7647,7 @@
     $('#fArtist').classList.toggle('hidden', !songArtist(s));
     $('#fFrom').textContent = queueName + (shuffleMode === 2 ? ' \u00b7 Weighted shuffle' : shuffle ? ' \u00b7 Shuffled' : '');
     if (fullDragging) return;
+    renderHist();
     const list = $('#fList');
     const empty = $('#fEmpty');
     const up = upcomingIds().filter((id) => songMap.has(id));
@@ -7925,6 +8002,7 @@
     queueKind = kind || '';
     if (plId !== null) noteRecentPl(plId);
     if (plId !== null && plId !== lastPlayedPl) { lastPlayedPl = plId; try { localStorage.setItem('oxlsp-last-played-playlist', String(plId)); } catch { /* ignore */ } }
+    if (curId !== null && curId !== startId) pushHist(curId);
     curId = startId;
     rebuildOrder();
     playById(startId);
@@ -7935,6 +8013,7 @@
   function playById(id, dir = 0) {
     const s = songById(id);
     if (!s) return;
+    if (curId !== null && curId !== id) pushHist(curId);
     fxMedia();
     const wasIdle = document.querySelector('footer').classList.contains('idle');
     const oldTitle = $('#now').textContent;
