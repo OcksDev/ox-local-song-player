@@ -708,6 +708,18 @@
   .hcard .hplay { flex: none; align-self: center; width: 54px; height: 54px; margin-right: 16px; border: 0; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; }
   .hcard .hplay svg { width: 28px; height: 28px; fill: currentColor; }
   .hcard .hplay:active { transform: scale(.93); }
+  /* Songs and Artists side by side, and a small Sync button under them */
+  .hrow { display: flex; gap: 12px; }
+  .hrow .hcard { flex: 1; min-width: 0; min-height: 150px; }
+  .hrow .hcard .hmain { flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 16px; }
+  .hrow .htext { flex: none; width: 100%; }
+  .hrow .htext b { font-size: 21px; }
+  .hrow .hchev { display: none; }
+  .homesync { align-self: center; display: inline-flex; align-items: center; gap: 8px; margin-top: 6px; padding: 9px 18px; border: 0; border-radius: 999px; background: var(--panel); color: var(--accent); font: inherit; font-size: 14px; font-weight: 600; }
+  .homesync svg { width: 18px; height: 18px; fill: currentColor; }
+  .homesync:active { background: rgba(var(--accent-rgb), .18); }
+  .homesync.busy { pointer-events: none; opacity: .75; }
+  .homesync.busy svg { animation: ytspin .9s linear infinite; }
   /* artist rows: a round badge with the artist's first letter */
   li.aritem { margin-bottom: 4px; }
   li.aritem .art { width: 56px; height: 56px; border-radius: 50%; font-size: 22px; font-weight: 800; color: var(--accent); }
@@ -2546,7 +2558,8 @@
     artists: 'M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z',
     play: 'M8 5v14l11-7L8 5z',
     list: 'M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z',
-    chev: 'M8.59 16.59 13.17 12 8.59 7.41 10 6l6 6-6 6z'
+    chev: 'M8.59 16.59 13.17 12 8.59 7.41 10 6l6 6-6 6z',
+    sync: 'M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z'
   };
   const homeSvg = (path, cls) => '<svg' + (cls ? ' class="' + cls + '"' : '') + ' viewBox="0 0 24 24" aria-hidden="true"><path d="' + path + '"/></svg>';
   function mkHomeCard(iconPath, title, sub, onOpen, onPlay, playLabel, cover) {
@@ -2595,13 +2608,21 @@
       ? mkHomeCard(HOME_ICON.list, lp.name, 'Last played \u00b7 ' + plural(validIds(lp).length, 'song'),
           () => { tab = 'playlists'; openPl = lp.id; openArtist = null; render(); },
           validIds(lp).length ? () => playPlaylist(lp) : null, 'Play ' + lp.name, covers.get(lp.id) || null)
-      : mkHomeCard(HOME_ICON.list, 'Last played playlist', 'Play a playlist and it will show up here',
+      : mkHomeCard(HOME_ICON.list, 'Last played playlist', 'No playlist played yet',
           () => { tab = 'playlists'; openPl = null; openArtist = null; render(); });
-    box.append(
-      jump,
-      mkHomeCard(HOME_ICON.songs, 'Songs', songs.length ? plural(songs.length, 'song') : 'Add some music to get started', () => { tab = 'songs'; openArtist = null; render(); }),
+    const row = document.createElement('div');
+    row.className = 'hrow';
+    row.append(
+      mkHomeCard(HOME_ICON.songs, 'Songs', songs.length ? plural(songs.length, 'song') : 'No songs yet', () => { tab = 'songs'; openArtist = null; render(); }),
       mkHomeCard(HOME_ICON.artists, 'Artists', nArtists ? plural(nArtists, 'artist') : 'No artists yet', () => { tab = 'artists'; openArtist = null; render(); })
     );
+    const sb = document.createElement('button');
+    sb.type = 'button';
+    sb.className = 'homesync' + (syncSess ? ' busy' : '');
+    sb.setAttribute('aria-label', 'Sync now with your other device');
+    sb.innerHTML = homeSvg(HOME_ICON.sync) + '<span>' + (syncSess ? 'Syncing\u2026' : 'Sync') + '</span>';
+    sb.addEventListener('click', syncNow);
+    box.append(jump, row, sb);
   }
 
   // the pinned row at the top of Songs and Artists: a back button on the left and the title in the middle
@@ -2631,7 +2652,7 @@
 
   function renderArtists() {
     const list = $('#list'), pin = $('#pinHead'), empty = $('#empty'), count = $('#count');
-    const groups = artistGroups().sort((a, b) => nameCollator.compare(a.name, b.name));
+    const groups = artistGroups().sort((a, b) => (b.ids.length - a.ids.length) || nameCollator.compare(a.name, b.name)); // most songs first
     pin.classList.remove('hidden');
     if (openArtist === null) {
       const shown = groups.filter((g) => matchesQuery(g.name));
@@ -5791,6 +5812,14 @@
       if (syncSess !== s || s.open) { clearInterval(tick); return; }
       setStatus(s, waitText(s));
     }, 1000);
+  }
+
+  // The same as Sync with another device > Sync now (both ways); the Home page's Sync button calls this.
+  function syncNow() {
+    if (syncSess) { openSyncMenu(); return; } // already syncing: show how it is going
+    if (ioBusy || normBusy) { toast('Please wait, still working...'); return; }
+    if (syncKey() || relayUrl()) syncAuto(false, 'merge');
+    else openKeyMenu('Create a sync key on one device and enter it on the other (one time only).');
   }
 
   function openSyncMenu() {
