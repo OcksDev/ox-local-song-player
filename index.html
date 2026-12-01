@@ -2492,8 +2492,46 @@
     }
   }
 
+  // Long lists are built in pieces: the rows you can see right away first, the rest a few at a time on the
+  // following frames. Building thousands of rows in one go froze the screen when opening a big playlist.
+  // Anything that needs every row (jumping to a song, dragging, pinching) calls flushRows() to finish at once.
+  let rowJob = null;
+  function cancelRows() { rowJob = null; }
+  function flushRows() {
+    const j = rowJob;
+    if (!j) return;
+    rowJob = null;
+    const frag = document.createDocumentFragment();
+    while (j.i < j.n) frag.appendChild(j.make(j.i++));
+    j.list.appendChild(frag);
+  }
+  function buildRows(list, n, make, first) {
+    cancelRows();
+    const k = Math.min(n, first);
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < k; i++) frag.appendChild(make(i));
+    list.appendChild(frag);
+    if (k >= n) return;
+    const job = { list, n, make, i: k };
+    rowJob = job;
+    const step = () => {
+      if (job !== rowJob) return; // a newer screen replaced this list
+      const end = performance.now() + 7; // a small slice of each frame, so scrolling and animations stay smooth
+      const f = document.createDocumentFragment();
+      let c = 0;
+      while (job.i < job.n && (c < 8 || performance.now() < end)) { f.appendChild(job.make(job.i++)); c++; }
+      list.appendChild(f);
+      if (job.i >= job.n) { rowJob = null; return; }
+      requestAnimationFrame(() => setTimeout(step, 0));
+    };
+    requestAnimationFrame(() => setTimeout(step, 0));
+  }
+
   function renderList() {
     const list = $('#list');
+    const mainEl = $('main');
+    const keepScroll = mainEl.scrollTop; // a redraw of the same list keeps your place
+    cancelRows();
     const head = $('#plHead');
     const pin = $('#pinHead'); // pinned above the scrolling list
     const empty = $('#empty');
@@ -2514,7 +2552,9 @@
     if (openPl !== null && openPl !== lastPl) rememberPl(openPl);
     const key = tab === 'profile' ? 'profile' : tab === 'home' ? 'home'
       : tab === 'artists' ? (openArtist === null ? 'artists' : 'artist:' + openArtist) : tab === 'songs' ? 'songs' : 'pl:' + openPl;
+    let viewChanged = false;
     if (key !== scopeKey) {
+      viewChanged = true;
       const prevKey = scopeKey;
       scopeKey = key;
       if (selMode) { selMode = false; selected.clear(); } // a selection belongs to one list
@@ -2522,6 +2562,10 @@
       if (prevKey) animateView(prevKey, key);
     }
     const countText = (shown, total, word) => (filtering() ? shown + ' of ' : '') + plural(total, word);
+    // how many rows to build straight away: a fresh list starts at the top, a redraw must reach where you are
+    const sameView = !viewChanged && keepScroll > 0;
+    const firstRows = sameView ? Math.ceil((keepScroll + mainEl.clientHeight * 3) / 30) + 10 : Math.ceil(mainEl.clientHeight / 30) + 20;
+    const restoreScroll = () => { if (sameView && mainEl.scrollTop !== keepScroll) mainEl.scrollTop = keepScroll; };
 
     if (tab === 'profile') { renderProfile(); return; }
     if (tab === 'home') { renderHome(); return; }
@@ -2556,7 +2600,9 @@
         empty.innerHTML = '<strong>No songs match.</strong><br>Try a different search.';
         empty.classList.remove('hidden');
       }
-      for (const s of shown) {
+      const shownIdList = shown.map((x) => x.id);
+      buildRows(list, shown.length, (i) => {
+        const s = shown[i];
         const row = mkRow({
           sid: s.id,
           check: selMode ? selected.has(s.id) : undefined,
@@ -2564,15 +2610,16 @@
           // expanded view only: the artist first, then the size and any sort detail
           meta: (() => { const hint = sortMetaBy(libSort, s.id, s.added); return [songArtist(s), fmtSize(s.size), hint].filter(Boolean).join(' \u00b7 '); })(),
           current: s.id === curId,
-          onPick: selMode ? (e) => toggleSel(s.id, e.currentTarget.closest('li')) : () => startQueue(shown.map((x) => x.id), filtering() ? 'Search results' : 'Library', null, s.id),
+          onPick: selMode ? (e) => toggleSel(s.id, e.currentTarget.closest('li')) : () => startQueue(shownIdList, filtering() ? 'Search results' : 'Library', null, s.id),
           actions: selMode ? [] : [
             mkBtn('act plus', '+', 'Add ' + songTitle(s) + ' to a playlist', () => openSheet(s.id)),
             mkBtn('act more', '\u22ef', 'More options for ' + songTitle(s), () => openSongMenu(s.id))
           ]
         });
         if (!selMode) attachLongPress(row, s.id);
-        list.appendChild(row);
-      }
+        return row;
+      }, firstRows);
+      restoreScroll();
       return;
     }
 
@@ -2705,7 +2752,8 @@
         list.appendChild(sep2);
       }
     }
-    shownIds.forEach((id) => list.appendChild(mkPlaylistRow(pl, id, shownIds, pos.get(id), numCh)));
+    buildRows(list, shownIds.length, (i) => mkPlaylistRow(pl, shownIds[i], shownIds, pos.get(shownIds[i]), numCh), firstRows);
+    restoreScroll();
   }
 
   // ---------- Home: last played playlist, Songs and Artists ----------
@@ -2911,10 +2959,9 @@
       empty.innerHTML = '<strong>No songs match.</strong><br>Try a different search.';
       empty.classList.remove('hidden');
     }
-    for (const id of shownIds) {
-      const sg = songById(id);
-      list.appendChild(mkSongRowIn(sg, shownIds, g.name, 'Artist', fmtSize(sg.size)));
-    }
+    const mainEl = $('main');
+    buildRows(list, shownIds.length, (i) => { const sg = songById(shownIds[i]); return mkSongRowIn(sg, shownIds, g.name, 'Artist', fmtSize(sg.size)); },
+      Math.ceil((mainEl.scrollTop + mainEl.clientHeight * 3) / 30) + 10);
   }
 
   function mkPlaylistRow(pl, id, queueIds, num, numCh) {
@@ -3116,6 +3163,7 @@
   function startDrag(li, handle, e, opts) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.preventDefault();
+    if (opts.list && opts.list.id === 'list') flushRows();
     const main = opts.scroller;
     const list = opts.list;
     const rows = Array.from(list.children);
@@ -3305,6 +3353,7 @@
   // This lays every row out for real, centers the row, and keeps correcting for a few frames until it stops moving.
   // Touching the list hands control straight back to you.
   function centerRowSettled(getRow) {
+    flushRows();
     const main = $('main'), list = $('#list');
     let stop = false, frames = 0, still = 0;
     const cancel = () => { stop = true; };
@@ -3356,6 +3405,7 @@
     query = ''; $('#search').value = ''; // a leftover search could hide the row
     tab = 'playlists'; openPl = pl.id;
     render();
+    flushRows();
     const find = () => Array.from(document.querySelectorAll('#list li.plrow')).find((li) => li.dataset.sid === String(songId));
     const row0 = find();
     if (row0 && row0.animate && !reduceMotion()) {
@@ -9286,6 +9336,7 @@
   function setCompact(on, cy) {
     const pls = onPlLists(); // the playlist screen has its own setting
     if (on === (pls ? plCompact : listCompact)) return;
+    flushRows();
     const main = $('main');
     const anim = !reduceMotion();
     const sel = pls ? 'li.plitem' : 'li[data-sid], li[data-yt]';
@@ -9494,6 +9545,7 @@
       jumpToSongInPlaylist(ppl, curId);
       return;
     }
+    flushRows();
     const li = Array.from(document.querySelectorAll('#list li[data-sid]')).find((x) => x.dataset.sid === String(curId));
     if (!li) { toast('The playing song is not in this list', { instant: true }); return; }
     centerRowSettled(() => li);
