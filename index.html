@@ -30,21 +30,22 @@
   * { scrollbar-width: none; }
   *::-webkit-scrollbar { display: none; width: 0; height: 0; }
   /* thin, subtle scrollbar drawn by the app (see "custom scrollbar" in the script): it fades in while scrolling */
-  .sbar { position: fixed; z-index: 90; width: 16px; margin: 0; padding: 0; border: 0; background: transparent; opacity: 0; pointer-events: none; transition: opacity .25s ease; touch-action: none; }
+  .sbar { position: fixed; z-index: 16; width: 16px; margin: 0; padding: 0; border: 0; background: transparent; opacity: 0; pointer-events: none; transition: opacity .25s ease; touch-action: none; }
   .sbar::after { content: ''; position: absolute; top: 0; bottom: 0; right: 3px; width: 3px; border-radius: 3px; background: rgba(var(--accent-rgb), .5); transition: width .15s ease, background .15s ease; }
+  .sbar.insheet { z-index: 21; }
   .sbar.show { opacity: 1; }
   .sbar.drag { pointer-events: auto; }
   /* only with a mouse: the thumb can be grabbed there; on touch screens it never gets in the way of the buttons at the row ends */
   @media (hover: hover) and (pointer: fine) { .sbar.show { pointer-events: auto; } }
   .sbar.drag::after, .sbar:hover::after { width: 5px; right: 2px; background: rgba(var(--accent-rgb), .75); }
   .sbar.hide { display: none; }
-  /* touch screens: a fat handle that can really be grabbed. It takes touches only while it is showing (right after scrolling),
-     and only along its own length, so the buttons at the row ends keep working the rest of the time */
+  /* touch screens: the handle looks exactly the same, but its invisible hit area is much bigger (wider, and a little taller
+     above and below). It takes touches only while it is showing (right after scrolling), so the buttons at the row ends
+     keep working the rest of the time */
   @media (pointer: coarse) {
-    .sbar { width: 36px; }
+    .sbar { width: 40px; }
     .sbar.show { pointer-events: auto; }
-    .sbar::after { right: 6px; width: 7px; border-radius: 7px; background: rgba(var(--accent-rgb), .8); }
-    .sbar.drag::after { right: 4px; width: 12px; background: rgba(var(--accent-rgb), .95); }
+    .sbar::before { content: ''; position: absolute; left: 0; right: 0; top: -14px; bottom: -14px; }
   }
   html { height: 100%; margin: 0; background: var(--panel); overflow: hidden; overscroll-behavior: none; }
   /* Desktop installed app with the manifest's "window-controls-overlay": the page fills the title bar, which then
@@ -886,12 +887,12 @@
   function attachScrollbar(el) {
     if (!el || el._sbar) return;
     const bar = document.createElement('div');
-    bar.className = 'sbar hide';
+    bar.className = 'sbar hide' + (el.id === 'sheetPanel' ? ' insheet' : '');
     document.body.appendChild(bar);
     el._sbar = bar;
     let hideT = null, dragging = null;
     const coarse = window.matchMedia && matchMedia('(pointer: coarse)').matches;
-    const thumbMin = coarse ? 64 : 36;
+    const thumbMin = 36;
     function metrics() {
       const ch = el.clientHeight, sh = el.scrollHeight;
       return { ch, sh, can: ch > 0 && sh > ch + 2 };
