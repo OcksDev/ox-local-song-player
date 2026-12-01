@@ -1188,28 +1188,45 @@
     stats.set(st.id, st);
     try { await dbRun('stats', 'readwrite', (s) => s.put(st)); } catch { /* ignore */ }
   }
-  // Importing a backup: keep the bigger numbers, so re-importing your own backup never double-counts.
+  // Importing a backup or syncing: keep the bigger numbers, so re-importing your own backup never double-counts.
+  // rs = when this song's stats were last reset. The newest reset wins: anything either side counted before it is dropped,
+  // so another device (or an old backup) can never bring reset stats back.
   async function mergeStat(id, m) {
-    const plays = Number(m.plays) || 0, last = Number(m.lastPlayed) || 0, first = Number(m.firstPlayed) || 0, dur = Number(m.dur) || 0, time = Number(m.listenTime) || 0, skips = Number(m.skips) || 0;
+    const plays = Number(m.plays) || 0, last = Number(m.lastPlayed) || 0, first = Number(m.firstPlayed) || 0, dur = Number(m.dur) || 0, time = Number(m.listenTime) || 0, skips = Number(m.skips) || 0, rrs = Number(m.rs) || 0;
     const cleanTs = (a) => (Array.isArray(a) ? a.filter((x) => Number.isFinite(x) && x > 0).slice(-20000) : []);
-    const hist = cleanTs(m.hist), shist = cleanTs(m.shist);
-    if (!plays && !last && !first && !dur && !time && !skips && !hist.length && !shist.length) return;
-    const cur = statOf(id);
-    const firsts = [cur.firstPlayed, first].filter((x) => x > 0);
+    const cur = statOf(id), lrs = cur.rs || 0;
+    const R = Math.max(lrs, rrs);
+    if (!plays && !last && !first && !dur && !time && !skips && !(m.hist && m.hist.length) && !(m.shist && m.shist.length) && rrs <= lrs) return;
+    // one side's numbers, cut down to what happened after the newest reset when that side has not seen it yet
+    const side = (o, stale) => {
+      const h = cleanTs(o.hist), sh = cleanTs(o.shist);
+      if (!stale) return { plays: o.plays, skips: o.skips, last: o.last, first: o.first, time: o.time, h, sh };
+      const h2 = h.filter((x) => x > R), sh2 = sh.filter((x) => x > R);
+      return {
+        plays: h2.length, skips: sh2.length, time: 0, h: h2, sh: sh2,
+        last: o.last > R ? o.last : (h2.length ? h2[h2.length - 1] : 0),
+        first: o.first > R ? o.first : (h2.length ? h2[0] : 0)
+      };
+    };
+    const L = side({ plays: cur.plays || 0, skips: cur.skips || 0, last: cur.lastPlayed || 0, first: cur.firstPlayed || 0, time: cur.time || 0, hist: cur.hist, shist: cur.shist }, lrs < R);
+    const M = side({ plays, skips, last, first, time, hist: m.hist, shist: m.shist }, rrs < R);
+    const firsts = [L.first, M.first].filter((x) => x > 0);
     // dated listens and skips are merged as sets, so re-importing a backup never doubles them
-    const union = (a, b) => (a && a.length) || b.length ? [...new Set([...(a || []), ...b])].sort((x, y) => x - y) : null;
-    const h = union(cur.hist, hist), sh = union(cur.shist, shist);
+    const union = (a, b) => (a.length || b.length ? [...new Set([...a, ...b])].sort((x, y) => x - y) : null);
+    const h = union(L.h, M.h), sh = union(L.sh, M.sh);
     const rec = {
       id,
-      plays: Math.max(cur.plays || 0, plays, h ? h.length : 0),
-      skips: Math.max(cur.skips || 0, skips, sh ? sh.length : 0),
-      lastPlayed: Math.max(cur.lastPlayed || 0, last),
+      plays: Math.max(L.plays || 0, M.plays || 0, h ? h.length : 0),
+      skips: Math.max(L.skips || 0, M.skips || 0, sh ? sh.length : 0),
+      lastPlayed: Math.max(L.last || 0, M.last || 0),
       firstPlayed: firsts.length ? Math.min(...firsts) : 0,
       dur: cur.dur || dur,
-      time: Math.max(cur.time || 0, time)
+      time: Math.max(L.time || 0, M.time || 0)
     };
     if (h) rec.hist = h;
     if (sh) rec.shist = sh;
+    if (R) rec.rs = R;
+    if (lrs < R) { pendTime.delete(id); skipStack = skipStack.filter((x) => x.id !== id); } // unsaved time from before the reset must not come back
     await putStat(rec);
   }
   async function recordListen(id) {
@@ -3227,9 +3244,10 @@
     } else {
       opt('Remove from playlist\u2026', () => afterSheet(() => openSongPlaylistPicker(s.id, 'remove')), true);
     }
-    opt('Stats', () => afterSheet(() => openSongStats(s.id)));
-    opt('Reset stats', () => afterSheet(() => resetStats([s.id])), true);
-    opt('Title/Artist\u2026', () => afterSheet(() => openTitleArtistMenu(s.id)));
+    opt('Rename', () => renameSong(s));
+    opt(songArtist(s) ? 'Edit artist' : 'Add artist', () => editArtist(s));
+    opt('Swap artist and title', () => swapTitleArtist(s));
+    opt('Song Stats\u2026', () => afterSheet(() => openSongStatsMenu(s.id)));
     opt('Delete', () => removeSong(s), true);
     sheetCancel(panel, 'Cancel');
     showSheet();
@@ -3326,18 +3344,17 @@
     centerRowSettled(find);
   }
 
-  // the title and artist controls of a song, plus a swap button
-  function openTitleArtistMenu(songId) {
+  // viewing and resetting a song's listening stats
+  function openSongStatsMenu(songId) {
     const s = songById(songId);
     if (!s) return;
     const panel = $('#sheetPanel');
     panel.innerHTML = '';
     const h = document.createElement('h3');
-    h.textContent = 'Title/Artist';
+    h.textContent = 'Song Stats';
     panel.appendChild(h);
-    sheetOpt(panel, 'Rename', () => { closeSheet(); renameSong(s); });
-    sheetOpt(panel, songArtist(s) ? 'Edit artist' : 'Add artist', () => { closeSheet(); editArtist(s); });
-    sheetOpt(panel, 'Swap artist and title', () => { closeSheet(); swapTitleArtist(s); });
+    sheetOpt(panel, 'Stats', () => { closeSheet(); afterSheet(() => openSongStats(songId)); });
+    sheetOpt(panel, 'Reset stats', () => { closeSheet(); afterSheet(() => resetStats([songId])); }, true);
     sheetOpt(panel, 'Back', () => { closeSheet(); afterSheet(() => openSongMenu(songId)); });
     sheetCancel(panel, 'Cancel');
     showSheet();
@@ -4961,7 +4978,8 @@
   async function resetStats(ids) {
     if (ioBusy) { toast('Please wait, still working...'); return; }
     const all = ids === null || ids === undefined;
-    const targets = all ? Array.from(stats.keys()) : ids.filter((id) => songById(id));
+    // reset all marks every song, so stats another device has for a song this one never played get cleared too
+    const targets = all ? songs.map((s) => s.id) : ids.filter((id) => songById(id));
     const withStats = targets.filter((id) => stats.has(id) || pendTime.has(id));
     if (!withStats.length) { toast(all ? 'There are no stats to reset' : (targets.length === 1 ? 'No stats to reset for that song' : 'No stats to reset for those songs')); return; }
     const msg = all
@@ -4972,26 +4990,21 @@
     if (!confirm(msg)) return;
     try {
       // drop listening time that has not been saved yet, so it cannot be written back after the reset
-      withStats.forEach((id) => pendTime.delete(id));
+      targets.forEach((id) => pendTime.delete(id));
       skipStack = [];
+      // every target keeps a record stamped with the reset time; sync and backup imports use it to drop older stats
+      const rs = Date.now();
+      const blank = (id) => { const old = stats.get(id); return { id, plays: 0, skips: 0, lastPlayed: 0, firstPlayed: 0, dur: (old && old.dur) || 0, time: 0, rs }; };
       const db = await dbReady;
       await new Promise((resolve, reject) => {
         const t = db.transaction('stats', 'readwrite');
         const os = t.objectStore('stats');
-        for (const id of withStats) {
-          const old = stats.get(id);
-          if (old && old.dur) os.put({ id, plays: 0, skips: 0, lastPlayed: 0, firstPlayed: 0, dur: old.dur, time: 0 });
-          else os.delete(id);
-        }
+        for (const id of targets) os.put(blank(id));
         t.oncomplete = () => resolve();
         t.onerror = () => reject(t.error);
         t.onabort = () => reject(t.error);
       });
-      for (const id of withStats) {
-        const old = stats.get(id);
-        if (old && old.dur) stats.set(id, { id, plays: 0, skips: 0, lastPlayed: 0, firstPlayed: 0, dur: old.dur, time: 0 });
-        else stats.delete(id);
-      }
+      for (const id of targets) stats.set(id, blank(id));
       render();
       toast(all ? 'All stats reset' : 'Stats reset for ' + plural(withStats.length, 'song'));
     } catch (e) {
@@ -5116,7 +5129,8 @@
             id: s.id, name: s.name, title: s.title || null, artist: s.artist || undefined, norm: s.norm ? 1 : undefined, type: s.type || s.blob.type || 'audio/mpeg', size: s.blob.size, added: s.added || null,
             plays: st.plays || 0, skips: st.skips || 0, lastPlayed: st.lastPlayed || null, firstPlayed: st.firstPlayed || null, dur: st.dur || null,
             listenTime: Math.round(timeOf(s.id)) || 0,
-            hist: st.hist && st.hist.length ? st.hist : undefined, shist: st.shist && st.shist.length ? st.shist : undefined
+            hist: st.hist && st.hist.length ? st.hist : undefined, shist: st.shist && st.shist.length ? st.shist : undefined,
+            rs: st.rs || undefined
           };
         }),
         playlists: plHeaders
@@ -5676,7 +5690,7 @@
       if (m.mt) e.mt = m.mt;
       if (m.norm) e.n = 1;
       e.y = s.type || (s.blob && s.blob.type) || 'audio/mpeg';
-      if (st) e.st = { p: st.plays || 0, s: st.skips || 0, l: st.lastPlayed || 0, f: st.firstPlayed || 0, d: st.dur || 0, tm: Math.round(st.time || 0), h: st.hist, sh: st.shist };
+      if (st) e.st = { p: st.plays || 0, s: st.skips || 0, l: st.lastPlayed || 0, f: st.firstPlayed || 0, d: st.dur || 0, tm: Math.round(st.time || 0), h: st.hist, sh: st.shist, rs: st.rs || 0 };
       man.songs.push(e);
     }
     const uidToId = new Map();
@@ -5836,9 +5850,9 @@
           const st = s.st;
           if (st) {
             const c = stats.get(id);
-            const sig = (p, sk, l, f, tm, d, h, sh) => [p, sk, l, f, tm, d, h ? h.length : 0, h && h.length ? h[0] + ':' + h[h.length - 1] : '', sh ? sh.length : 0, sh && sh.length ? sh[0] + ':' + sh[sh.length - 1] : ''].join('|');
-            if (!c || sig(st.p, st.s, st.l, st.f, st.tm, st.d, st.h, st.sh) !== sig(c.plays || 0, c.skips || 0, c.lastPlayed || 0, c.firstPlayed || 0, Math.round(c.time || 0), c.dur || 0, c.hist, c.shist)) {
-              try { await mergeStat(id, { plays: st.p, skips: st.s, lastPlayed: st.l, firstPlayed: st.f, dur: st.d, listenTime: st.tm, hist: st.h, shist: st.sh }); } catch { /* ignore */ }
+            const sig = (p, sk, l, f, tm, d, h, sh, rs) => [rs || 0, p, sk, l, f, tm, d, h ? h.length : 0, h && h.length ? h[0] + ':' + h[h.length - 1] : '', sh ? sh.length : 0, sh && sh.length ? sh[0] + ':' + sh[sh.length - 1] : ''].join('|');
+            if (!c || sig(st.p, st.s, st.l, st.f, st.tm, st.d, st.h, st.sh, st.rs) !== sig(c.plays || 0, c.skips || 0, c.lastPlayed || 0, c.firstPlayed || 0, Math.round(c.time || 0), c.dur || 0, c.hist, c.shist, c.rs)) {
+              try { await mergeStat(id, { plays: st.p, skips: st.s, lastPlayed: st.l, firstPlayed: st.f, dur: st.d, listenTime: st.tm, hist: st.h, shist: st.sh, rs: st.rs }); } catch { /* ignore */ }
             }
           }
         }
