@@ -3254,6 +3254,18 @@
     showSheet();
   }
 
+  // Scroll a row to the middle of what you can actually see. The player bar floats over the bottom of the list,
+  // so plain scrollIntoView('center') used the whole list box and left the row too low.
+  function centerRow(row, smooth) {
+    const main = $('main'), ft = document.querySelector('footer');
+    const mr = main.getBoundingClientRect();
+    let bottom = mr.bottom;
+    if (ft) { const fr = ft.getBoundingClientRect(); if (fr.height && fr.top < bottom) bottom = fr.top; }
+    const rr = row.getBoundingClientRect();
+    const delta = (rr.top + rr.height / 2) - (mr.top + bottom) / 2;
+    main.scrollTo({ top: main.scrollTop + delta, behavior: smooth && !reduceMotion() ? 'smooth' : 'auto' });
+  }
+
   // open a playlist, scroll to the song and flash its row
   function jumpToSongInPlaylist(pl, songId) {
     closeFull();
@@ -3264,7 +3276,7 @@
     const go = () => {
       const row = find();
       if (!row) return;
-      row.scrollIntoView({ block: 'center' });
+      centerRow(row, false);
       if (row._flashed || !row.animate || reduceMotion()) return;
       row._flashed = true;
       const glow = document.createElement('div');
@@ -9345,7 +9357,7 @@
     }
     const li = Array.from(document.querySelectorAll('#list li[data-sid]')).find((x) => x.dataset.sid === String(curId));
     if (!li) { toast('The playing song is not in this list', { instant: true }); return; }
-    li.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' });
+    centerRow(li, true);
     li.classList.remove('flash'); void li.offsetWidth; li.classList.add('flash');
     haptic('light');
     setTimeout(() => li.classList.remove('flash'), 1400);
