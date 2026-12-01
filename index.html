@@ -706,6 +706,8 @@
   #list > li.plrow, #list > li[data-sid], #fList > li { content-visibility: auto; contain-intrinsic-size: auto 56px; }
   /* while jumping to a song every row gets its real height, so the scroll position is exact */
   #list.cvoff > li { content-visibility: visible !important; }
+  /* rows within a few screens of what you see are drawn ahead of time, so a fast flick never shows blank rows */
+  #list > li.near, #fList > li.near { content-visibility: visible; }
   #list.reordering > li:not(.dragging), #fList.reordering > li:not(.dragging) { transition: transform .15s ease !important; }
   /* Home page: a title in the header and three big buttons (your last played playlist, Songs, Artists) */
   .hometitle { display: none; flex: 1; min-width: 0; height: 42px; align-items: center; padding-left: 4px; font-size: 28px; font-weight: 800; letter-spacing: -.02em; } /* as tall as the search bar, so the header never changes height */
@@ -3326,6 +3328,27 @@
     };
     tick();
   }
+
+  // content-visibility:auto only draws a row once it is almost on screen, so a quick flick on a phone showed rows
+  // filling in. Rows within about three screens above and below are marked .near and drawn ahead of time instead;
+  // rows further away still cost almost nothing, so long playlists stay light.
+  (function preRenderNearRows() {
+    if (!('IntersectionObserver' in window) || !('MutationObserver' in window)) return;
+    const watch = (list, root) => {
+      if (!list || !root) return;
+      const io = new IntersectionObserver((entries) => {
+        for (const e of entries) e.target.classList.toggle('near', e.isIntersecting);
+      }, { root, rootMargin: '300% 0px 300% 0px' });
+      const add = (n) => { if (n.nodeType === 1 && n.tagName === 'LI') io.observe(n); };
+      const del = (n) => { if (n.nodeType === 1 && n.tagName === 'LI') io.unobserve(n); };
+      Array.from(list.children).forEach(add);
+      new MutationObserver((muts) => {
+        for (const m of muts) { m.removedNodes.forEach(del); m.addedNodes.forEach(add); }
+      }).observe(list, { childList: true });
+    };
+    watch(document.getElementById('list'), document.querySelector('main'));
+    watch(document.getElementById('fList'), document.getElementById('fScroll'));
+  })();
 
   // open a playlist, scroll to the song and flash its row
   function jumpToSongInPlaylist(pl, songId) {
