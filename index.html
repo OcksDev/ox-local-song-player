@@ -402,6 +402,8 @@
   #dropHint.on { display: flex; }
   #dropHint small { display: block; margin-top: 6px; font-size: 14px; font-weight: 400; color: var(--muted); }
   li.plrow.swiping .swipe-bg { visibility: visible; }
+  /* the row being swiped moves on its own layer, so each finger move only shifts that row */
+  li.plrow.swiping .slide { will-change: transform; }
   .slide { border-radius: inherit; position: relative; display: flex; align-items: center; background: var(--ink); touch-action: pan-y; }
   li.plrow.current .slide { background: var(--panel); }
   li.plrow .pick { padding: 11px 8px; }
@@ -703,9 +705,12 @@
   /* holiday scenes: one canvas under the player bar; taps go straight through it */
   .fxlayer { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; }
   /* long lists: rows off screen cost almost nothing; while dragging, everything is laid out exactly */
-  #list > li.plrow, #list > li[data-sid], #fList > li { content-visibility: auto; contain-intrinsic-size: auto 56px; }
+  /* Rows far from the screen are skipped (hidden) and cost almost nothing; a small script marks the rows within a few
+     screens as .near so they are drawn. "hidden" instead of "auto": with "auto" the browser re-checked every row on
+     every frame anything moved, which made swiping a row in a long playlist lag. */
+  #list > li.plrow, #list > li[data-sid], #fList > li { content-visibility: hidden; contain-intrinsic-size: auto 56px; }
   /* while jumping to a song every row gets its real height, so the scroll position is exact */
-  #list.cvoff > li { content-visibility: visible !important; }
+  #list.cvoff > li, #fList.cvoff > li { content-visibility: visible !important; }
   /* rows within a few screens of what you see are drawn ahead of time, so a fast flick never shows blank rows */
   #list > li.near, #fList > li.near { content-visibility: visible; }
   #list.reordering > li:not(.dragging), #fList.reordering > li:not(.dragging) { transition: transform .15s ease !important; }
@@ -3381,19 +3386,40 @@
   // content-visibility:auto only draws a row once it is almost on screen, so a quick flick on a phone showed rows
   // filling in. Rows within about three screens above and below are marked .near and drawn ahead of time instead;
   // rows further away still cost almost nothing, so long playlists stay light.
+  // This only runs when the list scrolls, resizes or changes, never while you swipe a row.
   (function preRenderNearRows() {
-    if (!('IntersectionObserver' in window) || !('MutationObserver' in window)) return;
     const watch = (list, root) => {
       if (!list || !root) return;
-      const io = new IntersectionObserver((entries) => {
-        for (const e of entries) e.target.classList.toggle('near', e.isIntersecting);
-      }, { root, rootMargin: '300% 0px 300% 0px' });
-      const add = (n) => { if (n.nodeType === 1 && n.tagName === 'LI') io.observe(n); };
-      const del = (n) => { if (n.nodeType === 1 && n.tagName === 'LI') io.unobserve(n); };
-      Array.from(list.children).forEach(add);
-      new MutationObserver((muts) => {
-        for (const m of muts) { m.removedNodes.forEach(del); m.addedNodes.forEach(add); }
-      }).observe(list, { childList: true });
+      let near = [], queued = false;
+      const update = () => {
+        queued = false;
+        const kids = list.children, n = kids.length;
+        const keep = new Set();
+        if (n && root.clientHeight) {
+          const rr = root.getBoundingClientRect(), h = rr.height;
+          const lo = rr.top - h * 3, hi = rr.bottom + h * 3;
+          // binary search for the first row whose bottom reaches the band, then walk down until past it
+          let a = 0, b = n - 1;
+          while (a < b) { const m = (a + b) >> 1; if (kids[m].getBoundingClientRect().bottom < lo) a = m + 1; else b = m; }
+          for (let i = a; i < n; i++) {
+            const r = kids[i].getBoundingClientRect();
+            if (r.top > hi) break;
+            keep.add(kids[i]);
+          }
+        }
+        for (const el of near) if (!keep.has(el)) el.classList.remove('near');
+        for (const el of keep) if (!el.classList.contains('near')) el.classList.add('near');
+        near = Array.from(keep);
+      };
+      const queue = () => { if (!queued) { queued = true; requestAnimationFrame(update); } };
+      root.addEventListener('scroll', queue, { passive: true });
+      window.addEventListener('resize', queue);
+      // the player opening, or rows changing height (pinch), moves which rows are near
+      if (window.ResizeObserver) { const ro = new ResizeObserver(queue); ro.observe(root); ro.observe(list); }
+      // new rows are marked right away (before the screen is drawn), so a freshly built list never flashes blank
+      if ('MutationObserver' in window) new MutationObserver(update).observe(list, { childList: true });
+      else { list.classList.add('cvoff'); return; } // very old browser: just draw every row
+      queue();
     };
     watch(document.getElementById('list'), document.querySelector('main'));
     watch(document.getElementById('fList'), document.getElementById('fScroll'));
