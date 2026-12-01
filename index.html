@@ -4946,6 +4946,11 @@
     try {
       list = list.filter(Boolean);
       if (!list.length) return;
+      // another copy with the same name and size that stays behind keeps the song alive, so it must not be reported as deleted
+      const gone = new Set(list.map((x) => x.id)), stay = new Set();
+      for (const x of songs) if (!gone.has(x.id)) stay.add(songKey(x));
+      list = list.filter((x) => !stay.has(songKey(x)));
+      if (!list.length) return;
       const r = await tombRead(), t = Date.now();
       list.forEach((s) => { r.songs[songKey(s)] = t; });
       await tombSave(r);
@@ -5029,7 +5034,7 @@
   // One sync over an open data channel. Resolves with a summary line, rejects when the connection breaks.
   function syncSession(pc, ch, hooks) {
     return new Promise((resolve, reject) => {
-      let dead = false, snap = null, rem = null;
+      let dead = false, snap = null, rem = null, role = 'merge'; // role: merge (both ways), mirror (becomes an exact copy of the other device), source (the other device becomes a copy of this one)
       let lock = Promise.resolve(), chain = Promise.resolve();
       const partial = {};
       const exclusive = (fn) => { const r = lock.then(fn); lock = r.catch(() => {}); return r; };
@@ -5123,8 +5128,9 @@
 
       // ----- once all songs are here: apply deletes, titles, stats, playlists, covers -----
       const phase2 = async () => {
-        slog('all songs received, applying changes');
+        slog('all songs received, applying changes (' + role + ')');
         ioProg('Syncing: updating your library', 0.97);
+        if (role === 'source') { await wrapUp(); return; } // this device is the master: it takes nothing from the other one
         const fresh = await dbRun('songs', 'readonly', (s) => s.getAll());
         const keyToIds = new Map();
         for (const s of fresh) { const k = songKey(s); if (!keyToIds.has(k)) keyToIds.set(k, []); keyToIds.get(k).push(s.id); }
@@ -5132,10 +5138,13 @@
         let acceptTombs = true;
 
         // 1. songs the other device deleted
-        const del = fresh.filter((s) => { const t = remT.songs[songKey(s)]; return t && t > (s.added || 0); });
+        const remKeySet = new Set(rem.songs.map((x) => x.k));
+        const del = role === 'mirror'
+          ? fresh.filter((x) => !remKeySet.has(songKey(x))) // an exact copy of the other device: whatever it does not have goes
+          : fresh.filter((x) => { const k = songKey(x), t = remT.songs[k], rs = remSong.get(k); return t && t > (x.added || 0) && !(rs && (rs.a || 0) >= t); }); // a delete the other device has since undone does not count
         if (del.length) {
           let go = true;
-          if (del.length >= 10) go = confirm('The other device deleted ' + plural(del.length, 'song') + '. Delete ' + (del.length === 1 ? 'it' : 'them') + ' here too?\n\nChoose Cancel to keep them on this device.');
+          if (role !== 'mirror' && del.length >= 10) go = confirm('The other device says it deleted ' + plural(del.length, 'song') + ', so ' + (del.length === 1 ? 'it' : 'they') + ' would be deleted here too.\n\nOK = delete ' + (del.length === 1 ? 'it' : 'them') + ' here.\nCancel = keep ' + (del.length === 1 ? 'it' : 'them') + ' here.\n\nIf the other device deleted them by mistake, cancel, then run Sync again and choose \"Copy this device to the other\" to put them back there.');
           if (go) {
             const set = new Set(del.map((s) => s.id));
             stopPlaybackOf(set);
@@ -5161,7 +5170,7 @@
           if (!keyToId.has(s.k)) { // songs that were just copied already got their title; the rest are compared
             const lm = metaById.get(id) || {}, rmt = s.mt || 0, lmt = lm.mt || 0;
             let title = lm.title, artist = lm.artist, mt = lmt;
-            if (rmt > lmt) { title = s.t ? String(s.t).slice(0, 300) : ''; artist = cleanArtist(s.r); mt = rmt; }
+            if (role === 'mirror' || rmt > lmt) { title = s.t ? String(s.t).slice(0, 300) : ''; artist = cleanArtist(s.r); mt = rmt; }
             else if (rmt === lmt) { if (!title && s.t) title = String(s.t).slice(0, 300); if (!artist && s.r) artist = cleanArtist(s.r); }
             if (title !== lm.title || artist !== lm.artist || mt !== lmt) { try { await putMetaRaw(id, { title, artist, norm: lm.norm, mt }); } catch { /* ignore */ } }
           }
@@ -5182,7 +5191,7 @@
           const keep = (p.songIds || []).filter((id) => alive.has(id));
           if (keep.length !== (p.songIds || []).length) { const am = addedMap(p); p.songIds = keep; Object.keys(am).forEach((id) => { if (!alive.has(Number(id))) delete am[id]; }); dirty.add(p); }
         }
-        if (acceptTombs) {
+        if (acceptTombs && role !== 'mirror') {
           for (const [u, o] of Object.entries(remT.pls || {})) {
             const L = pls.find((p) => p.uid === u);
             if (L && o.t > (L.mod || L.createdAt || 0)) {
@@ -5199,6 +5208,7 @@
         const mapIds = (R) => { const ids = [], at = {}; R.ks.forEach((k, i) => { const id = idsOf(k); if (id == null) return; ids.push(id); if (R.at && R.at[i] > 0) at[id] = R.at[i]; }); return { ids, at }; };
         const mapYt = (R) => (R.yt ? cleanYt(R.yt, (k) => idsOf(k)) : null);
         const wantCov = new Map(); // uid -> local playlist id
+        const matchedL = new Set(); // local playlists that the other device also has (the rest go when this device mirrors it)
         for (const R of rem.playlists) {
           let L = pls.find((p) => p.uid === R.u);
           if (!L) { // not known by this id: a playlist with the same YouTube link or name is the same one, so both sides settle on the smaller id
@@ -5207,7 +5217,7 @@
           }
           if (!L) {
             const tl = snap.tombs.pls[R.u];
-            if (tl && tl.t > Math.max(R.mod || 0, R.c || 0)) continue; // deleted here and not touched there since
+            if (tl && role !== 'mirror' && tl.t > Math.max(R.mod || 0, R.c || 0)) continue; // deleted here and not touched there since
             const m = mapIds(R), yt = mapYt(R);
             const rec = { name: R.n, songIds: m.ids, addedAt: m.at, sort: SORTS.some((x) => x.key === R.so) ? R.so : 'manual', createdAt: R.c || Date.now(), uid: R.u, mod: R.mod || Date.now() };
             if (R.sd > 0) rec.sortSeed = R.sd;
@@ -5217,16 +5227,20 @@
             sum.playlists++;
             continue;
           }
+          matchedL.add(L);
           const lm = L.mod || 0, rm = R.mod || 0;
           const m = mapIds(R), yt = mapYt(R);
-          if (lm && rm) {
-            if (rm > lm) { // the other device changed it more recently: take its version
+          const mirror = role === 'mirror';
+          if (mirror || (lm && rm)) {
+            if (mirror || rm > lm) { // the other device changed it more recently (or this device copies it exactly): take its version
+              const before = JSON.stringify([L.name, L.songIds, L.sort]);
               L.name = R.n; L.songIds = m.ids; L.addedAt = m.at;
               L.sort = SORTS.some((x) => x.key === R.so) ? R.so : 'manual';
               if (R.sd > 0) L.sortSeed = R.sd; else delete L.sortSeed;
               if (yt) L.youtube = yt; else delete L.youtube;
-              L.mod = rm;
-              dirty.add(L); sum.playlists++;
+              L.mod = rm || L.mod || Date.now();
+              dirty.add(L);
+              if (!mirror || before !== JSON.stringify([L.name, L.songIds, L.sort])) sum.playlists++;
               if (R.cv) wantCov.set(R.u, L.id);
               else { try { await dbRun('covers', 'readwrite', (s) => s.delete(L.id)); } catch { /* ignore */ } }
             }
@@ -5248,10 +5262,24 @@
             if (R.cv && !snap.coverOf.has(L.id)) wantCov.set(R.u, L.id);
           }
         }
+        if (role === 'mirror') { // playlists only this device has do not exist on the device being copied
+          for (const L of pls.slice()) {
+            if (matchedL.has(L)) continue;
+            await dbRun('playlists', 'readwrite', (st) => st.delete(L.id));
+            try { await dbRun('covers', 'readwrite', (st) => st.delete(L.id)); } catch { /* ignore */ }
+            if (queuePlId === L.id) queuePlId = null;
+            if (openPl === L.id) openPl = null;
+            pls = pls.filter((x) => x !== L); dirty.delete(L); sum.playlists++;
+          }
+        }
         for (const p of dirty) await rawPutPlaylist(p);
 
         // 4. tombstones are kept here too, so a third device hears about the deletes as well
-        if (acceptTombs) {
+        if (role === 'mirror') { // the copy also takes over the master's delete records, which clears any wrong ones it had
+          const t = await tombRead();
+          t.songs = Object.assign({}, remT.songs || {}); t.pls = Object.assign({}, remT.pls || {});
+          await tombSave(t);
+        } else if (acceptTombs) {
           const t = await tombRead();
           for (const [k, v] of Object.entries(remT.songs || {})) if (v > (t.songs[k] || 0)) t.songs[k] = v;
           for (const [k, v] of Object.entries(remT.pls || {})) if (!t.pls[k] || v.t > t.pls[k].t) t.pls[k] = v;
@@ -5282,6 +5310,8 @@
           sum.sent = sentCount;
           const bits = [];
           bits.push(sum.added ? 'received ' + plural(sum.added, 'song') : 'no new songs received');
+          if (role === 'mirror') bits.push('this device now matches the other');
+          if (role === 'source') bits.push('the other device now matches this one');
           if (sum.sent) bits.push('sent ' + plural(sum.sent, 'song'));
           if (sum.deleted) bits.push('deleted ' + plural(sum.deleted, 'song'));
           if (sum.playlists) bits.push(plural(sum.playlists, 'playlist') + ' updated');
@@ -5299,7 +5329,28 @@
             rem = o.m;
             for (const s of rem.songs) remSong.set(s.k, s);
             const have = new Set(snap.man.songs.map((s) => s.k));
-            need = rem.songs.filter((s) => !have.has(s.k) && !((snap.tombs.songs[s.k] || 0) > (s.a || 0))).map((s) => s.k);
+            // who is the master? 'pull' = this device copies the other one, 'push' = the other device copies this one, 'merge' = both ways
+            const myDir = (hooks && hooks.dir) || 'merge', theirDir = o.dir || 'merge';
+            if ((myDir !== 'merge' || theirDir !== 'merge') && o.cap !== 2) throw new Error('The other device needs the latest version of the app for this kind of sync. Update it and try again.');
+            const mirrorMe = myDir === 'pull' || theirDir === 'push', sourceMe = myDir === 'push' || theirDir === 'pull';
+            if (mirrorMe && sourceMe) throw new Error('Both devices were set to copy the other one. On one of them choose \"Copy this device to the other\", on the other choose Sync now.');
+            role = mirrorMe ? 'mirror' : sourceMe ? 'source' : 'merge';
+            if (role !== 'merge') {
+              const remKeys = new Set(rem.songs.map((x) => x.k)), remUids = new Set(rem.playlists.map((x) => x.u));
+              const myOnly = snap.man.songs.filter((x) => !remKeys.has(x.k)).length, theirOnly = rem.songs.filter((x) => !have.has(x.k)).length;
+              const myUids = new Set(snap.man.playlists.map((x) => x.u));
+              const plMine = snap.man.playlists.filter((x) => !remUids.has(x.u)).length, plTheirs = rem.playlists.filter((x) => !myUids.has(x.u)).length;
+              slog('role: ' + role + ' (this device has ' + myOnly + ' songs the other lacks, the other has ' + theirOnly + ' this one lacks)');
+              if (myDir === 'pull' && (myOnly || plMine)) {
+                if (!confirm('Make THIS device an exact copy of the other device?\n\n\u2022 ' + plural(theirOnly, 'song') + ' will be copied here\n\u2022 ' + plural(myOnly, 'song') + ' only on this device will be DELETED\n\u2022 ' + plural(plMine, 'playlist') + ' only on this device will be DELETED\n\u2022 Playlists, titles and artists here are replaced by the other device\u2019s\n\nOK to continue, Cancel to stop (nothing is changed).')) throw new Error('Cancelled. Nothing was changed.');
+              } else if (myDir === 'push' && (theirOnly || plTheirs)) {
+                if (!confirm('Make the OTHER device an exact copy of this device?\n\n\u2022 ' + plural(myOnly, 'song') + ' will be sent to it\n\u2022 ' + plural(theirOnly, 'song') + ' only on the other device will be DELETED there\n\u2022 about ' + plural(plTheirs, 'playlist') + ' only on the other device will be DELETED there\n\u2022 Its playlists, titles and artists are replaced by this device\u2019s\n\nOK to continue, Cancel to stop (nothing is changed).')) throw new Error('Cancelled. Nothing was changed.');
+              }
+            }
+            // a master takes nothing; a copy takes everything it lacks (its own delete records are ignored); a both-ways sync respects delete records
+            need = role === 'source' ? [] : role === 'mirror'
+              ? rem.songs.filter((s) => !have.has(s.k)).map((s) => s.k)
+              : rem.songs.filter((s) => !have.has(s.k) && !((snap.tombs.songs[s.k] || 0) > (s.a || 0))).map((s) => s.k);
             needBytes = need.reduce((a, k) => a + keySize(k), 0);
             slog('other device has ' + rem.songs.length + ' songs and ' + rem.playlists.length + ' playlists; this device has ' + snap.man.songs.length + ' songs; receiving ' + need.length + ' songs (' + fmtBig(needBytes) + ')');
             paint(true);
@@ -5371,7 +5422,7 @@
         slog('connected, comparing libraries');
         if (hooks && hooks.onOpen) hooks.onOpen();
         snap = await syncSnapshot();
-        await send({ t: 'hello', v: SYNC_V, m: snap.man });
+        await send({ t: 'hello', v: SYNC_V, m: snap.man, dir: (hooks && hooks.dir) || 'merge', cap: 2 });
       });
       chain = ready;
       ready.catch(fail);
@@ -5475,7 +5526,11 @@
     syncPanel((panel) => {
       syncHead(panel, 'Sync with another device');
       syncNote(panel, 'Keeps songs, playlists, covers, titles and listening stats the same on two devices, from any network. The data passes through the relay program running on your own PC (nothing goes to anyone else’s server) and is not kept there. On the PC, tap Start relay on this PC (set it up once first), then Sync now on both devices and keep both screens on until it finishes. Only what one device lacks is copied, so after the first long sync it takes seconds.');
-      sheetOpt(panel, 'Sync now', () => (syncKey() || relayUrl() ? syncAuto() : openKeyMenu('Create a sync key on one device and enter it on the other (one time only).')));
+      const go = (dir) => (syncKey() || relayUrl() ? syncAuto(false, dir) : openKeyMenu('Create a sync key on one device and enter it on the other (one time only).'));
+      syncNote(panel, 'Sync now merges both devices: each gets what the other has, and deletes are passed on. If one device is wrong (for example it is missing songs, or wants to delete ones you still have), make the other one the master instead: the device that is copied is left untouched, and the device that receives the copy ends up exactly like it. You are told what would be deleted before anything happens.');
+      sheetOpt(panel, 'Sync now (both ways)', () => go('merge'));
+      sheetOpt(panel, 'Copy THIS device to the other device\u2026', () => go('push'));
+      sheetOpt(panel, 'Copy the OTHER device to this device\u2026', () => go('pull'));
       sheetOpt(panel, 'Start relay on this PC', () => startRelayHere());
       sheetOpt(panel, 'Sync key' + (syncKey() ? ' (set)' : ' (not set)') + '\u2026', () => openKeyMenu());
       sheetOpt(panel, 'Set up \u201cStart relay\u201d on this PC\u2026', () => openLauncherMenu());
@@ -5522,6 +5577,7 @@
     ch.addEventListener('close', () => slog('channel closed'));
     try {
       const msg = await syncSession(pc, ch, {
+        dir: s.dir,
         onOpen: () => {
           if (ioBusy || normBusy) throw new Error('Another task is running');
           clearTimeout(s.timer);
@@ -5555,7 +5611,7 @@
     if (!key && !base) { openRelayMenu('Set the relay link first.'); return; }
     if (base && location.protocol === 'https:' && /^ws:/i.test(base) && !/^ws:\/\/(localhost|127\.0\.0\.1|\[::1\])/i.test(base)) { syncReport('This page is on https, so the relay link must start with wss://. Set it again under Sync > Relay link.'); return; }
     const auto = code === AUTO_ROOM;
-    const s = { ch: null, status: '', statusEl: null, open: false, wake: null, timer: null, code, relayOk: false, since: Date.now(), auto, busy: false, quiet: !!opts.quiet, starting: !!opts.starting, phase: '' };
+    const s = { ch: null, status: '', statusEl: null, open: false, wake: null, timer: null, dir: opts.dir || 'merge', code, relayOk: false, since: Date.now(), auto, busy: false, quiet: !!opts.quiet, starting: !!opts.starting, phase: '' };
     syncSess = s;
     slog('sync started (' + (opts.quiet ? 'automatic' : hosting ? 'start' : 'join') + ', ' + (key ? 'sync key' : 'relay ' + base.replace(/^wss?:\/\//, '').split('/')[0]) + ')');
     const onWait = () => { s.relayOk = true; s.busy = false; s.retry = 0; slog('connected to the relay, waiting for the other device'); setStatus(s, waitText(s)); };
@@ -5575,14 +5631,14 @@
   }
 
   // one tap on each device: both join the same fixed room on the relay and the sync starts by itself, no code to read out or type
-  function syncAuto(starting) {
+  function syncAuto(starting, dir) {
     const key = syncKey();
     syncOpen(AUTO_ROOM, false, (panel, s) => {
       syncHead(panel, 'Syncing\u2026');
       syncNote(panel, 'Open OXLSP on your other device (with auto-sync on it finds this one by itself), or tap Sync now there. The sync starts as soon as both are connected. Keep this screen open.');
       s.statusEl = syncNote(panel, s.status);
       syncBtn(panel, 'Stop sync', () => syncStop('Sync stopped'));
-    }, { key, starting: !!starting });
+    }, { key, starting: !!starting, dir: dir || 'merge' });
   }
 
   // ----- starting the relay from inside the app -----
