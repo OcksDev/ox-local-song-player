@@ -730,6 +730,7 @@
   .hcard .hdice { flex: none; align-self: center; width: 44px; height: 44px; margin-right: 10px; border: 0; border-radius: 50%; background: rgba(var(--accent-rgb), .18); color: var(--accent); display: grid; place-items: center; }
   .hcard .hdice svg { width: 28px; height: 28px; }
   .hcard .hdice:active { transform: scale(.93); }
+  @keyframes diceSpin { from { transform: rotate(0deg); } to { transform: rotate(720deg); } }
   .hcard .hdice + .hplay { margin-left: 0; }
   /* Random button under a playlist's cover art */
   .randbtn { display: grid; place-items: center; width: 52px; height: 52px; margin: 0 auto 6px; padding: 0; border: 0; border-radius: 50%; background: var(--panel); color: var(--accent); }
@@ -936,9 +937,39 @@
   let recentPls = [];
   try { const a = JSON.parse(localStorage.getItem('oxlsp-recent-playlists') || '[]'); if (Array.isArray(a)) recentPls = a.filter((x) => Number.isFinite(x)); } catch { /* ignore */ }
   if (lastPlayedPl !== null && !recentPls.includes(lastPlayedPl)) recentPls.unshift(lastPlayedPl);
+  let recentAt = {}; // playlist id -> when it was last played (ms), so two devices can order their recent playlists
+  try { const o = JSON.parse(localStorage.getItem('oxlsp-recent-times') || '{}'); if (o && typeof o === 'object') recentAt = o; } catch { /* ignore */ }
+  function saveRecentPls() {
+    try {
+      localStorage.setItem('oxlsp-recent-playlists', JSON.stringify(recentPls));
+      localStorage.setItem('oxlsp-recent-times', JSON.stringify(recentAt));
+      if (recentPls.length) localStorage.setItem('oxlsp-last-played-playlist', String(recentPls[0]));
+    } catch { /* ignore */ }
+  }
   function noteRecentPl(id) {
     recentPls = [id, ...recentPls.filter((x) => x !== id)].slice(0, 10);
-    try { localStorage.setItem('oxlsp-recent-playlists', JSON.stringify(recentPls)); } catch { /* ignore */ }
+    recentAt[id] = Date.now();
+    for (const k of Object.keys(recentAt)) if (!recentPls.includes(Number(k))) delete recentAt[k];
+    saveRecentPls();
+  }
+  // Sync: combine this device's recent playlists with the other device's list of [playlist uid, time] pairs
+  function mergeRecentPls(remote) {
+    if (!Array.isArray(remote) || !remote.length) return;
+    const byUid = new Map(playlists.filter((p) => p.uid).map((p) => [p.uid, p.id]));
+    const times = new Map(); // uid -> time
+    const uidOf = new Map(playlists.map((p) => [p.id, p.uid]));
+    recentPls.forEach((id) => { const u = uidOf.get(id); if (u) times.set(u, recentAt[id] || 0); });
+    for (const e of remote) {
+      if (!Array.isArray(e) || typeof e[0] !== 'string') continue;
+      const t = Number(e[1]) || 0;
+      if (!times.has(e[0]) || t > times.get(e[0])) times.set(e[0], t);
+    }
+    const merged = [...times.entries()].filter(([u]) => byUid.has(u)).sort((a, b) => b[1] - a[1]).slice(0, 10);
+    recentPls = merged.map(([u]) => byUid.get(u));
+    recentAt = {};
+    merged.forEach(([u, t]) => { recentAt[byUid.get(u)] = t; });
+    if (recentPls.length) lastPlayedPl = recentPls[0];
+    saveRecentPls();
   }
   let openArtist = null;   // artist key while one artist's songs are open inside the Artists page
   const onGroupSongs = () => tab === 'artists' && openArtist !== null; // one artist's songs, inside Home
@@ -2553,7 +2584,8 @@
       rb.className = 'randbtn';
       rb.setAttribute('aria-label', 'Random: play a random song from ' + pl.name + ' with shuffle on');
       rb.innerHTML = diceSvg();
-      rb.addEventListener('click', () => playRandom(pl));
+      rb.addEventListener('click', () => { spinDice(rb); playRandom(pl); });
+      resumeDiceSpin(rb);
       head.appendChild(rb);
     }
     const sortRow = document.createElement('div');
@@ -2614,6 +2646,22 @@
   };
   // a tilted die: rounded outline with five pips
   const diceSvg = (cls) => '<svg' + (cls ? ' class="' + cls + '"' : '') + ' viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(-12 12 12)"><rect x="3.8" y="3.8" width="16.4" height="16.4" rx="4.2" fill="none" stroke="currentColor" stroke-width="1.9"/><circle cx="8.6" cy="8.6" r="1.55" fill="currentColor"/><circle cx="15.4" cy="8.6" r="1.55" fill="currentColor"/><circle cx="12" cy="12" r="1.55" fill="currentColor"/><circle cx="8.6" cy="15.4" r="1.55" fill="currentColor"/><circle cx="15.4" cy="15.4" r="1.55" fill="currentColor"/></g></svg>';
+  // the die spins when pressed; if the screen redraws mid-spin, the new die carries on from where the old one was
+  const DICE_MS = 800;
+  let diceSpinAt = 0;
+  function spinDice(el) {
+    const sv = el && el.querySelector && el.querySelector('svg');
+    if (!sv) return;
+    diceSpinAt = Date.now();
+    sv.style.animation = 'none';
+    void sv.getBoundingClientRect();
+    sv.style.animation = 'diceSpin ' + DICE_MS + 'ms cubic-bezier(.25,.8,.3,1) 1';
+  }
+  function resumeDiceSpin(el) {
+    const el2 = Date.now() - diceSpinAt;
+    const sv = el.querySelector('svg');
+    if (sv && el2 < DICE_MS) sv.style.animation = 'diceSpin ' + DICE_MS + 'ms cubic-bezier(.25,.8,.3,1) -' + el2 + 'ms 1';
+  }
   const homeSvg = (path, cls) => '<svg' + (cls ? ' class="' + cls + '"' : '') + ' viewBox="0 0 24 24" aria-hidden="true"><path d="' + path + '"/></svg>';
   function mkHomeCard(iconPath, title, sub, onOpen, onPlay, playLabel, cover, onRandom) {
     const card = document.createElement('div');
@@ -2644,7 +2692,8 @@
       db.className = 'hdice';
       db.setAttribute('aria-label', 'Play a random song from ' + title);
       db.innerHTML = diceSvg();
-      db.addEventListener('click', (e) => { e.stopPropagation(); onRandom(); });
+      db.addEventListener('click', (e) => { e.stopPropagation(); spinDice(db); onRandom(); });
+      resumeDiceSpin(db);
       card.appendChild(db);
     }
     if (onPlay) {
@@ -5393,6 +5442,10 @@
       if (mem) mem.uid = p.uid;
     }
     const man = { songs: [], playlists: [], tombs: { songs: tombs.songs, pls: tombs.pls }, profile: { n: profileName || '', pic: profilePic ? 1 : 0 } };
+    { // the playlists played most recently on this device (by their hidden ids) so the other device can show them too
+      const uidOfId = new Map(pls.map((p) => [p.id, p.uid]));
+      man.recent = recentPls.filter((id) => uidOfId.get(id)).map((id) => [uidOfId.get(id), recentAt[id] || 0]);
+    }
     for (const [k, s] of keyToRec) {
       const m = metaById.get(s.id) || {};
       const st = stats.get(s.id);
@@ -5685,6 +5738,7 @@
       const wrapUp = async () => {
         ioProg('Syncing: finishing', 0.99);
         await loadAll();
+        try { mergeRecentPls(rem && rem.recent); if (tab === 'home') render(); } catch { /* ignore */ }
         finished = true;
         await send({ t: 'done' });
         checkEnd();
@@ -7423,11 +7477,13 @@
   }
 
   // Random: turn shuffle on (if it is off) and start a random song from this playlist
+  let holdScroll = false; // true while Random starts a song: the list must not jump to it
   function playRandom(pl) {
     const ids = plIds(pl);
     if (!ids.length) { toast('Add some songs to this playlist first'); return; }
     if (!shuffle) { shuffleMode = 1; shuffle = true; paintToggles(); }
-    startQueue(ids, pl.name, pl.id, ids[Math.floor(Math.random() * ids.length)]);
+    holdScroll = true;
+    try { startQueue(ids, pl.name, pl.id, ids[Math.floor(Math.random() * ids.length)]); } finally { holdScroll = false; }
   }
 
   // ---------- play queue ----------
@@ -7917,7 +7973,7 @@
     if (!wasIdle && shownId !== null && shownId !== id) animateSongChange(oldTitle, dir);
     shownId = id;
     const cur = $('#list .current');
-    if (cur) cur.scrollIntoView({ block: 'nearest' });
+    if (cur && !holdScroll) cur.scrollIntoView({ block: 'nearest' });
   }
 
   function togglePlay() {
