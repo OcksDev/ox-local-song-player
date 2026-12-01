@@ -75,6 +75,7 @@
     align-items: center;
     justify-content: space-between;
     padding: calc(env(safe-area-inset-top, 0px) + 14px) 18px 12px;
+    min-height: calc(env(safe-area-inset-top, 0px) + 68px); /* 14 + 42 (search bar) + 12: the same on every page */
   }
   .add-btn {
     background: var(--accent);
@@ -690,8 +691,8 @@
   #list > li.plrow, #list > li[data-sid], #fList > li { content-visibility: auto; contain-intrinsic-size: auto 56px; }
   #list.reordering > li:not(.dragging), #fList.reordering > li:not(.dragging) { transition: transform .15s ease !important; }
   /* Home page: a title in the header and three big buttons (your last played playlist, Songs, Artists) */
-  .hometitle { display: none; flex: 1; min-width: 0; padding-left: 4px; font-size: 28px; font-weight: 800; letter-spacing: -.02em; }
-  body.onhome .hometitle { display: block; }
+  .hometitle { display: none; flex: 1; min-width: 0; height: 42px; align-items: center; padding-left: 4px; font-size: 28px; font-weight: 800; letter-spacing: -.02em; } /* as tall as the search bar, so the header never changes height */
+  body.onhome .hometitle { display: flex; }
   .homepage { display: flex; flex-direction: column; gap: 12px; padding: 8px 2px; }
   .hcard { display: flex; align-items: stretch; min-height: 112px; background: var(--panel); border-radius: 22px; overflow: hidden; }
   .hcard .hmain { flex: 1; min-width: 0; display: flex; align-items: center; gap: 16px; padding: 18px; background: none; border: 0; color: inherit; font: inherit; text-align: left; }
