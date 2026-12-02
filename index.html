@@ -10229,8 +10229,9 @@
   const aprTop = () => { const hd = document.querySelector('header'); return hd ? Math.max(0, (parseFloat(getComputedStyle(hd).paddingTop) || 14) - 14) : 0; }; // notch / status bar
   const aprExt = (a) => { const c = Math.abs(Math.cos(a.a)), s = Math.abs(Math.sin(a.a)); return [c * a.hw + s * a.hh, s * a.hw + c * a.hh]; }; // half size of the tilted box
   const aprPaint = (a) => { a.el.style.transform = 'translate(' + (a.x - a.hw).toFixed(1) + 'px, ' + (a.y - a.hh).toFixed(1) + 'px) rotate(' + a.a.toFixed(4) + 'rad)'; };
-  function aprStep(a, dt) {
-    const W = window.innerWidth, floor = footTop(window.innerHeight), top = a.top;
+  // floor = where the top of the player bar is during this step; fr = how many px it came UP during this step (0 when still or going down)
+  function aprStep(a, dt, floor, fr) {
+    const W = window.innerWidth, top = a.top;
     if (a.drag) {
       a.vx = 0; a.vy = 0; a.w = 0;
       a.a += (Math.max(-0.6, Math.min(0.6, a.dvx * 0.0006)) - a.a) * Math.min(1, 12 * dt); // it swings a little as you drag it
@@ -10240,8 +10241,16 @@
       a.x += a.vx * dt; a.y += a.vy * dt; a.a += a.w * dt;
     }
     const [ex, ey] = aprExt(a);
-    let onFloor = false;
-    if (a.y + ey >= floor) {
+    let onFloor = false, skipFloor = false;
+    if (!a.drag && fr > 0.05 && a.y + ey > floor) {          // the player bar rose into the title (a song started from nothing): it rides up and gets thrown
+      const pen = a.y + ey - floor, kick = Math.min(1300, fr / dt * 1.55);
+      if (!a.launch) a.w += rand(-3, 3);
+      a.launch = true; a.asleep = false;
+      if (-a.vy < kick) a.vy = -kick;
+      a.y -= Math.min(pen, fr, 2000 * dt);                   // follows the bar, but never faster than 2000 px/s: a sudden jump is a kick, not a teleport
+    }
+    if (a.launch) { if (!a.drag && a.y + ey > floor + 1 && a.vy < 0) skipFloor = true; else a.launch = false; } // still inside the bar and flying out of it
+    if (!skipFloor && a.y + ey >= floor) {
       a.y = floor - ey; onFloor = true;
       if (a.vy > 0) {
         const imp = a.vy;
@@ -10267,12 +10276,15 @@
     const dt = Math.min(0.033, (now - a.last) / 1000);
     a.last = now; a.frame++;
     if (a.frame % 30 === 0) a.top = aprTop();
-    if (a.asleep) {                                          // resting: only look now and then whether the floor or the window moved
-      if (a.frame % 15 === 0) { const [ex, ey] = aprExt(a); if (Math.abs(a.y + ey - footTop(window.innerHeight)) > 1 || a.x + ex > window.innerWidth + 1) a.asleep = false; }
-      if (a.asleep) return;
+    const floor = footTop(window.innerHeight), prev = a.floor === null ? floor : a.floor;
+    a.floor = floor;
+    if (a.asleep) {                                          // resting: still looks at the floor EVERY frame, so a rising player bar wakes it at once
+      const [ex, ey] = aprExt(a);
+      if (Math.abs(a.y + ey - floor) > 1 || a.x + ex > window.innerWidth + 1) a.asleep = false; else return;
     }
     const n = Math.max(1, Math.ceil(dt / 0.008));            // small steps, so a fast fling cannot skip through a wall
-    for (let i = 0; i < n; i++) aprStep(a, dt / n);
+    let pf = prev;
+    for (let i = 0; i < n; i++) { const fl = prev + (floor - prev) * (i + 1) / n; aprStep(a, dt / n, fl, pf - fl); pf = fl; } // the bar moves a little each step
     aprPaint(a);
   }
   function aprDown(a, e) {
@@ -10316,16 +10328,16 @@
     const el = document.createElement('div');
     el.className = 'aprphys'; el.textContent = 'OXSLP'; el.setAttribute('aria-hidden', 'true');
     document.body.appendChild(el);
-    const a = { el, x: 0, y: 0, vx: 0, vy: 0, a: 0, w: 0, hw: el.offsetWidth / 2, hh: el.offsetHeight / 2, drag: null, dvx: 0, asleep: false, raf: 0, last: performance.now(), frame: 0, top: aprTop() };
+    const a = { el, x: 0, y: 0, vx: 0, vy: 0, a: 0, w: 0, hw: el.offsetWidth / 2, hh: el.offsetHeight / 2, drag: null, dvx: 0, asleep: false, raf: 0, last: performance.now(), frame: 0, top: aprTop(), floor: null, launch: false };
     el.addEventListener('pointerdown', (e) => aprDown(a, e));
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     a.raf = requestAnimationFrame(aprLoop);
     return a;
   }
-  // knock the title off the home screen (or, if it is already loose, drop it again from there)
+  // knock the title off the home screen (only once: after that it is loose until the theme changes)
   function aprRelease(brand) {
     const b = brand.querySelector('b');
-    if (!b) return;
+    if (!b || apr) return;
     const r = b.getBoundingClientRect();
     if (!apr) apr = aprMake();
     const a = apr;
@@ -10347,7 +10359,7 @@
   }
   function titleTap(brand) {
     const t = activeTheme;
-    if (t && t.id === 'aprilfools') { if (!reduceMotion()) aprRelease(brand); return; }
+    if (t && t.id === 'aprilfools') { if (!apr && !reduceMotion()) aprRelease(brand); return; } // once it is loose, tapping the empty spot does nothing
     if (!t || reduceMotion()) return;
     const b = brand.querySelector('b'), host = brand.querySelector('.hbfx');
     if (!b || !host) return;
