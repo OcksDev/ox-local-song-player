@@ -6440,14 +6440,68 @@
 
       // ----- progress -----
       let need = [], needBytes = 0, recvBytes = 0, got = 0, serveCount = 0, serveBytes = 0, sentBytes = 0, sentCount = 0, lastPaint = 0;
+      // One bar for the whole sync, sized by the work that is really there. The time each part will take is estimated:
+      //  - moving songs: their bytes at the speed measured in earlier syncs
+      //  - applying the changes: counted items (deletes, songs whose title/stats differ, playlists, covers) at the item speed measured earlier
+      // Both speeds are re-measured after every sync (saved on this device), so the bar gets more accurate over time. It never moves backwards.
+      const RATES_KEY = 'oxlsp-sync-rates';
+      const rates = { bps: 1500000, us: 0.003 }; // defaults until a sync has been measured: bytes per second, seconds per work unit
+      try { const r = JSON.parse(localStorage.getItem(RATES_KEY) || 'null'); if (r && r.bps > 0 && r.us > 0) { rates.bps = r.bps; rates.us = r.us; } } catch { /* defaults */ }
+      const saveRate = (key, sample, lo, hi) => {
+        if (!(sample > 0) || !isFinite(sample)) return;
+        rates[key] = Math.max(lo, Math.min(hi, (rates[key] + sample) / 2));
+        try { localStorage.setItem(RATES_KEY, JSON.stringify({ bps: rates.bps, us: rates.us })); } catch { /* ignore */ }
+      };
+      const STAGES = ['del', 'meta', 'pls', 'misc', 'cov', 'fin'];
+      const est = { del: 0, meta: 0, pls: 0, misc: 0, cov: 0, fin: 0 }; // work units still to do per stage
+      const stg = { del: 0, meta: 0, pls: 0, misc: 0, cov: 0, fin: 0 }; // how far each stage is, 0..1
+      let stageLabel = 'comparing libraries', shownFrac = 0, wantSeen = false, xferT0 = 0, xferSampled = false, applyT0 = 0;
       const paint = (force) => {
         const now = Date.now();
         if (!force && now - lastPaint < 150) return;
         lastPaint = now;
         const total = needBytes + serveBytes, done = recvBytes + sentBytes, parts = [];
-        if (need.length) parts.push('receiving ' + Math.min(got + 1, need.length) + ' of ' + need.length);
-        if (serveCount) parts.push('sending ' + Math.min(sentCount + 1, serveCount) + ' of ' + serveCount);
-        ioProg('Syncing: ' + (parts.join(', ') || 'working') + (total ? ' (' + fmtBig(done) + ' of ' + fmtBig(total) + ')' : ''), total ? Math.min(0.96, done / total) : 0.5);
+        if (need.length && got < need.length) parts.push('receiving ' + Math.min(got + 1, need.length) + ' of ' + need.length);
+        if (serveCount && sentCount < serveCount) parts.push('sending ' + Math.min(sentCount + 1, serveCount) + ' of ' + serveCount);
+        if (!xferSampled && total && xferT0 && done >= total) { // all song bytes moved: measure how fast that was
+          xferSampled = true;
+          const secs = (now - xferT0) / 1000;
+          if (secs >= 1 && total >= 262144) saveRate('bps', total / secs, 50000, 200000000);
+        }
+        const sf = total ? Math.min(1, done / total) : 0;
+        let T = total / rates.bps, D = T * sf;
+        for (const k of STAGES) { const w = est[k] * rates.us; T += w; D += w * stg[k]; }
+        shownFrac = Math.max(shownFrac, Math.min(0.995, T > 0 ? D / T : 0));
+        const label = parts.length ? parts.join(', ') + (total ? ' (' + fmtBig(done) + ' of ' + fmtBig(total) + ')' : '') : stageLabel;
+        ioProg('Syncing: ' + label, shownFrac);
+      };
+      // one step of applying the changes: stage 'k' is i of n items done (earlier stages count as finished)
+      const applyStep = (k, i, n, label) => {
+        for (const x of STAGES) { if (x === k) break; stg[x] = 1; }
+        stg[k] = n ? Math.min(1, i / n) : 0;
+        stageLabel = label + (n > 1 ? ' (' + Math.min(i + 1, n) + ' of ' + n + ')' : '');
+        paint(i === 0);
+      };
+      // how much of each kind of work there is, from what the other device told us (relative costs of one item: delete 5, playlist 10, cover 30)
+      const planWork = () => {
+        const remT = rem.tombs || { songs: {}, pls: {} };
+        const remKeys = new Set(rem.songs.map((x) => x.k));
+        let del = 0;
+        for (const [k, r] of snap.keyToRec) {
+          if (role === 'mirror' ? !remKeys.has(k) : (remT.songs[k] > (r.added || 0) && !remKeys.has(k))) del++;
+        }
+        const sig = (e) => { const t = e.st; return [e.mt || 0, e.t || '', e.r || '', t ? [t.p, t.s, t.l, t.f, t.d, t.tm, t.rs || 0, t.h ? t.h.length : 0, t.sh ? t.sh.length : 0].join(',') : ''].join('|'); };
+        const mine = new Map(snap.man.songs.map((e) => [e.k, sig(e)]));
+        let changed = 0, same = 0;
+        for (const e of rem.songs) { if (mine.get(e.k) === sig(e)) same++; else changed++; }
+        const covs = rem.playlists.filter((x) => x.cv).length + ((rem.profile && rem.profile.pic) ? 1 : 0);
+        const apply = role !== 'source';
+        est.del = apply ? del * 5 : 0;
+        est.meta = apply ? changed + same * 0.03 : 0;
+        est.pls = apply ? rem.playlists.length * 10 : 0;
+        est.misc = apply ? 5 : 0;
+        est.cov = apply ? covs * 30 : 0;
+        est.fin = (snap.localSongCount + need.length) * 0.3 + 30; // reloading the library
       };
 
       // ----- sending songs the other side asked for -----
@@ -6478,7 +6532,7 @@
 
       // ----- receiving songs -----
       const sum = { added: 0, replaced: 0, sent: 0, deleted: 0, failed: 0, playlists: 0, covers: 0 };
-      let cur = null, skipped = 0, phase2Started = false, finished = false, peerDone = false, covWait = null;
+      let cur = null, skipped = 0, phase2Started = false, finished = false, peerDone = false, covWait = null, covTotal = 0, covGot = 0;
       const remSong = new Map();
       const keyToId = new Map();
       const commit = async (c) => {
@@ -6499,7 +6553,7 @@
         await maybePhase2();
       };
       const maybePhase2 = async () => {
-        if (phase2Started || got + skipped < need.length) return;
+        if (phase2Started || !wantSeen || got + skipped < need.length) return;
         phase2Started = true;
         await phase2();
       };
@@ -6507,7 +6561,8 @@
       // ----- once all songs are here: apply deletes, titles, stats, playlists, covers -----
       const phase2 = async () => {
         slog('all songs received, applying changes (' + role + ')');
-        ioProg('Syncing: updating your library', 0.97);
+        applyT0 = Date.now();
+        applyStep('del', 0, 0, 'checking for deleted songs');
         if (role === 'source') { await wrapUp(); return; } // this device is the master: it takes nothing from the other one
         const fresh = await dbRun('songs', 'readonly', (s) => s.getAll());
         const keyToIds = new Map();
@@ -6553,7 +6608,9 @@
             const set = new Set(list.map((s) => s.id));
             const nOld = list.filter((x) => repOld.has(songKey(x))).length;
             stopPlaybackOf(set);
+            let di = 0;
             for (const id of set) {
+              est.del = set.size * 5; applyStep('del', di++, set.size, 'removing deleted songs');
               await dbRun('songs', 'readwrite', (st) => st.delete(id));
               try { await dbRun('meta', 'readwrite', (st) => st.delete(id)); } catch { /* ignore */ }
               try { await dbRun('stats', 'readwrite', (st) => st.delete(id)); } catch { /* ignore */ }
@@ -6570,7 +6627,10 @@
         // 2. titles, artists and listening stats
         const metas = await dbRun('meta', 'readonly', (s) => s.getAll());
         const metaById = new Map(metas.map((m) => [m.id, m]));
+        let mi = 0;
         for (const s of rem.songs) {
+          applyStep('meta', mi, rem.songs.length, 'updating titles and stats');
+          if (++mi % 150 === 0) await new Promise((r) => setTimeout(r, 0)); // lets the bar repaint
           const id = (keyToIds.get(s.k) || [])[0];
           if (id == null) continue;
           if (!keyToId.has(s.k)) { // songs that were just copied already got their title; the rest are compared
@@ -6591,6 +6651,7 @@
         }
 
         // 3. playlists the other device deleted, then the playlists themselves
+        applyStep('pls', 0, 0, 'updating playlists');
         let pls = await dbRun('playlists', 'readonly', (s) => s.getAll());
         const dirty = new Set();
         for (const r of repl) { // the edited copy takes the old copy's place in every playlist
@@ -6626,7 +6687,10 @@
         const mapSp = (R) => cleanSp(R.sp, (k) => idsOf(k));
         const wantCov = new Map(); // uid -> local playlist id
         const matchedL = new Set(); // local playlists that the other device also has (the rest go when this device mirrors it)
+        let pi2 = 0;
         for (const R of rem.playlists) {
+          applyStep('pls', pi2++, rem.playlists.length, 'updating playlists');
+          if (pi2 % 20 === 0) await new Promise((r) => setTimeout(r, 0));
           let L = pls.find((p) => p.uid === R.u);
           if (!L) { // not known by this id: a playlist with the same YouTube link or name is the same one, so both sides settle on the smaller id
             L = pls.find((p) => !remUids.has(p.uid) && ((R.yt && p.youtube && p.youtube.id === R.yt.id) || p.name === R.n));
@@ -6699,8 +6763,9 @@
             pls = pls.filter((x) => x !== L); dirty.delete(L); sum.playlists++;
           }
         }
-        for (const p of dirty) await rawPutPlaylist(p);
+        { let wi = 0; for (const p of dirty) { applyStep('pls', wi++, dirty.size, 'saving playlists'); await rawPutPlaylist(p); } }
 
+        applyStep('misc', 0, 0, 'saving delete records and profile');
         // 4. tombstones are kept here too, so a third device hears about the deletes as well
         if (role === 'mirror') { // the copy also takes over the master's delete records, which clears any wrong ones it had
           const t = await tombRead();
@@ -6733,12 +6798,19 @@
         else if (!rp.pic && profilePic && picNewer) { try { await saveProfilePic('', rpt); } catch { /* ignore */ } } // the picture was removed on the other device
         if (wantCov.size || wantPic) {
           covWait = { map: wantCov, pic: wantPic, picAt: rpt };
+          covTotal = wantCov.size + (wantPic ? 1 : 0); covGot = 0;
+          est.cov = covTotal * 30; applyStep('cov', 0, covTotal, 'getting cover pictures');
           await send({ t: 'wantcov', u: [...wantCov.keys()], pic: wantPic });
         } else await wrapUp();
       };
       const wrapUp = async () => {
-        ioProg('Syncing: finishing', 0.99);
+        applyStep('fin', 0, 0, 'loading the updated library');
         await loadAll();
+        stg.fin = 1; stageLabel = peerDone ? 'finishing' : 'waiting for the other device to finish'; paint(true);
+        if (applyT0) { // measure how long one unit of this work took, for the next sync's estimate
+          const units = est.del + est.meta + est.pls + est.misc + est.cov + est.fin, secs = (Date.now() - applyT0) / 1000;
+          if (units >= 20 && secs >= 0.5) saveRate('us', secs / units, 0.0002, 0.2);
+        }
         try { mergeRecentPls(rem && rem.recent); if (tab === 'home') render(); } catch { /* ignore */ }
         finished = true;
         await send({ t: 'done' });
@@ -6797,6 +6869,8 @@
               : rem.songs.filter((s) => !have.has(s.k) && !((snap.tombs.songs[s.k] || 0) > (s.a || 0))).map((s) => s.k);
             needBytes = need.reduce((a, k) => a + keySize(k), 0);
             slog('other device has ' + rem.songs.length + ' songs and ' + rem.playlists.length + ' playlists; this device has ' + snap.man.songs.length + ' songs; receiving ' + need.length + ' songs (' + fmtBig(needBytes) + ')');
+            stageLabel = 'comparing changes';
+            try { planWork(); } catch { /* the bar just stays rough */ }
             paint(true);
             await send({ t: 'want', keys: need });
             if (!need.length) await maybePhase2();
@@ -6806,7 +6880,12 @@
             slog('other device asked for ' + o.keys.length + ' songs');
             serveCount = o.keys.length;
             serveBytes = o.keys.reduce((a, k) => a + keySize(k), 0);
+            wantSeen = true;
+            xferT0 = Date.now();
+            stageLabel = need.length || serveCount ? 'moving songs' : 'comparing changes';
+            paint(true);
             serve(o.keys).catch(fail); // runs on its own: it waits for confirmations that arrive through this same queue
+            maybePhase2().catch(fail); // a device with nothing to receive starts applying now (on its own, so the acks for the songs it sends are still handled)
             break;
           }
           case 'file': cur = { k: o.k, size: o.size, type: o.type, parts: [], got: 0 }; if (!o.size) { const c = cur; cur = null; await commit(c); } break;
@@ -6827,10 +6906,12 @@
               await dbRun('covers', 'readwrite', (s) => s.put({ id, dataUrl: o.du, t: Date.now() }));
               sum.covers++;
             }
+            applyStep('cov', ++covGot, covTotal, 'getting cover pictures');
             break;
           }
           case 'pic':
             if (covWait && covWait.pic && typeof o.du === 'string' && o.du.startsWith('data:image/') && (await imageWorks(o.du))) await saveProfilePic(o.du, covWait.picAt);
+            applyStep('cov', ++covGot, covTotal, 'getting cover pictures');
             break;
           case 'covend': covWait = null; await wrapUp(); break;
           case 'done': peerDone = true; checkEnd(); break;
