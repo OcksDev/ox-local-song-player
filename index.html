@@ -2912,6 +2912,7 @@
     if (pl.youtube && !selMode) sortRow.appendChild(mkYtRefreshBtn(pl)); // left of Sort
     if (pl.spotify && !selMode) sortRow.appendChild(mkSpRefreshBtn(pl)); // left of Sort
     if (pl.youtube && !selMode && ytMissing(pl).length) sortRow.appendChild(mkYtDownloadAllBtn(pl)); // only while some songs are YouTube-only
+    if (pl.spotify && !selMode && spMissing(pl).length) sortRow.appendChild(mkSpDownloadAllBtn(pl)); // only while some songs are Spotify-only
     sortRow.appendChild(sb);
     if (plSort(pl) === 'random') sortRow.appendChild(mkReshuffleBtn(() => reshufflePlaylist(pl)));
     if (!selMode && ids.length) sortRow.appendChild(mkSelectBtn());
@@ -7588,7 +7589,9 @@
     art.addEventListener('click', open);
     const sb = mkBtn('act more ytopen', '', 'Search YouTube for ' + t.title, () => window.open('https://www.youtube.com/results?search_query=' + encodeURIComponent((t.artist + ' ' + t.title).trim()), '_blank', 'noopener'));
     sb.innerHTML = SEARCH_ICON;
-    li.append(art, pick, sb);
+    const db = mkBtn('act more ytopen', '', 'Download ' + t.title, () => downloadSpTracks(pl, [t]));
+    db.innerHTML = DL_ICON;
+    li.append(art, pick, sb, db);
     return li;
   }
   async function newSpotifyPlaylist() {
@@ -8255,6 +8258,38 @@
     inboxReconnect().then(() => inboxKick());
   }
 
+  // Spotify songs that are not in the library go to the same downloader as links (oxytdl://download?mp3=1&urls=<track link>,<track link>...).
+  // The downloader resolves the Spotify links itself. A long list is split over several oxytdl:// links (150 songs each, sent a moment
+  // apart) so no single link gets too long for Windows to pass on. The files come back through the same OXLSP-Inbox folder; each
+  // is matched to its song by title + artist (the same way as YouTube downloads) and lands in the playlist it was asked from.
+  async function downloadSpTracks(pl, tracks) {
+    const list = [], seen = new Set();
+    for (const t of tracks || []) {
+      if (t && typeof t.id === 'string' && /^[A-Za-z0-9]{10,40}$/.test(t.id) && !seen.has(t.id)) { seen.add(t.id); list.push(t); }
+    }
+    if (!list.length) { toast('Nothing to download'); return; }
+    if (!/Windows/i.test(navigator.userAgent)) { toast('Downloading only works on the Windows PC that has the downloader'); return; }
+    if (window.showDirectoryPicker && !(await inboxGet())) { await inboxPick(); return; }
+    // remember which playlist each song was asked for, so it lands there once it arrives (the title and artist are what it is matched by)
+    const keys = new Set(list.map((t) => 'sp:' + t.id));
+    const pend = pendingRead().filter((p) => !keys.has(p.id));
+    list.forEach((t) => pend.push({ id: 'sp:' + t.id, title: t.title || '', channel: t.artist || '', pl: pl ? pl.id : null, t: Date.now() }));
+    pendingWrite(pend);
+    const CHUNK = 150;
+    for (let i = 0; i < list.length; i += CHUNK) {
+      const a = document.createElement('a');
+      a.href = 'oxytdl://download?mp3=1&urls=' + list.slice(i, i + CHUNK).map((t) => 'https://open.spotify.com/track/' + t.id).join(',');
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      if (i + CHUNK < list.length) await new Promise((r) => setTimeout(r, 1500));
+    }
+    toast('Sent ' + plural(list.length, 'song') + ' to the downloader');
+    inboxPollUntil = Date.now() + 20 * 60 * 1000;
+    inboxReconnect().then(() => inboxKick());
+  }
+
   // ----- automatic import of the downloaded songs -----
   // The app is given the OXLSP-Inbox folder once (File System Access API, Chrome or Edge) and then watches it:
   // each finished mp3 is stored in the library, added to the playlist it was requested from, and deleted from the
@@ -8400,6 +8435,16 @@
     b.setAttribute('aria-label', 'Download all ' + n + ' songs that are only on YouTube');
     b.innerHTML = DL_ICON;
     b.addEventListener('click', () => downloadYtVideos(pl, ytMissing(pl)));
+    return b;
+  }
+  function mkSpDownloadAllBtn(pl) {
+    const n = spMissing(pl).length;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'sortbtn reshuf ytdl';
+    b.setAttribute('aria-label', 'Download all ' + n + ' songs that are only on Spotify');
+    b.innerHTML = DL_ICON;
+    b.addEventListener('click', () => downloadSpTracks(pl, spMissing(pl)));
     return b;
   }
   function mkYtRefreshBtn(pl) {
