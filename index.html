@@ -1862,6 +1862,7 @@
     sheetOpt(panel, 'Add to end of queue', () => { closeSheet(); addManyToQueue(ids, 'end'); exitSelect(); });
     sheetOpt(panel, 'Add to playlist\u2026', () => { closeSheet(); afterSheet(() => openAddManySheet(ids)); });
     if (pl) sheetOpt(panel, 'Remove from this playlist', () => { closeSheet(); removeManyFromPlaylist(pl, ids); }, true);
+    sheetOpt(panel, 'Export as MP3', () => { closeSheet(); exportManyMp3(ids); });
     sheetOpt(panel, 'Reset stats', () => { closeSheet(); afterSheet(async () => { await resetStats(ids); exitSelect(); }); }, true);
     sheetOpt(panel, 'Delete from library', () => { closeSheet(); afterSheet(() => deleteManySongs(ids)); }, true);
     sheetCancel(panel, 'Cancel');
@@ -10365,6 +10366,52 @@
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 120000);
     toast('Exported ' + file.name);
+  }
+
+  // Several songs at once (multi-select). Non-MP3 songs are skipped. Files are built right away so the share sheet still counts the tap as fresh.
+  async function exportManyMp3(ids) {
+    const files = [], used = new Set();
+    let skipped = 0;
+    for (const id of ids) {
+      const s = songById(id);
+      if (!s || !s.blob) { skipped++; continue; }
+      if (!(/\.mp3$/i.test(s.name) || /mpeg/i.test(s.type || s.blob.type || ''))) { skipped++; continue; }
+      let name = editFileName(s), n = 2;
+      while (used.has(name.toLowerCase())) name = editFileName(s).replace(/\.mp3$/, ' (' + n++ + ').mp3');
+      used.add(name.toLowerCase());
+      files.push(new File([s.blob], name, { type: 'audio/mpeg' }));
+    }
+    if (!files.length) { toast('Only MP3 songs can be exported'); return; }
+    const note = skipped ? ' (' + skipped + ' skipped, not MP3)' : '';
+    if (files.length === 1) { await exportSongMp3(songById(ids.find((i) => { const x = songById(i); return x && x.blob && (/\.mp3$/i.test(x.name) || /mpeg/i.test(x.type || x.blob.type || '')); }))); if (skipped) toast('Exported 1 song' + note); exitSelect(); return; }
+    if (window.showDirectoryPicker) {
+      try {
+        const dir = await window.showDirectoryPicker({ mode: 'readwrite' });
+        for (let i = 0; i < files.length; i++) {
+          ioProg('Exporting song ' + (i + 1) + ' of ' + files.length, i / files.length);
+          const w = await (await dir.getFileHandle(files[i].name, { create: true })).createWritable();
+          await w.write(files[i]);
+          await w.close();
+        }
+        ioProgEnd();
+        toast('Exported ' + plural(files.length, 'song') + note);
+        exitSelect();
+        return;
+      } catch (err) { ioProgEnd(); if (err && err.name === 'AbortError') return; }
+    }
+    if (navigator.canShare && navigator.canShare({ files })) {
+      try { await navigator.share({ files }); exitSelect(); return; } catch (err) { if (err && err.name === 'AbortError') return; }
+    }
+    for (const f of files) {
+      const url = URL.createObjectURL(f);
+      const a = document.createElement('a');
+      a.href = url; a.download = f.name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 120000);
+      await new Promise((r) => setTimeout(r, 400)); // browsers drop downloads fired in the same instant
+    }
+    toast('Exported ' + plural(files.length, 'song') + note);
+    exitSelect();
   }
 
   // ---------- seek bar (footer + full screen player) ----------
