@@ -259,8 +259,9 @@
   .sortbtn.ytsync .yt { width: 18px; height: 18px; }
   .sortbtn.ytsync .spin { width: 15px; height: 15px; fill: var(--accent); }
   .sortbtn.ytsync.busy { pointer-events: none; opacity: .75; }
-  .sortbtn.ytsync.busy .spin { animation: ytspin .9s linear infinite; }
+  .sortbtn.ytsync.busy .spin { animation: ytspinrev .9s linear infinite; }
   @keyframes ytspin { to { transform: rotate(360deg); } }
+  @keyframes ytspinrev { to { transform: rotate(-360deg); } } /* the sync icons spin the opposite way */
   /* videos of a linked playlist that are not in your library */
   li.ytsep { display: flex; align-items: center; gap: 6px; padding: 16px 10px 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
   li.ytsep .ytbadge { font-size: 15px; margin: 0; }
@@ -857,8 +858,10 @@
     /* Chinese New Year: the letters ripple like a dragon dance, gold and red; tap and they go off like a string of firecrackers */
     html[data-theme="cny"] .homebrand b i { animation: tDragon 3s ease-in-out infinite; animation-delay: calc(var(--i) * -.32s); }
     @keyframes tDragon { 0%, 100% { transform: none; color: #ffc928; } 25% { transform: translateY(-7px) rotate(-3deg); color: #ffe9a0; text-shadow: 0 0 16px #ff3b3b, 0 0 30px rgba(255, 201, 40, .7); } 50% { transform: none; color: #ffc928; } 75% { transform: translateY(5px) rotate(3deg); color: #ff5a3a; text-shadow: 0 0 14px rgba(232, 33, 47, .9); } }
-    html[data-theme="cny"] .homebrand b.hit i { animation: tCracker .75s linear both; animation-delay: calc(var(--i) * .09s); }
-    @keyframes tCracker { 0% { transform: none; color: #ffc928; } 12% { transform: translate(-3px, -10px) scale(1.5) rotate(-8deg); color: #fff6c8; text-shadow: 0 0 22px #fff, 0 0 44px #ff3b3b; } 24% { transform: translate(3px, -4px) scale(1.2) rotate(6deg); color: #ff3b3b; } 36% { transform: translate(-2px, -8px) scale(1.35) rotate(-4deg); color: #fff6c8; text-shadow: 0 0 22px #fff, 0 0 44px #ff3b3b; } 50% { transform: translate(2px, 0) scale(1.1); color: #ff3b3b; } 100% { transform: none; color: #ffc928; } }
+    /* The tap effects below use the separate translate / scale / rotate properties and leave out the first and last colour, so they are
+       ADDED to the idle ripple (which keeps running underneath) instead of replacing it: no jump to a reset pose at the start or the end. */
+    html[data-theme="cny"] .homebrand b.hit i { animation: tDragon 3s ease-in-out infinite, tCracker .75s linear both; animation-delay: calc(var(--i) * -.32s), calc(var(--i) * .09s); }
+    @keyframes tCracker { 0% { translate: 0 0; scale: 1; rotate: 0deg; } 12% { translate: -3px -10px; scale: 1.5; rotate: -8deg; color: #fff6c8; text-shadow: 0 0 22px #fff, 0 0 44px #ff3b3b; } 24% { translate: 3px -4px; scale: 1.2; rotate: 6deg; color: #ff3b3b; } 36% { translate: -2px -8px; scale: 1.35; rotate: -4deg; color: #fff6c8; text-shadow: 0 0 22px #fff, 0 0 44px #ff3b3b; } 50% { translate: 2px 0; scale: 1.1; rotate: 0deg; color: #ff3b3b; } 100% { translate: 0 0; scale: 1; rotate: 0deg; } }
     /* Hanukkah: every letter is a candle with its own flickering flame; tap and the flames flare up one after another */
     html[data-theme="hanukkah"] .homebrand b i { animation: tMenorah 4s ease-in-out infinite; animation-delay: calc(var(--i) * -.5s); }
     @keyframes tMenorah { 0%, 100% { color: #cfe0ff; text-shadow: 0 0 10px rgba(91, 157, 255, .5); } 50% { color: #ffffff; text-shadow: 0 0 18px rgba(138, 187, 255, .95), 0 0 34px rgba(91, 157, 255, .5); } }
@@ -879,8 +882,8 @@
     /* Veterans Day: the letters ripple like a flag in the wind; tap and they snap to attention one by one, flashing red, white and blue */
     html[data-theme="vets"] .homebrand b i { animation: tFlagWave 3.2s ease-in-out infinite; animation-delay: calc(var(--i) * -.4s); transform-origin: 0 50%; }
     @keyframes tFlagWave { 0%, 100% { transform: skewY(-5deg) translateY(1px) scaleX(.97); filter: brightness(.82); } 50% { transform: skewY(5deg) translateY(-3px) scaleX(1.02); filter: brightness(1.18); } }
-    html[data-theme="vets"] .homebrand b.hit i { animation: tAttention 1s cubic-bezier(.3, 0, .2, 1) both; animation-delay: calc(var(--i) * .12s); transform-origin: 50% 100%; }
-    @keyframes tAttention { 0% { transform: none; color: #efe9d2; } 18% { transform: translateY(-14px) scale(1.05); color: #ffffff; } 30% { transform: translateY(-14px) scale(1.05); color: #ff3b46; } 40% { transform: translateY(2px) scale(1.04, .94); color: #ffffff; } 48% { transform: none; } 70% { color: #5a86ff; } 100% { transform: none; color: #efe9d2; } }
+    html[data-theme="vets"] .homebrand b.hit i { animation: tFlagWave 3.2s ease-in-out infinite, tAttention 1s cubic-bezier(.3, 0, .2, 1) both; animation-delay: calc(var(--i) * -.4s), calc(var(--i) * .12s); }
+    @keyframes tAttention { 0% { translate: 0 0; scale: 1; } 18% { translate: 0 -14px; scale: 1.05; color: #ffffff; } 30% { translate: 0 -14px; scale: 1.05; color: #ff3b46; } 40% { translate: 0 2px; scale: 1.04 .94; color: #ffffff; } 48% { translate: 0 0; scale: 1; } 70% { color: #5a86ff; } 100% { translate: 0 0; scale: 1; } }
   }
   /* the recent playlists: a list of up to 3 */
   .hlist { display: flex; flex-direction: column; gap: 10px; }
@@ -915,7 +918,7 @@
   .homesync svg { width: 18px; height: 18px; fill: currentColor; }
   .homesync:active { background: rgba(var(--accent-rgb), .18); }
   .homesync.busy { pointer-events: none; opacity: .75; }
-  .homesync.busy svg { animation: ytspin .9s linear infinite; }
+  .homesync.busy svg { animation: ytspinrev .9s linear infinite; }
   .homebtns { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
   .homebtns .homesync { margin-top: 0; }
   .homesync.checking { pointer-events: none; opacity: .75; }
