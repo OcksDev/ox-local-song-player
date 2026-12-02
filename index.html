@@ -12666,7 +12666,7 @@
     const today = themeById(holidayOn(new Date()));
     row('auto', 'Automatic', today ? 'Default: ' + today.name + ' theme today, purple other days' : 'Default: holiday themes turn on by themselves on their days');
     row('off', 'Seasonal themes off', 'Always the usual purple');
-    for (const t of THEMES) row(t.id, t.name, '');
+    for (const t of THEMES) row(t.id, t.name, 'Normally ' + t.when);
     const back = document.createElement('button');
     back.type = 'button';
     back.className = 'pill done';
