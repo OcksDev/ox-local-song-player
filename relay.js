@@ -69,7 +69,6 @@ const PORT = Number(process.env.PORT || cfg.port || 8787);
 const MODE = args.includes('--no-tunnel') ? 'none' : (cfg.tunnel || 'quick');
 process.on('uncaughtException', (e) => { console.log('Relay crashed: ' + (e && e.stack || e)); process.exit(1); });
 console.log('Settings: tunnel=' + MODE + ', port=' + PORT + ', sync key ' + (cfg.key ? 'set' : 'NOT set (devices cannot find this relay by themselves)'));
-const VERSION = 3; // bumped when the app depends on something new in the relay: an older relay still running is then replaced
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const MAX_FRAME = 4 * 1024 * 1024;       // the app sends frames of 64 KB or less
 const WAIT_LIMIT = 15 * 60 * 1000;       // a device waiting alone for a partner is dropped after this long
@@ -266,7 +265,7 @@ const server = http.createServer((req, res) => {
   const local = /^(::ffff:)?127\.0\.0\.1$|^::1$/.test(req.socket.remoteAddress || '') && !req.headers['cf-connecting-ip'] && !req.headers['x-forwarded-for'];
   if (local && req.url === '/status') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ pid: process.pid, ver: VERSION, tag: tokenTag(), peers: peers.size, base: pubBase, announced: lastAnnounce }));
+    res.end(JSON.stringify({ pid: process.pid, tag: tokenTag(), peers: peers.size, base: pubBase, announced: lastAnnounce }));
     return;
   }
   // /hello: lets the app on this PC check, in a few milliseconds, that a relay with ITS sync key is already listening here
@@ -562,7 +561,7 @@ async function portTaken() {
   try { st = JSON.parse(raw); } catch { /* an older relay.js without /status */ }
   if (st) {
     console.log('Another relay is already running (pid ' + st.pid + ', address ' + (st.base || 'none') + ', announced: ' + st.announced + ', devices connected: ' + st.peers + ').');
-    const healthy = st.ver === VERSION && st.tag === tokenTag() && st.base && /^ok/.test(String(st.announced));
+    const healthy = st.tag === tokenTag() && st.base && /^ok/.test(String(st.announced));
     if (healthy) { console.log('It is working with your sync key, so it stays and this copy quits.'); process.exit(0); }
     if (st.peers > 0) { console.log('It is in the middle of a sync, so it stays and this copy quits.'); process.exit(0); }
   } else {
