@@ -5897,6 +5897,8 @@
   // what kinds of addresses a connection description holds: host = this device's own, srflx = public one seen by STUN
   // (needed to cross different networks), relay = TURN. The log shows these so a failed direct attempt can be understood.
   const kinds = (sdp) => { const m = String(sdp || '').match(/ typ (host|srflx|prflx|relay)/g) || [], c = {}; m.forEach((x) => { x = x.slice(5); c[x] = (c[x] || 0) + 1; }); return Object.keys(c).map((k) => k + ' ' + c[k]).join(', ') || 'none'; };
+  // a network that reports a different public address for each STUN server (mobile data, strict routers) cannot be crossed directly
+  const strictNat = (sdp) => { const s = new Set(); (String(sdp || '').match(/candidate:\S+ \d+ udp \d+ \S+ \d+ typ srflx/g) || []).forEach((x) => { const p = x.split(' '); s.add(p[4] + ':' + p[5]); }); return s.size > 1; };
   const iceWatch = (pc, who, log) => pc.addEventListener('iceconnectionstatechange', () => log('direct: ' + who + ' connection ' + pc.iceConnectionState));
   // one ntfy message holds about 4 KB: if the connection details are too long, drop the least useful addresses (TCP ones)
   async function sealSdp(km, o) {
@@ -5950,6 +5952,7 @@
       await iceDone(pc, 3000);
       await sigPost(km, await sealSdp(km, { k: 'answer', id: offer.id, dev: DEV_ID, sdp: pc.localDescription.sdp }));
       log('direct: answered (our addresses: ' + kinds(pc.localDescription.sdp) + '; theirs: ' + kinds(offer.sdp) + ')');
+      if (strictNat(pc.localDescription.sdp) || strictNat(offer.sdp)) log('direct: one of the networks gives a different public address per destination (typical for mobile data), so a direct connection is unlikely; the relay is used');
       let timer;
       const dc = await Promise.race([opened, new Promise((r) => { timer = setTimeout(() => r(null), ms); })]);
       clearTimeout(timer);
@@ -6096,6 +6099,8 @@
     const startRelay = (link) => {
       if (relayStarted || committed || ended) return;
       relayStarted = true;
+      clearTimeout(findTimer);
+      try { if (liveAbort) liveAbort.abort(); } catch { /* ignore */ }
       phase('relay');
       addCand(relayChannel(link, AUTO_ROOM, hooks && hooks.onWait, hooks && hooks.onRetry, true, 40), 'relay');
     };
@@ -6104,31 +6109,32 @@
       try { km = await keyMaterial(key); } catch { ch.why = 'This browser cannot do the secure pairing here (it needs https).'; return finish(); }
       const t0 = Date.now();
       let tries = 0;
+      // On the PC that runs the relay: connect to it on localhost the moment it listens. This runs NEXT TO the lookup through the sync
+      // key and never in front of it: whichever finds the relay first wins, so a localhost check that cannot work (old relay.js, a
+      // browser that blocks localhost) costs nothing. Right after "Start relay" it keeps checking for up to 12 s.
+      const localTask = async () => {
+        const l0 = Date.now(), lwait = hooks.starting ? 12000 : 0;
+        for (;;) {
+          if (relayStarted || committed || ended || userClosed) return;
+          if (await localRelayUp(km, hooks.localPort)) {
+            if (relayStarted || committed || ended || userClosed) return;
+            log('relay found on this PC, connecting directly');
+            startRelay('ws://127.0.0.1:' + hooks.localPort + '/' + km.token);
+            return;
+          }
+          if (Date.now() - l0 >= lwait) return;
+          await new Promise((r2) => setTimeout(r2, 200));
+        }
+      };
       const look = async () => {
-        if (committed) return;
+        if (committed || relayStarted) return;
         if (ended || userClosed) return finish();
         tries++;
-        if (hooks && hooks.localPort) {
-          // right after "Start relay" it takes the relay about a second to listen: wait for that, but never longer than 12 s
-          const l0 = Date.now(), lwait = hooks.starting && tries === 1 ? 12000 : 0;
-          phase('find');
-          for (;;) {
-            if (await localRelayUp(km, hooks.localPort)) {
-              if (committed) return;
-              if (ended || userClosed) return finish();
-              log('relay found on this PC, connecting directly');
-              startRelay('ws://127.0.0.1:' + hooks.localPort + '/' + km.token);
-              return;
-            }
-            if (committed) return;
-            if (ended || userClosed) return finish();
-            if (Date.now() - l0 >= lwait) break;
-            await new Promise((r2) => setTimeout(r2, 200));
-          }
-        }
+        if (tries === 1 && hooks && hooks.localPort) localTask();
+        phase('find');
         let link = null;
         try { link = await discoverRelay(km); } catch { /* ignore */ }
-        if (committed) return;
+        if (committed || relayStarted) return;
         if (ended || userClosed) return finish();
         if (link) { log('relay address found through the sync key'); startRelay(link); return; }
         if (tries === 1 || tries % 6 === 0) log('no relay found yet: ' + discoverWhy);
@@ -6137,12 +6143,13 @@
         if (left > 0) {
           // keep a stream open so the announcement reaches us the instant the relay sends it; if the stream drops, look again shortly
           const live = await discoverRelayLive(km, Math.min(left, 40000), (c) => { liveAbort = c; });
-          if (committed) return;
+          if (committed || relayStarted) return;
           if (ended || userClosed) return finish();
           if (live) { log('relay announced itself'); startRelay(live); return; }
           findTimer = setTimeout(look, 300);
           return;
         }
+        if (hooks && hooks.localPort && hooks.starting && Date.now() - t0 < 12500) { findTimer = setTimeout(look, 500); return; } // the local check is still running
         ch.why = 'No relay found. Start it on your PC.';
         relayEnded = true;
         maybeFinish();
