@@ -12644,10 +12644,12 @@
       b.className = 'opt' + (on ? ' member' : '');
       const label = document.createElement('span');
       label.textContent = name;
-      const sub = document.createElement('span');
-      sub.className = 'sub';
-      sub.textContent = subText;
-      label.appendChild(sub);
+      if (subText) {
+        const sub = document.createElement('span');
+        sub.className = 'sub';
+        sub.textContent = subText;
+        label.appendChild(sub);
+      }
       const tick = document.createElement('span');
       tick.className = 'tick';
       tick.textContent = on ? '✓' : '';
@@ -12664,7 +12666,7 @@
     const today = themeById(holidayOn(new Date()));
     row('auto', 'Automatic', today ? 'Default: ' + today.name + ' theme today, purple other days' : 'Default: holiday themes turn on by themselves on their days');
     row('off', 'Seasonal themes off', 'Always the usual purple');
-    for (const t of THEMES) row(t.id, t.name, 'Force this theme every day · normally ' + t.when);
+    for (const t of THEMES) row(t.id, t.name, '');
     const back = document.createElement('button');
     back.type = 'button';
     back.className = 'pill done';
