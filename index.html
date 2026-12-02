@@ -10178,7 +10178,7 @@
   // opts.targetId: playlist to add to (null = none), instead of the playlist that happens to be open.
   // opts.quiet: no summary toast. Returns the song ids and the files that are safely in the library.
   async function addFiles(files, opts = {}) {
-    let added = 0, skipped = 0, failed = 0, replaced = 0, unchanged = 0, ambiguous = 0, edNew = 0;
+    let added = 0, skipped = 0, failed = 0, replaced = 0, unchanged = 0, ambiguous = 0, edNew = 0, edNotNorm = [];
     const ids = [], okFiles = [];
     let notNorm = 0, k = 0;
     const batchSongs = []; // songs added earlier in this batch: { id, title, artist }
@@ -10191,7 +10191,7 @@
       if (EDIT_RE.test(f0.name)) {
         ioProg((opts.quiet ? 'Importing song ' : 'Adding song ') + k + ' of ' + files.length, (k - 1) / files.length);
         const r = await replaceEdited(f0);
-        if (r.status === 'replaced') { replaced++; okFiles.push(f0); continue; }
+        if (r.status === 'replaced') { replaced++; if (!r.normed) edNotNorm.push(r.ns); okFiles.push(f0); continue; }
         if (r.status === 'same') { unchanged++; okFiles.push(f0); continue; }
         if (r.status === 'ambiguous') { ambiguous++; continue; }
         if (r.status === 'failed') { failed++; continue; }
@@ -10260,6 +10260,10 @@
       if (replaced) ed.push('Replaced ' + plural(replaced, 'song'));
       if (unchanged) ed.push(unchanged + ' already up to date');
       if (edNew) ed.push(edNew + ' had no match, added as new');
+      if (edNotNorm.length) {
+        const why = { unsupported: 'not a standard MP3', long: 'too long', failed: 'could not measure loudness', error: 'could not decode' };
+        ed.push(edNotNorm.length + ' not volume-normalized (' + [...new Set(edNotNorm.map((x) => why[x] || x))].join(', ') + ')');
+      }
       if (ambiguous) ed.push(ambiguous + ' not replaced (several songs match, add the artist to the file name)');
       const edMsg = ed.join(', ');
       msg = (added || skipped || edNew) ? msg + '. ' + edMsg : edMsg;
@@ -10308,13 +10312,17 @@
       const ext = (clean.split('.').pop() || '').toLowerCase();
       const type = MIME[ext] || f.type || 'audio/mpeg';
       let blob = await ownedBlob(f, type);
-      let normed = false;
+      let normed = false, ns = 'error';
       try {
         const r = await normalizeBlob(blob);
+        ns = r.status;
         if (r.blob && r.blob.size === blob.size) blob = r.blob;
         normed = r.status === 'done' || r.status === 'same' || r.status === 'silent';
       } catch { /* store the song unchanged */ }
-      if (await sameBytes(s.blob, blob)) return { status: 'same' };
+      if (await sameBytes(s.blob, blob)) {
+        if (normed && !s.norm) { try { await saveSongMeta(s.id, { norm: true }); } catch { /* ignore */ } } // identical audio, but now known to be at the right level
+        return { status: 'same' };
+      }
       const oldKey = songKey(s);
       const base = cleanName(s.name);
       let name = base + '.' + (ext || 'mp3'), pin = false;
@@ -10331,7 +10339,7 @@
       s.name = name; s.size = blob.size; s.type = type; s.blob = blob; // keep the in-memory song current for the rest of this batch
       silCache.delete(s.id);
       for (const pl of playlists) if (pl.songIds.includes(s.id)) { try { await savePlaylist(pl); } catch { /* ignore */ } } // newer playlist = sync takes this device's version
-      return { status: 'replaced' };
+      return { status: 'replaced', normed, ns };
     } catch { return { status: 'failed' }; }
   }
   // "[E]Artist+=+Song.mp3": the name an exported song gets, so importing it later replaces the same song
