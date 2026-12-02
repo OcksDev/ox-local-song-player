@@ -3519,6 +3519,8 @@
       opt('Remove from this playlist', () => removeFromPlaylist(viewPl, s.id), true);
       const yv = viewPl.youtube && Array.isArray(viewPl.youtube.videos) ? viewPl.youtube.videos.find((x) => x.sid === s.id) : null;
       if (yv) opt('Remove and ignore its YouTube video', () => ignoreYtVideo(viewPl, yv, true), true);
+      const spT = viewPl.spotify ? spTrackForSong(viewPl, s.id) : null;
+      if (spT) opt('Remove and ignore its Spotify song', () => ignoreSpTrack(viewPl, spT, true), true);
     } else {
       opt('Remove from playlist\u2026', () => afterSheet(() => openSongPlaylistPicker(s.id, 'remove')), true);
     }
@@ -3927,6 +3929,8 @@
       sob.prepend(mkSpIcon(''));
       sheetOpt(panel, 'Refresh songs from Spotify', () => { closeSheet(); syncSpotifySongs(pl); });
       sheetOpt(panel, 'Refresh cover from Spotify', () => { closeSheet(); refreshSpotify(pl); });
+      const nSpIgn = (pl.spotify.ignored || []).length;
+      if (nSpIgn) sheetOpt(panel, 'Ignored songs (' + nSpIgn + ')\u2026', () => { closeSheet(); afterSheet(() => openSpIgnoredSheet(pl)); });
       sheetOpt(panel, 'Unlink from Spotify', () => { closeSheet(); unlinkSpotify(pl); });
     }
     if (!pl.youtube || !pl.spotify) sheetOpt(panel, 'Link\u2026', () => { closeSheet(); afterSheet(() => openLinkMenu(pl)); });
@@ -5481,7 +5485,7 @@
           sortSeed: p.sortSeed || null,
           createdAt: p.createdAt || null,
           youtube: cleanYt(p.youtube, (sid) => (goodIds.has(sid) ? sid : undefined)), // linked YouTube playlist + its videos, or null
-          spotify: cleanSp(p.spotify) // linked Spotify playlist (link + name), or null
+          spotify: cleanSp(p.spotify, (sid) => (goodIds.has(sid) ? sid : undefined)) // linked Spotify playlist (link + name + ignored/linked songs), or null
         };
         const du = covers.get(p.id);
         if (du) {
@@ -5656,7 +5660,7 @@
         const cStart = off;
         if (p.coverSize) off += p.coverSize;
         const impYt = cleanYt(p.youtube, (sid) => idMap.get(sid)); // song ids in the backup become ids here
-        const impSp = cleanSp(p.spotify);
+        const impSp = cleanSp(p.spotify, (sid) => idMap.get(sid)); // song ids in the backup become ids here
         // a YouTube-linked playlist merges into the one already linked to the same YouTube playlist, even if renamed
         const existing = (impYt && playlists.find((x) => x.youtube && x.youtube.id === impYt.id)) || byName.get(p.name);
         let plId;
@@ -5680,7 +5684,11 @@
             }
           }
           if (impSp && (!existing.spotify || (existing.spotify.id === impSp.id && impSp.tracks && (impSp.synced || 0) > (existing.spotify.synced || 0)))) {
+            const oldSp = existing.spotify;
             existing.spotify = impSp;
+            spKeepExtras(existing.spotify, oldSp); // songs ignored or linked on either side stay that way
+            if (!fresh.length) await savePlaylist(existing);
+          } else if (impSp && existing.spotify && spKeepExtras(existing.spotify, impSp)) {
             if (!fresh.length) await savePlaylist(existing);
           }
           if (fresh.length) {
@@ -6386,7 +6394,7 @@
       const am = p.addedAt && typeof p.addedAt === 'object' ? p.addedAt : {};
       for (const id of p.songIds || []) { const k = idToKey.get(id); if (!k) continue; ks.push(k); at.push(am[id] || 0); }
       uidToId.set(p.uid, p.id);
-      man.playlists.push({ u: p.uid, n: p.name, mod: p.mod || 0, c: p.createdAt || 0, so: p.sort || 'manual', sd: p.sortSeed || 0, ks, at, yt: cleanYt(p.youtube, (sid) => idToKey.get(sid)), sp: cleanSp(p.spotify), cv: coverOf.has(p.id) ? 1 : 0 });
+      man.playlists.push({ u: p.uid, n: p.name, mod: p.mod || 0, c: p.createdAt || 0, so: p.sort || 'manual', sd: p.sortSeed || 0, ks, at, yt: cleanYt(p.youtube, (sid) => idToKey.get(sid)), sp: cleanSp(p.spotify, (sid) => idToKey.get(sid)), cv: coverOf.has(p.id) ? 1 : 0 });
     }
     return { man, keyToRec, coverOf, uidToId, tombs, localSongCount: keyToRec.size };
   }
@@ -6567,6 +6575,7 @@
         const idsOf = (k) => (keyToIds.get(k) || [])[0];
         const mapIds = (R) => { const ids = [], at = {}; R.ks.forEach((k, i) => { const id = idsOf(k); if (id == null) return; ids.push(id); if (R.at && R.at[i] > 0) at[id] = R.at[i]; }); return { ids, at }; };
         const mapYt = (R) => (R.yt ? cleanYt(R.yt, (k) => idsOf(k)) : null);
+        const mapSp = (R) => cleanSp(R.sp, (k) => idsOf(k));
         const wantCov = new Map(); // uid -> local playlist id
         const matchedL = new Set(); // local playlists that the other device also has (the rest go when this device mirrors it)
         for (const R of rem.playlists) {
@@ -6582,7 +6591,7 @@
             const rec = { name: R.n, songIds: m.ids, addedAt: m.at, sort: SORTS.some((x) => x.key === R.so) ? R.so : 'manual', createdAt: R.c || Date.now(), uid: R.u, mod: R.mod || Date.now() };
             if (R.sd > 0) rec.sortSeed = R.sd;
             if (yt) rec.youtube = yt;
-            const spN = cleanSp(R.sp);
+            const spN = mapSp(R);
             if (spN) rec.spotify = spN;
             const id = await dbRun('playlists', 'readwrite', (s) => s.add(rec));
             if (R.cv) wantCov.set(R.u, id);
@@ -6600,7 +6609,7 @@
               L.sort = SORTS.some((x) => x.key === R.so) ? R.so : 'manual';
               if (R.sd > 0) L.sortSeed = R.sd; else delete L.sortSeed;
               if (yt) L.youtube = yt; else delete L.youtube;
-              const spT = cleanSp(R.sp);
+              const spT = mapSp(R);
               if (spT) L.spotify = spT; else delete L.spotify;
               L.mod = rm || L.mod || Date.now();
               dirty.add(L);
@@ -6612,8 +6621,12 @@
             const have = new Set(L.songIds || []), add = m.ids.filter((id) => !have.has(id));
             const am = addedMap(L);
             if (add.length) { L.songIds = [...(L.songIds || []), ...add]; const now = Date.now(); add.forEach((id, k) => { am[id] = m.at[id] || now + k; }); }
-            const spC = cleanSp(R.sp);
-            if (spC && (!L.spotify || (L.spotify.id === spC.id && spC.tracks && (spC.synced || 0) > (L.spotify.synced || 0)))) L.spotify = spC;
+            const spC = mapSp(R);
+            if (spC && (!L.spotify || (L.spotify.id === spC.id && spC.tracks && (spC.synced || 0) > (L.spotify.synced || 0)))) {
+              const oldSp = L.spotify;
+              L.spotify = spC;
+              spKeepExtras(L.spotify, oldSp);
+            } else if (spC && L.spotify) spKeepExtras(L.spotify, spC);
             if (yt) {
               if (!L.youtube) L.youtube = yt;
               else if (L.youtube.id === yt.id) {
@@ -7269,7 +7282,8 @@
     return okId(id) ? mk(id) : null;
   }
   // tidies a spotify record (from a backup or the other device)
-  function cleanSp(y) {
+  // mapSid turns a stored song id (from a backup or the other device) into the right id here, or undefined when that song is not available.
+  function cleanSp(y, mapSid = (id) => id) {
     if (!y || typeof y !== 'object') return null;
     const out = parseSpPlaylist(y.url || y.id);
     if (!out) return null;
@@ -7286,7 +7300,40 @@
       }
       if (tr.length) out.tracks = tr;
     }
+    const okTid = (id) => typeof id === 'string' && /^[A-Za-z0-9]{10,40}$/.test(id);
+    if (Array.isArray(y.ignored)) { // songs this playlist skips
+      const ig = [...new Set(y.ignored.filter(okTid))].slice(0, 5000);
+      if (ig.length) out.ignored = ig;
+    }
+    if (y.links && typeof y.links === 'object') { // Spotify song id -> library song it was linked to by hand
+      const lk = {};
+      let n = 0;
+      for (const [tid, sid] of Object.entries(y.links)) {
+        if (!okTid(tid) || sid == null) continue;
+        const m = mapSid(sid);
+        if (m == null) continue;
+        lk[tid] = m;
+        if (++n >= 5000) break;
+      }
+      if (n) out.links = lk;
+    }
     return out;
+  }
+  // brings the ignored songs and links of record `src` into `dst` (same Spotify playlist); true when dst changed
+  function spKeepExtras(dst, srcRec) {
+    if (!dst || !srcRec || dst.id !== srcRec.id) return false;
+    let changed = false;
+    const ig = new Set(dst.ignored || []);
+    const n0 = ig.size;
+    (srcRec.ignored || []).forEach((id) => ig.add(id));
+    if (ig.size !== n0) { dst.ignored = [...ig]; changed = true; }
+    if (srcRec.links) {
+      for (const [tid, sid] of Object.entries(srcRec.links)) {
+        if (!dst.links) dst.links = {};
+        if (dst.links[tid] == null) { dst.links[tid] = sid; changed = true; }
+      }
+    }
+    return changed;
   }
   // name + cover image address of a public Spotify playlist; empty strings when it could not be read
   async function spLookup(sp) {
@@ -7509,15 +7556,35 @@
     return artists.length ? null : sameSongIn(idx, [], t.title, '');
   }
   const spMissCache = new Map(); // playlist id -> { key, list }
-  // Spotify songs that are not in the library
+  const spHash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return h; };
+  // the ids of the Spotify songs this playlist ignores
+  const spIgn = (pl) => new Set((pl && pl.spotify && pl.spotify.ignored) || []);
+  // the library song a Spotify song was linked to by hand in this playlist, or null
+  function spLinkSid(pl, tid) {
+    const l = pl && pl.spotify && pl.spotify.links;
+    const sid = l ? l[tid] : null;
+    return sid != null && songById(sid) ? sid : null;
+  }
+  // a song that some other playlist has linked to this Spotify song, or null
+  function spKnownSid(tid) {
+    for (const p of playlists) {
+      if (!p.spotify || (p.spotify.ignored || []).includes(tid)) continue;
+      const sid = spLinkSid(p, tid);
+      if (sid != null) return sid;
+    }
+    return null;
+  }
+  // Spotify songs that are not in the library (ignored ones never show; a hand-made link counts as being in the library)
   function spMissing(pl) {
     const tr = pl && pl.spotify && Array.isArray(pl.spotify.tracks) ? pl.spotify.tracks : [];
     if (!tr.length) return [];
-    const key = songs.length + ':' + tr.length + ':' + (pl.spotify.synced || 0);
+    const ign = spIgn(pl);
+    const lk = pl.spotify.links || {};
+    const key = songs.length + ':' + tr.length + ':' + (pl.spotify.synced || 0) + ':' + spHash([...ign].join(',')) + ':' + spHash(Object.keys(lk).map((k) => k + '=' + lk[k]).join(','));
     const c = spMissCache.get(pl.id);
     if (c && c.key === key) return c.list;
     const idx = buildTitleIndex();
-    const list = tr.filter((t) => !spMatchTrack(t, idx));
+    const list = tr.filter((t) => !ign.has(t.id) && spLinkSid(pl, t.id) == null && !spMatchTrack(t, idx));
     spMissCache.set(pl.id, { key, list });
     return list;
   }
@@ -7538,8 +7605,17 @@
       if (!covers.has(cur.id) && r.image) await setSpCover(cur, r.image);
       const idx = buildTitleIndex();
       const add = [];
+      const ign = spIgn(cur);
       for (const t of r.tracks) {
-        const s = spMatchTrack(t, idx);
+        if (ign.has(t.id)) continue; // ignored: never matched, never added
+        let s = null;
+        const own = spLinkSid(cur, t.id);
+        if (own != null) s = { id: own };
+        else {
+          const known = spKnownSid(t.id); // a link made in another playlist counts here too
+          if (known != null) { s = { id: known }; (cur.spotify.links || (cur.spotify.links = {}))[t.id] = known; }
+          else s = spMatchTrack(t, idx);
+        }
         if (s && !cur.songIds.includes(s.id) && !add.includes(s.id)) add.push(s.id);
       }
       if (add.length) { cur.songIds = [...cur.songIds, ...add]; markAdded(cur, add); }
@@ -7550,7 +7626,8 @@
       spMissCache.delete(cur.id);
       if (add.length) refreshQueue(cur);
       const miss = spMissing(cur).length;
-      if (!quiet) toast(r.tracks.length + ' songs from Spotify: ' + (r.tracks.length - miss) + ' in your library' + (add.length ? ' (' + add.length + ' added here)' : '') + (r.tracks.length >= 100 && !r.full ? (r.why ? '. Only the first 100 (' + r.why + ')' : '. Only the first 100: reading more needs the relay (relay.js)') : ''));
+      const nIgn = r.tracks.filter((t) => ign.has(t.id)).length;
+      if (!quiet) toast(r.tracks.length + ' songs from Spotify: ' + (r.tracks.length - miss - nIgn) + ' in your library' + (nIgn ? ', ' + nIgn + ' ignored' : '') + (add.length ? ' (' + add.length + ' added here)' : '') + (r.tracks.length >= 100 && !r.full ? (r.why ? '. Only the first 100 (' + r.why + ')' : '. Only the first 100: reading more needs the relay (relay.js)') : ''));
     } finally {
       spSyncing.delete(pl.id);
       render();
@@ -7587,11 +7664,15 @@
     const open = () => window.open('https://open.spotify.com/track/' + t.id, '_blank', 'noopener');
     pick.addEventListener('click', open);
     art.addEventListener('click', open);
+    const ib = mkBtn('act more ytopen ytignore', '', 'Ignore ' + t.title + ' in this playlist', () => ignoreSpTrack(pl, t));
+    ib.innerHTML = BAN_ICON;
+    const lb = mkBtn('act more ytopen ytlink', '', 'Link ' + t.title + ' to a song in your library', () => openSpLinkSheet(pl, t));
+    lb.innerHTML = LINK_ICON;
     const sb = mkBtn('act more ytopen', '', 'Search YouTube for ' + t.title, () => window.open('https://www.youtube.com/results?search_query=' + encodeURIComponent((t.artist + ' ' + t.title).trim()), '_blank', 'noopener'));
     sb.innerHTML = SEARCH_ICON;
     const db = mkBtn('act more ytopen', '', 'Download ' + t.title, () => downloadSpTracks(pl, [t]));
     db.innerHTML = DL_ICON;
-    li.append(art, pick, sb, db);
+    li.append(art, pick, ib, lb, sb, db);
     return li;
   }
   async function newSpotifyPlaylist() {
@@ -8393,6 +8474,14 @@
       // the downloaded video now has its own song: link them (replacing any old link) so its duplicate status is worked out again
       const vids = pl.youtube && Array.isArray(pl.youtube.videos) ? pl.youtube.videos : [];
       for (const it of items) {
+        if (typeof it.vid === 'string' && it.vid.startsWith('sp:')) { // a downloaded Spotify song: tie it to the file it produced
+          const tid = it.vid.slice(3);
+          if (pl.spotify && !(pl.spotify.ignored || []).includes(tid) && songById(it.sid)) {
+            if (!pl.spotify.links) pl.spotify.links = {};
+            if (pl.spotify.links[tid] == null) { pl.spotify.links[tid] = it.sid; spMissCache.delete(pl.id); changed = true; }
+          }
+          continue;
+        }
         const v = vids.find((x) => x.id === it.vid);
         if (!v || v.sid === it.sid || (pl.youtube.ignored || []).includes(v.id)) continue;
         if (ytSongHolder(pl, it.sid, v.id)) { clashed++; continue; } // another video already has this song: leave both flagged
@@ -8741,6 +8830,167 @@
     const c = ytState(pl);
     if (!c) return null;
     for (const [id, sid] of c.eff) if (sid === songId && id !== exceptVideoId) return id;
+    return null;
+  }
+
+  // ----- Spotify songs: ignoring and linking (same idea as for YouTube videos) -----
+  // Ignored: this playlist stops tracking the song (no Only-on-Spotify row, never matched or added again).
+  // Linked: the Spotify song is tied to a library song by hand (kept in pl.spotify.links, in backups and in sync).
+  async function ignoreSpTrack(pl, t, alsoRemoveSong) {
+    const cur = playlists.find((p) => p.id === pl.id) || pl;
+    if (!cur.spotify) return;
+    cur.spotify.ignored = [...new Set([...(cur.spotify.ignored || []), t.id])];
+    if (cur.spotify.links && cur.spotify.links[t.id] != null) {
+      const sid = cur.spotify.links[t.id];
+      delete cur.spotify.links[t.id];
+      if (!Object.keys(cur.spotify.links).length) delete cur.spotify.links;
+      if (alsoRemoveSong && cur.songIds.includes(sid)) {
+        cur.songIds = cur.songIds.filter((x) => x !== sid);
+        delete addedMap(cur)[sid];
+      }
+    }
+    spMissCache.delete(cur.id);
+    await savePlaylist(cur);
+    refreshQueue(cur);
+    render();
+    toast('Ignored. This playlist will skip it from now on. Undo it from the playlist menu under \"Ignored songs\".');
+  }
+  async function unignoreSpTracks(pl, ids) {
+    const cur = playlists.find((p) => p.id === pl.id) || pl;
+    if (!cur.spotify) return;
+    const left = (cur.spotify.ignored || []).filter((x) => !ids.includes(x));
+    if (left.length) cur.spotify.ignored = left; else delete cur.spotify.ignored;
+    spMissCache.delete(cur.id);
+    await savePlaylist(cur);
+    render();
+    toast('Not ignored anymore. Refresh from Spotify to match it again.');
+  }
+  function openSpIgnoredSheet(pl) {
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'Ignored songs';
+    panel.appendChild(h);
+    const all = (pl.spotify && pl.spotify.ignored) || [];
+    const titles = new Map(((pl.spotify && pl.spotify.tracks) || []).map((t) => [t.id, (t.artist ? t.artist + ' - ' : '') + t.title]));
+    all.slice(0, 60).forEach((id) => {
+      sheetOpt(panel, 'Stop ignoring: ' + (titles.get(id) || id), () => { closeSheet(); unignoreSpTracks(pl, [id]); });
+    });
+    if (all.length) sheetOpt(panel, 'Stop ignoring all (' + all.length + ')', () => { closeSheet(); unignoreSpTracks(pl, all.slice()); });
+    sheetCancel(panel, 'Done');
+    showSheet();
+  }
+  async function linkSpTrack(pl, t, songId) {
+    const s = songById(songId);
+    if (!s) { toast('Could not link that song'); return; }
+    const here = playlists.find((p) => p.id === pl.id) || pl;
+    let n = 0;
+    // every playlist that has this Spotify song gets the same link, so it only has to be done once
+    for (const p of playlists) {
+      if (!p.spotify || (p.spotify.ignored || []).includes(t.id)) continue;
+      const has = p.id === here.id || (Array.isArray(p.spotify.tracks) && p.spotify.tracks.some((x) => x.id === t.id));
+      if (!has) continue;
+      (p.spotify.links || (p.spotify.links = {}))[t.id] = songId;
+      if (!p.songIds.includes(songId)) {
+        p.songIds = [...p.songIds, songId];
+        markAdded(p, [songId]);
+      }
+      spMissCache.delete(p.id);
+      await savePlaylist(p);
+      refreshQueue(p);
+      n++;
+    }
+    if (!n) { toast('Could not link that song'); return; }
+    render();
+    toast('Linked to ' + songTitle(s) + (n > 1 ? ' in ' + n + ' playlists' : ''));
+  }
+  function openSpLinkSheet(pl, t) {
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'Link to a song';
+    panel.appendChild(h);
+    const note = document.createElement('p');
+    note.className = 'sheet-note';
+    note.textContent = t.title + (t.artist ? ' \u00b7 ' + t.artist : '');
+    panel.appendChild(note);
+    if (!songs.length) {
+      const none = document.createElement('p');
+      none.className = 'sheet-note';
+      none.textContent = 'Your library has no songs yet.';
+      panel.appendChild(none);
+      sheetCancel(panel, 'Cancel');
+      showSheet();
+      return;
+    }
+    const wrap = document.createElement('div');
+    wrap.className = 'sheetsearch-wrap';
+    const input = document.createElement('input');
+    input.type = 'search';
+    input.className = 'sheetsearch';
+    input.placeholder = 'Search your library';
+    input.setAttribute('enterkeyhint', 'search');
+    input.setAttribute('autocomplete', 'off');
+    input.setAttribute('autocapitalize', 'off');
+    input.setAttribute('autocorrect', 'off');
+    input.spellcheck = false;
+    input.setAttribute('aria-label', 'Search your library for a song to link');
+    wrap.appendChild(input);
+    panel.appendChild(wrap);
+    const list = document.createElement('div');
+    panel.appendChild(list);
+    const rankV = makeSongRanker((t.artist ? t.artist + ' ' : '') + t.title);
+    const scored = songs.map((s) => ({ s, sc: rankV(s) })).sort((a, b) => b.sc - a.sc);
+    const closest = scored.filter((x) => x.sc >= 0.2).slice(0, 6);
+    const pick = (s) => { closeSheet(); linkSpTrack(pl, t, s.id); };
+    const addRow = (s) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'opt';
+      const lbl = document.createElement('span');
+      lbl.className = 'lbl';
+      lbl.textContent = songTitle(s);
+      const sub = document.createElement('span');
+      sub.className = 'sub';
+      sub.textContent = [songArtist(s), pl.songIds.includes(s.id) ? 'Already in this playlist' : ''].filter(Boolean).join(' \u00b7 ');
+      if (sub.textContent) lbl.appendChild(sub);
+      b.appendChild(lbl);
+      b.addEventListener('click', () => pick(s));
+      list.appendChild(b);
+    };
+    const addSec = (x) => { const d = document.createElement('div'); d.className = 'sheet-sec'; d.textContent = x; list.appendChild(d); };
+    const LIMIT = 80;
+    const paint = () => {
+      list.innerHTML = '';
+      const terms = norm(input.value).split(/\s+/).filter(Boolean);
+      if (!terms.length) {
+        if (closest.length) { addSec('Closest matches'); closest.forEach((x) => addRow(x.s)); }
+        const closeIds = new Set(closest.map((x) => x.s.id));
+        const rest = songs.filter((s) => !closeIds.has(s.id));
+        addSec('All songs');
+        rest.slice(0, LIMIT).forEach(addRow);
+        if (rest.length > LIMIT) { const m = document.createElement('p'); m.className = 'sheet-note'; m.textContent = 'Search to find the other ' + (rest.length - LIMIT) + ' songs'; list.appendChild(m); }
+        return;
+      }
+      const hits = songs.filter((s) => { const x = norm(songTitle(s) + ' ' + songArtist(s)); return terms.every((w) => x.includes(w)); });
+      if (!hits.length) { const m = document.createElement('p'); m.className = 'sheet-note'; m.textContent = 'No songs match.'; list.appendChild(m); return; }
+      const rankQ = makeSongRanker(input.value);
+      hits.map((s) => ({ s, sc: rankQ(s) })).sort((a, b) => b.sc - a.sc).slice(0, LIMIT).forEach((x) => addRow(x.s));
+      if (hits.length > LIMIT) { const m = document.createElement('p'); m.className = 'sheet-note'; m.textContent = 'Showing the best ' + LIMIT + ' of ' + hits.length + '. Type more to narrow it down.'; list.appendChild(m); }
+    };
+    input.addEventListener('input', paint);
+    paint();
+    sheetCancel(panel, 'Cancel');
+    showSheet();
+  }
+  // the Spotify song (not ignored) that a library song stands for in this playlist: its hand-made link, else the title/artist match
+  function spTrackForSong(pl, songId) {
+    if (!pl || !pl.spotify || !Array.isArray(pl.spotify.tracks)) return null;
+    const ign = spIgn(pl);
+    const lk = pl.spotify.links || {};
+    for (const t of pl.spotify.tracks) if (!ign.has(t.id) && lk[t.id] === songId) return t;
+    const idx = buildTitleIndex();
+    for (const t of pl.spotify.tracks) { if (ign.has(t.id) || lk[t.id] != null) continue; const s = spMatchTrack(t, idx); if (s && s.id === songId) return t; }
     return null;
   }
 
