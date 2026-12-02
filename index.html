@@ -790,6 +790,19 @@
   html[data-theme="birthday"] .homebrand b i:nth-child(4) { color: #9bf56a; }
   html[data-theme="birthday"] .homebrand b i:nth-child(5) { color: #c59bff; }
   html[data-theme="birthday"] .homebrand b i::after { content: ''; position: absolute; left: 50%; top: 90%; width: 1.5px; height: 9px; margin-left: -.75px; background: rgba(255, 255, 255, .55); transform-origin: 50% 0; pointer-events: none; }
+  /* April Fools: the colours are the usual purple on purpose. Only small things are off. */
+  html[data-theme="aprilfools"] .homebrand b i:nth-child(4) { transform: rotate(180deg); }
+  html[data-theme="aprilfools"] .homebrand span { transform: scaleX(-1); }
+  html[data-theme="aprilfools"] li:nth-child(9n) { margin-left: 3px; }
+  html[data-theme="aprilfools"] li:nth-child(13n) { font-style: italic; }
+  html[data-theme="aprilfools"] li:nth-child(11n) { filter: hue-rotate(9deg); }
+  html[data-theme="aprilfools"] #seek { transform: translateY(1px) rotate(.25deg); }
+  @media (prefers-reduced-motion: no-preference) {
+    html[data-theme="aprilfools"] #playIcon { animation: tAprSpin 90s linear infinite; }
+    html[data-theme="aprilfools"] .homebrand b i:nth-child(2) { animation: tAprDrift 7s ease-in-out infinite; }
+    @keyframes tAprSpin { to { transform: rotate(360deg); } }
+    @keyframes tAprDrift { 0%, 85%, 100% { transform: translateY(0); } 92% { transform: translateY(5px) rotate(4deg); } }
+  }
   html[data-theme="vets"] .homebrand b i { color: #efe9d2; text-shadow: 0 2px 0 #0b0f08, 0 0 10px rgba(214, 178, 94, .35); }
   @media (prefers-reduced-motion: no-preference) {
     /* New Year's: a gold glow travels along the letters; tap and they pop in a wave */
@@ -10369,6 +10382,9 @@
     { id: 'vets', name: 'Veterans Day', when: 'Nov 11', hello: 'Thank you to all who served.',
       ink: '#050704', panel: '#141b12', panel2: '#273222', text: '#f1efe2', muted: '#a5ab91', accent: '#d6b25e', accentInk: '#1c1400',
       stars: ['#d6b25e', '#f1efe2', '#c1272d', '#3c5a99', '#8a9a5b', '#e8d9a0'] },
+    { id: 'aprilfools', name: 'April Fools', when: 'Apr 1', hello: 'Welcome back. Everything is perfectly normal.',
+      ink: '#000000', panel: '#130b20', panel2: '#26143f', text: '#f1eafc', muted: '#9a8bb8', accent: '#a86bff', accentInk: '#0a0612',
+      stars: ['#a86bff', '#c59bff', '#8a4dff', '#d9b8ff', '#b57bff', '#9a5cff'] },
     { id: 'birthday', name: 'Birthday', when: 'Your birthday (set it on the Profile page)', hello: 'Happy Birthday!',
       ink: '#0d0212', panel: '#25092e', panel2: '#3c1049', text: '#fff3fc', muted: '#d6a6dd', accent: '#ff5fb0', accentInk: '#2a0018',
       stars: ['#ff5fb0', '#ffd84d', '#3fe0ff', '#9bf56a', '#ffffff', '#c59bff'] }
@@ -10467,6 +10483,7 @@
     if (mo === 3 && d === 17) return 'stpatrick';
     const [em, ed] = easterOf(y);
     if (mo === em && d === ed) return 'easter';
+    if (mo === 4 && d === 1) return 'aprilfools';
     if (mo === 7 && d === 4) return 'july4';
     if (mo === 10 && d === 31) return 'halloween';
     if (mo === 11 && d === 11) return 'vets';
