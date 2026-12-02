@@ -1341,8 +1341,9 @@
         if (!rec.title) delete rec.title;
         if (!rec.artist) delete rec.artist;
         if (!rec.norm) delete rec.norm;
+        if (!rec.rp || !rec.rp.length) delete rec.rp;
         if (patch.title !== undefined || patch.artist !== undefined) rec.mt = Date.now(); // when a name last changed here (sync: newest wins)
-        if (rec.title || rec.artist || rec.norm || rec.mt) os.put(rec); else os.delete(id);
+        if (rec.title || rec.artist || rec.norm || rec.mt || rec.rp) os.put(rec); else os.delete(id);
       };
       t.oncomplete = () => resolve();
       t.onerror = () => reject(t.error);
@@ -3528,6 +3529,7 @@
     opt(songArtist(s) ? 'Edit artist' : 'Add artist', () => editArtist(s));
     opt('Swap artist and title', () => swapTitleArtist(s));
     opt('Song Stats\u2026', () => afterSheet(() => openSongStatsMenu(s.id)));
+    opt('Export as MP3', () => exportSongMp3(s));
     opt('Delete', () => removeSong(s), true);
     sheetCancel(panel, 'Cancel');
     showSheet();
@@ -6331,7 +6333,8 @@
     if (o.artist) rec.artist = o.artist;
     if (o.norm) rec.norm = true;
     if (o.mt) rec.mt = o.mt;
-    return (rec.title || rec.artist || rec.norm || rec.mt) ? os.put(rec) : os.delete(id);
+    if (Array.isArray(o.rp) && o.rp.length) rec.rp = o.rp.filter((x) => typeof x === 'string' && x.length < 600).slice(0, 8); // old copies this song replaced (see "edited" imports)
+    return (rec.title || rec.artist || rec.norm || rec.mt || rec.rp) ? os.put(rec) : os.delete(id);
   });
 
   function stopPlaybackOf(set) {
@@ -6384,6 +6387,7 @@
       if (m.artist) e.r = m.artist;
       if (m.mt) e.mt = m.mt;
       if (m.norm) e.n = 1;
+      if (Array.isArray(m.rp) && m.rp.length) e.rp = m.rp;
       e.y = s.type || (s.blob && s.blob.type) || 'audio/mpeg';
       if (st) e.st = { p: st.plays || 0, s: st.skips || 0, l: st.lastPlayed || 0, f: st.firstPlayed || 0, d: st.dur || 0, tm: Math.round(st.time || 0), h: st.hist, sh: st.shist, rs: st.rs || 0 };
       man.songs.push(e);
@@ -6467,7 +6471,7 @@
       };
 
       // ----- receiving songs -----
-      const sum = { added: 0, sent: 0, deleted: 0, failed: 0, playlists: 0, covers: 0 };
+      const sum = { added: 0, replaced: 0, sent: 0, deleted: 0, failed: 0, playlists: 0, covers: 0 };
       let cur = null, skipped = 0, phase2Started = false, finished = false, peerDone = false, covWait = null;
       const remSong = new Map();
       const keyToId = new Map();
@@ -6478,8 +6482,8 @@
           const r = remSong.get(c.k) || {};
           const id = await dbRun('songs', 'readwrite', (st) => st.add({ name: keyName(c.k), size: c.size, type: c.type, blob, added: r.a || Date.now() }));
           keyToId.set(c.k, id);
-          await putMetaRaw(id, { title: r.t ? String(r.t).slice(0, 300) : '', artist: cleanArtist(r.r), norm: r.n, mt: r.mt });
-          sum.added++;
+          await putMetaRaw(id, { title: r.t ? String(r.t).slice(0, 300) : '', artist: cleanArtist(r.r), norm: r.n, mt: r.mt, rp: r.rp });
+          if (Array.isArray(r.rp) && r.rp.some((x) => snap.keyToRec.has(x))) sum.replaced++; else sum.added++; // an edited copy of a song we have is an update, not a new song
         } catch (err) { sum.failed++; slog('could not store "' + keyName(c.k) + '": ' + ((err && err.message) || err)); }
         c.parts = null;
         got++;
@@ -6505,16 +6509,43 @@
         const remT = rem.tombs || { songs: {}, pls: {} };
         let acceptTombs = true;
 
+        // 0. songs the other device replaced with an edited copy: it lists the old copies (rp). The old copy's listening stats
+        //    move to the new copy, the new copy takes its spot in the playlists (step 3) and the old copy goes like any deleted song.
+        const repl = [], repOld = new Set();
+        for (const s of rem.songs) {
+          if (!Array.isArray(s.rp) || !s.rp.length) continue;
+          const nid = (keyToIds.get(s.k) || [])[0];
+          if (nid == null) continue;
+          const old = [];
+          for (const ok of s.rp) {
+            if (typeof ok !== 'string' || ok === s.k || remSong.has(ok)) continue; // still a song of its own on the other device
+            const ids = keyToIds.get(ok);
+            if (!ids || !ids.length) continue;
+            repOld.add(ok);
+            ids.forEach((x) => old.push(x));
+          }
+          if (!old.length) continue;
+          repl.push({ old, nid });
+          for (const oid of old) {
+            const c = stats.get(oid);
+            if (c) { try { await mergeStat(nid, { plays: c.plays, skips: c.skips, lastPlayed: c.lastPlayed, firstPlayed: c.firstPlayed, dur: c.dur, listenTime: Math.round(c.time || 0), hist: c.hist, shist: c.shist, rs: c.rs }); } catch { /* ignore */ } }
+          }
+        }
+
         // 1. songs the other device deleted
         const remKeySet = new Set(rem.songs.map((x) => x.k));
         const del = role === 'mirror'
           ? fresh.filter((x) => !remKeySet.has(songKey(x))) // an exact copy of the other device: whatever it does not have goes
           : fresh.filter((x) => { const k = songKey(x), t = remT.songs[k], rs = remSong.get(k); return t && t > (x.added || 0) && !rs; }); // if the other device still has the song, its old delete record is stale and is ignored
+        const askN = del.filter((x) => !repOld.has(songKey(x))).length; // old copies of edited songs are updates, not deletes
         if (del.length) {
           let go = true;
-          if (role !== 'mirror' && del.length >= 10) go = confirm('The other device says it deleted ' + plural(del.length, 'song') + ', so ' + (del.length === 1 ? 'it' : 'they') + ' would be deleted here too.\n\nOK = delete ' + (del.length === 1 ? 'it' : 'them') + ' here.\nCancel = keep ' + (del.length === 1 ? 'it' : 'them') + ' here.\n\nIf the other device deleted them by mistake, cancel, then run Sync again and choose \"Copy this device to the other\" to put them back there.');
-          if (go) {
-            const set = new Set(del.map((s) => s.id));
+          if (role !== 'mirror' && askN >= 10) go = confirm('The other device says it deleted ' + plural(askN, 'song') + ', so ' + (askN === 1 ? 'it' : 'they') + ' would be deleted here too.\n\nOK = delete ' + (askN === 1 ? 'it' : 'them') + ' here.\nCancel = keep ' + (askN === 1 ? 'it' : 'them') + ' here.\n\nIf the other device deleted them by mistake, cancel, then run Sync again and choose \"Copy this device to the other\" to put them back there.');
+          let list = del;
+          if (!go) { list = del.filter((x) => repOld.has(songKey(x))); acceptTombs = false; slog('kept ' + askN + ' songs the other device had deleted (you chose Cancel)'); }
+          if (list.length) {
+            const set = new Set(list.map((s) => s.id));
+            const nOld = list.filter((x) => repOld.has(songKey(x))).length;
             stopPlaybackOf(set);
             for (const id of set) {
               await dbRun('songs', 'readwrite', (st) => st.delete(id));
@@ -6522,10 +6553,11 @@
               try { await dbRun('stats', 'readwrite', (st) => st.delete(id)); } catch { /* ignore */ }
               stats.delete(id);
             }
-            del.forEach((s) => { const a = keyToIds.get(songKey(s)); if (a) { const left = a.filter((x) => !set.has(x)); if (left.length) keyToIds.set(songKey(s), left); else keyToIds.delete(songKey(s)); } });
-            sum.deleted = set.size;
-            slog('deleted ' + set.size + ' songs the other device had deleted');
-          } else { acceptTombs = false; slog('kept ' + del.length + ' songs the other device had deleted (you chose Cancel)'); }
+            list.forEach((s) => { const a = keyToIds.get(songKey(s)); if (a) { const left = a.filter((x) => !set.has(x)); if (left.length) keyToIds.set(songKey(s), left); else keyToIds.delete(songKey(s)); } });
+            sum.deleted = set.size - nOld;
+            if (sum.deleted) slog('deleted ' + sum.deleted + ' songs the other device had deleted');
+            if (nOld) slog('replaced ' + nOld + ' songs with the edited copies from the other device');
+          }
         }
         const alive = new Set(); keyToIds.forEach((a) => a.forEach((x) => alive.add(x)));
 
@@ -6540,7 +6572,7 @@
             let title = lm.title, artist = lm.artist, mt = lmt;
             if (role === 'mirror' || rmt > lmt) { title = s.t ? String(s.t).slice(0, 300) : ''; artist = cleanArtist(s.r); mt = rmt; }
             else if (rmt === lmt) { if (!title && s.t) title = String(s.t).slice(0, 300); if (!artist && s.r) artist = cleanArtist(s.r); }
-            if (title !== lm.title || artist !== lm.artist || mt !== lmt) { try { await putMetaRaw(id, { title, artist, norm: lm.norm, mt }); } catch { /* ignore */ } }
+            if (title !== lm.title || artist !== lm.artist || mt !== lmt) { try { await putMetaRaw(id, { title, artist, norm: lm.norm, mt, rp: lm.rp }); } catch { /* ignore */ } }
           }
           const st = s.st;
           if (st) {
@@ -6555,6 +6587,16 @@
         // 3. playlists the other device deleted, then the playlists themselves
         let pls = await dbRun('playlists', 'readonly', (s) => s.getAll());
         const dirty = new Set();
+        for (const r of repl) { // the edited copy takes the old copy's place in every playlist
+          for (const p of pls) {
+            const ids = p.songIds || [];
+            if (!ids.some((id) => r.old.includes(id))) continue;
+            const am = addedMap(p);
+            for (const oid of r.old) { if (am[oid] && !am[r.nid]) am[r.nid] = am[oid]; delete am[oid]; }
+            p.songIds = ids.map((id) => (r.old.includes(id) ? r.nid : id)).filter((id, i2, a) => a.indexOf(id) === i2);
+            dirty.add(p);
+          }
+        }
         for (const p of pls) { // songs that are gone leave the playlists (without counting as an edit)
           const keep = (p.songIds || []).filter((id) => alive.has(id));
           if (keep.length !== (p.songIds || []).length) { const am = addedMap(p); p.songIds = keep; Object.keys(am).forEach((id) => { if (!alive.has(Number(id))) delete am[id]; }); dirty.add(p); }
@@ -6704,6 +6746,7 @@
           sum.sent = sentCount;
           const bits = [];
           if (sum.added) bits.push('received ' + plural(sum.added, 'song'));
+          if (sum.replaced) bits.push('updated ' + plural(sum.replaced, 'edited song'));
           if (role === 'mirror') bits.push('this device now matches the other');
           if (role === 'source') bits.push('the other device now matches this one');
           if (sum.sent) bits.push('sent ' + plural(sum.sent, 'song'));
@@ -10134,14 +10177,27 @@
   // opts.targetId: playlist to add to (null = none), instead of the playlist that happens to be open.
   // opts.quiet: no summary toast. Returns the song ids and the files that are safely in the library.
   async function addFiles(files, opts = {}) {
-    let added = 0, skipped = 0, failed = 0;
+    let added = 0, skipped = 0, failed = 0, replaced = 0, unchanged = 0, ambiguous = 0, edNew = 0;
     const ids = [], okFiles = [];
     let notNorm = 0, k = 0;
     const batchSongs = []; // songs added earlier in this batch: { id, title, artist }
     const libIdx = opts.byTitle ? buildTitleIndex() : null;
     const targetId = 'targetId' in opts ? opts.targetId : ((tab === 'playlists' && openPl !== null) ? openPl : null);
-    for (const f of files) {
+    for (const f0 of files) {
       k++;
+      let f = f0;
+      // A file named "[E]Artist+=+Song.mp3" is an edited copy of a song already in the library: it replaces that song's audio.
+      if (EDIT_RE.test(f0.name)) {
+        ioProg((opts.quiet ? 'Importing song ' : 'Adding song ') + k + ' of ' + files.length, (k - 1) / files.length);
+        const r = await replaceEdited(f0);
+        if (r.status === 'replaced') { replaced++; okFiles.push(f0); continue; }
+        if (r.status === 'same') { unchanged++; okFiles.push(f0); continue; }
+        if (r.status === 'ambiguous') { ambiguous++; continue; }
+        if (r.status === 'failed') { failed++; continue; }
+        // no such song in the library: it becomes a normal new song, without the [E]
+        f = new File([f0], f0.name.replace(EDIT_RE, ''), { type: f0.type, lastModified: f0.lastModified });
+        edNew++;
+      }
       // "already there" means the same name, the same size and the very same bytes; a different video that happens to
       // produce the same file name is a new song and must not be thrown away as a duplicate
       let dup = null;
@@ -10155,7 +10211,7 @@
         fnp = nameParts(f.name);
         if (fnp) dup = sameSongIn(libIdx, batchSongs, fnp.song, fnp.artist);
       }
-      if (dup) { skipped++; ids.push(dup.id); okFiles.push(f); continue; }
+      if (dup) { skipped++; ids.push(dup.id); okFiles.push(f0); continue; }
       ioProg((opts.quiet ? 'Importing song ' : 'Adding song ') + k + ' of ' + files.length, (k - 1) / files.length);
       const ext = (f.name.split('.').pop() || '').toLowerCase();
       const type = MIME[ext] || f.type || 'audio/mpeg';
@@ -10173,7 +10229,7 @@
         const art = await readArtistTag(blob, f.name); // the artist written inside the file, else the one in the file name
         if (art || normed) { try { await saveSongMeta(id, { artist: art || undefined, norm: normed || undefined }); } catch { /* ignore */ } }
         ids.push(id);
-        okFiles.push(f);
+        okFiles.push(f0);
         if (fnp) batchSongs.push({ id, title: fnp.song, artist: fnp.artist });
         added++;
       } catch (err) {
@@ -10198,10 +10254,117 @@
       msg = 'Added ' + plural(added, 'song');
       if (skipped) msg += ', ' + skipped + ' already there';
     }
+    if (replaced || unchanged || ambiguous) {
+      const ed = [];
+      if (replaced) ed.push('Replaced ' + plural(replaced, 'song'));
+      if (unchanged) ed.push(unchanged + ' already up to date');
+      if (edNew) ed.push(edNew + ' had no match, added as new');
+      if (ambiguous) ed.push(ambiguous + ' not replaced (several songs match, add the artist to the file name)');
+      const edMsg = ed.join(', ');
+      msg = (added || skipped || edNew) ? msg + '. ' + edMsg : edMsg;
+    }
     if (failed) msg += ', ' + failed + ' failed (storage full?)';
     if (notNorm) msg += ', ' + notNorm + ' not volume-normalized (not MP3)';
     if (!opts.quiet) toast(msg);
     return { ids, okFiles, added, skipped, failed };
+  }
+
+  // ---------- edited copies: export as "[E]Artist+=+Song.mp3", import it back to replace the song ----------
+  const EDIT_RE = /^\[E\]\s*/i;
+  // the library song an edited file belongs to: same title and the same (or a compatible) artist
+  function findEditTarget(title, artist) {
+    const key = dupNorm(dupTitle(title));
+    if (key.length < 2) return null;
+    const cands = buildTitleIndex().get(key) || [];
+    const lc = (x) => String(x || '').trim().toLowerCase();
+    let best = null, bestScore = -1, n = 0;
+    for (const s of cands) {
+      const arts = songArtists(s);
+      let sc;
+      if (!artist || !arts.length) sc = 1; // no artist on one side: the title alone decides
+      else if (arts.some((a) => lc(a) === lc(artist))) sc = 3;
+      else if (arts.some((a) => artistsCompatible(a, artist))) sc = 2;
+      else continue;
+      n++;
+      if (lc(songTitle(s)) === lc(title)) sc += 0.5;
+      if (sc > bestScore) { best = s; bestScore = sc; }
+    }
+    if (!best) return null;
+    if (!artist && n > 1) return { amb: true }; // no artist to tell the songs apart
+    return best;
+  }
+  // Swaps the audio of the matching song in place (its id stays, so playlists, stats, title and artist stay).
+  // Resolves { status: 'replaced' | 'same' | 'new' (no such song) | 'ambiguous' | 'failed' }.
+  async function replaceEdited(f) {
+    const clean = f.name.replace(EDIT_RE, '');
+    const np = nameParts(clean);
+    const title = np ? np.song : cleanName(clean).replace(/\s+/g, ' ').trim();
+    const artist = np ? np.artist : '';
+    const s = findEditTarget(title, artist);
+    if (!s) return { status: 'new' };
+    if (s.amb) return { status: 'ambiguous' };
+    try {
+      const ext = (clean.split('.').pop() || '').toLowerCase();
+      const type = MIME[ext] || f.type || 'audio/mpeg';
+      let blob = await ownedBlob(f, type);
+      let normed = false;
+      try {
+        const r = await normalizeBlob(blob);
+        if (r.blob && r.blob.size === blob.size) blob = r.blob;
+        normed = r.status === 'done' || r.status === 'same' || r.status === 'silent';
+      } catch { /* store the song unchanged */ }
+      if (await sameBytes(s.blob, blob)) return { status: 'same' };
+      const oldKey = songKey(s);
+      const base = cleanName(s.name);
+      let name = base + '.' + (ext || 'mp3'), pin = false;
+      // sync tells songs apart by name + size, so an edit that keeps both would never reach the other device: give it a new name and pin the shown title/artist
+      if (name + '|' + blob.size === oldKey) { name = base + ' (edit ' + Date.now().toString(36) + ').' + (ext || 'mp3'); pin = true; }
+      const patch = { norm: normed, rp: [oldKey, ...(Array.isArray(s.rp) ? s.rp : [])].slice(0, 8) };
+      const shownTitle = songTitle(s), shownArtist = songArtist(s);
+      if (pin) { patch.title = shownTitle; if (shownArtist) patch.artist = shownArtist; }
+      const before = await dbRun('meta', 'readonly', (st) => st.get(s.id));
+      if (before && Array.isArray(before.rp)) patch.rp = [oldKey, ...before.rp].slice(0, 8);
+      await tombSongs([{ id: s.id, name: s.name, size: s.size }]); // the other device deletes the old copy (and takes its stats and playlist spots over)
+      await dbRun('songs', 'readwrite', (st) => st.put({ id: s.id, name, size: blob.size, type, blob, added: s.added || Date.now() }));
+      await saveSongMeta(s.id, patch);
+      s.name = name; s.size = blob.size; s.type = type; s.blob = blob; // keep the in-memory song current for the rest of this batch
+      silCache.delete(s.id);
+      for (const pl of playlists) if (pl.songIds.includes(s.id)) { try { await savePlaylist(pl); } catch { /* ignore */ } } // newer playlist = sync takes this device's version
+      return { status: 'replaced' };
+    } catch { return { status: 'failed' }; }
+  }
+  // "[E]Artist+=+Song.mp3": the name an exported song gets, so importing it later replaces the same song
+  function editFileName(s) {
+    const bad = /[\\/:*?"<>|\u0000-\u001f]+/g;
+    const tidy = (x) => String(x || '').replace(bad, ' ').replace(/\s+/g, ' ').trim();
+    const artist = tidy(songArtist(s) || (nameParts(s.name) || {}).artist), title = tidy(songTitle(s)) || 'Song';
+    return ('[E]' + (artist ? artist + NAME_SPLIT : '') + title).slice(0, 180).trim() + '.mp3';
+  }
+  async function exportSongMp3(s) {
+    if (!s || !s.blob) return;
+    const isMp3 = /\.mp3$/i.test(s.name) || /mpeg/i.test(s.type || s.blob.type || '');
+    if (!isMp3) { toast('Only MP3 songs can be exported (this one is ' + ((s.name.split('.').pop() || 'another format').toUpperCase()) + ')'); return; }
+    // built right away (no waiting), because iOS only opens the share sheet while the tap is still fresh
+    const file = new File([s.blob], editFileName(s), { type: 'audio/mpeg' });
+    if (window.showSaveFilePicker) {
+      try {
+        const handle = await window.showSaveFilePicker({ suggestedName: file.name, types: [{ description: 'MP3 audio', accept: { 'audio/mpeg': ['.mp3'] } }] });
+        const w = await handle.createWritable();
+        await w.write(file);
+        await w.close();
+        toast('Exported ' + file.name);
+        return;
+      } catch (err) { if (err && err.name === 'AbortError') return; }
+    }
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); return; } catch (err) { if (err && err.name === 'AbortError') return; }
+    }
+    const url = URL.createObjectURL(file);
+    const a = document.createElement('a');
+    a.href = url; a.download = file.name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 120000);
+    toast('Exported ' + file.name);
   }
 
   // ---------- seek bar (footer + full screen player) ----------
