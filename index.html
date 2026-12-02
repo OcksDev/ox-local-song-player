@@ -10913,23 +10913,32 @@
       const age = birthdayAge(new Date()); // with a birth year set, a little cake with your age sits on the player bar
       const add = (y) => balloons.push({ x: rand(24, Math.max(40, S.W - 24)), y, r: rand(11, 17), vy: rand(22, 46), ph: rand(0, 6.3), col: pick(cols) });
       const cake = (c, t) => {
-        const w = 92, h = 46, x = Math.round(S.W / 2 - w / 2), y = S.foot - h, rr = (px, py, pw, ph, r) => { c.beginPath(); c.roundRect(px, py, pw, ph, r); c.fill(); };
-        c.globalAlpha = 0.95;
-        c.fillStyle = 'rgba(0, 0, 0, .22)'; c.beginPath(); c.ellipse(x + w / 2, S.foot - 1, w * 0.58, 4, 0, 0, 7); c.fill();
-        c.fillStyle = '#ff9ec7'; rr(x, y + 18, w, 28, 6);           // sponge
-        c.fillStyle = '#fff4e6'; rr(x - 2, y + 12, w + 4, 12, 6);    // frosting
-        c.fillStyle = '#fff4e6'; for (let i = 0; i < 5; i++) rr(x + 8 + i * 19, y + 20, 8, 10 + (i % 2) * 5, 4); // drips
-        c.fillStyle = '#ffd84d'; rr(x + 4, y + 40, w - 8, 4, 2);      // base stripe
-        for (let i = 0; i < 3; i++) {                                 // candles + flames
-          const cx = x + w * (0.25 + i * 0.25), fl = 1 + 0.18 * Math.sin(t * 9 + i * 2);
-          c.fillStyle = ['#3fe0ff', '#9bf56a', '#c59bff'][i]; rr(cx - 2, y + 1, 4, 12, 1.5);
-          c.fillStyle = '#ffb02e'; c.beginPath(); c.ellipse(cx, y - 3, 3 * fl, 5.5 * fl, 0, 0, 7); c.fill();
-          c.fillStyle = '#fff3a8'; c.beginPath(); c.ellipse(cx, y - 2, 1.4, 3, 0, 0, 7); c.fill();
+        const W1 = 112, H1 = 32, W2 = 72, H2 = 24, cx0 = Math.round(S.W / 2), base = S.foot;
+        const rr = (px, py, pw, ph, r) => { c.beginPath(); c.roundRect(px, py, pw, ph, r); c.fill(); };
+        const tier = (w, h, y, body, icing) => {
+          const x = cx0 - w / 2;
+          c.fillStyle = body; rr(x, y, w, h, 6);
+          c.fillStyle = icing; rr(x - 2, y - 3, w + 4, 10, 5);
+          for (let i = 0; i < 5; i++) rr(x + 7 + i * ((w - 22) / 4), y + 4, 7, 7 + (i % 2) * 5, 3.5); // drips
+        };
+        c.globalAlpha = 0.97;
+        c.fillStyle = 'rgba(0, 0, 0, .22)'; c.beginPath(); c.ellipse(cx0, base - 1, W1 * 0.58, 4, 0, 0, 7); c.fill();
+        const y1 = base - H1, y2 = y1 - H2 + 4;
+        tier(W1, H1, y1, '#ff7eb6', '#fff4e6');
+        c.fillStyle = '#ffd84d'; rr(cx0 - W1 / 2 + 4, base - 5, W1 - 8, 3, 1.5);   // base stripe
+        tier(W2, H2, y2, '#c59bff', '#fff4e6');
+        for (let i = 0; i < 3; i++) {                                               // candles + flames
+          const cx = cx0 + (i - 1) * 22, top = y2 - 14, fl = 1 + 0.18 * Math.sin(t * 9 + i * 2);
+          c.fillStyle = ['#3fe0ff', '#9bf56a', '#ffd84d'][i]; rr(cx - 2, top, 4, 13, 1.5);
+          c.fillStyle = '#ffb02e'; c.beginPath(); c.ellipse(cx, top - 4, 3 * fl, 5.5 * fl, 0, 0, 7); c.fill();
+          c.fillStyle = '#fff3a8'; c.beginPath(); c.ellipse(cx, top - 3, 1.4, 3, 0, 0, 7); c.fill();
         }
-        if (age > 0) {
+        if (age > 0) {                                                              // age on a white plaque so it reads clearly
           const txt = String(age);
-          c.font = '800 ' + (txt.length > 2 ? 17 : 21) + 'px -apple-system, "Segoe UI", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-          c.fillStyle = '#c2307a'; c.fillText(txt, x + w / 2, y + 32);
+          c.font = '800 20px -apple-system, "Segoe UI", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+          const pw = Math.max(34, c.measureText(txt).width + 16), py = y1 + 11;
+          c.fillStyle = '#ffffff'; rr(cx0 - pw / 2, py, pw, 19, 9.5);
+          c.fillStyle = '#8a1456'; c.fillText(txt, cx0, py + 10.5);
         }
         c.globalAlpha = 1;
       };
