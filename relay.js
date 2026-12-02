@@ -260,6 +260,101 @@ function refuse(sock, status) {
 
 let pubBase = null, lastAnnounce = 'not yet';
 const tokenTag = () => crypto.createHash('sha256').update('tag/' + TOKEN).digest('hex').slice(0, 12);
+
+// ----- Spotify playlist songs for the app: GET /<secret>/spotify?id=<playlist id> -----
+// Spotify's public embed page lists the first 100 songs of a public playlist (no login, no key). Browsers cannot read that page,
+// so the app asks this relay, which reads it from the PC. Needs the same secret as the sync link; nothing is stored (60 s memory).
+const spClean = (x) => String(x == null ? '' : x).replace(/\u00a0/g, ' ').trim();
+function spFindEntity(o, depth) {
+  if (!o || typeof o !== 'object' || depth > 9) return null;
+  if (Array.isArray(o.trackList)) return o;
+  for (const k of Object.keys(o)) { const r = spFindEntity(o[k], depth + 1); if (r) return r; }
+  return null;
+}
+// collects every song-like object (a spotify:track: uri plus a title) anywhere in the data, in page order
+function spCollect(o, out, seen, depth) {
+  if (!o || typeof o !== 'object' || depth > 16) return;
+  if (Array.isArray(o)) { for (const x of o) spCollect(x, out, seen, depth + 1); return; }
+  const uri = typeof o.uri === 'string' ? o.uri : (o.type === 'track' && typeof o.id === 'string' ? 'spotify:track:' + o.id : '');
+  const m = /^spotify:track:([A-Za-z0-9]+)$/.exec(uri);
+  if (m) {
+    const title = spClean(o.title || o.name);
+    let artist = spClean(o.subtitle);
+    if (!artist && Array.isArray(o.artists)) artist = o.artists.map((a) => spClean(a && a.name)).filter(Boolean).join(', ');
+    if (title && !seen.has(m[1])) { seen.add(m[1]); out.push({ id: m[1], title, artist }); }
+    return;
+  }
+  for (const k of Object.keys(o)) spCollect(o[k], out, seen, depth + 1);
+}
+// every <script> that holds JSON (plain, or URL-encoded as older embed pages had it)
+function spJsonBlocks(html) {
+  const blocks = [];
+  const re = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
+  let m;
+  while ((m = re.exec(html))) {
+    const t = m[1].trim();
+    if (t.length < 100) continue;
+    let j = null;
+    if (t[0] === '{' || t[0] === '[') { try { j = JSON.parse(t); } catch { j = null; } }
+    else if (/^%7B/i.test(t)) { try { j = JSON.parse(decodeURIComponent(t)); } catch { j = null; } }
+    if (j) blocks.push(j);
+  }
+  return blocks;
+}
+function spMeta(html, prop) {
+  const m = new RegExp('<meta[^>]+(?:property|name)="' + prop + '"[^>]+content="([^"]*)"', 'i').exec(html) || new RegExp('<meta[^>]+content="([^"]*)"[^>]+(?:property|name)="' + prop + '"', 'i').exec(html);
+  return m ? m[1].replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'") : '';
+}
+// { name, tracks: [{ id, title, artist }], image } from an embed page, or null when it holds no songs
+function spParseEmbed(html) {
+  html = String(html || '');
+  for (const j of spJsonBlocks(html)) {
+    const ent = spFindEntity(j, 0);
+    const tracks = [], seen = new Set();
+    if (ent) spCollect(ent.trackList, tracks, seen, 0);
+    if (!tracks.length) spCollect(j, tracks, seen, 0);
+    if (!tracks.length) continue;
+    let image = '';
+    const srcs = (ent && ((ent.coverArt && ent.coverArt.sources) || (ent.visualIdentity && ent.visualIdentity.image))) || [];
+    if (Array.isArray(srcs)) {
+      const best = srcs.filter((x) => x && typeof x.url === 'string').sort((a, b) => (b.width || b.maxWidth || 0) - (a.width || a.maxWidth || 0))[0];
+      if (best && /^https:\/\//i.test(best.url)) image = best.url;
+    }
+    if (!image) { const og = spMeta(html, 'og:image'); if (/^https:\/\//i.test(og)) image = og; }
+    const name = spClean((ent && (ent.name || ent.title)) || spMeta(html, 'og:title'));
+    return { name, tracks, image };
+  }
+  return null;
+}
+// a short reason for a page that held no songs (shown to you, so a failure can be told apart)
+function spExplain(html) {
+  html = String(html || '');
+  if (/captcha|just a moment|access denied|unusual traffic/i.test(html.slice(0, 20000))) return 'blocked by a bot check, ' + html.length + ' bytes';
+  const n = spJsonBlocks(html).length;
+  return 'no song list in the page (' + html.length + ' bytes, ' + n + ' data block' + (n === 1 ? '' : 's') + (/__NEXT_DATA__/.test(html) ? ', has page data' : ', no page data') + ')';
+}
+const spCache = new Map();
+async function spotifyPlaylist(id) {
+  if (!/^[A-Za-z0-9]{10,40}$/.test(id || '')) throw new Error('bad playlist id');
+  const hit = spCache.get(id);
+  if (hit && Date.now() - hit.t < 60000) return hit.v;
+  const r = await fetch('https://open.spotify.com/embed/playlist/' + id, {
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'en-US,en;q=0.9'
+    },
+    redirect: 'follow',
+    signal: AbortSignal.timeout(15000)
+  });
+  if (!r.ok) throw new Error('Spotify answered HTTP ' + r.status);
+  const html = await r.text();
+  const v = spParseEmbed(html);
+  if (!v) throw new Error(spExplain(html));
+  spCache.set(id, { t: Date.now(), v });
+  return v;
+}
+
 const server = http.createServer((req, res) => {
   // /status, only from this PC itself (not through the tunnel): lets a newly started relay check on this one
   const local = /^(::ffff:)?127\.0\.0\.1$|^::1$/.test(req.socket.remoteAddress || '') && !req.headers['cf-connecting-ip'] && !req.headers['x-forwarded-for'];
@@ -273,6 +368,20 @@ const server = http.createServer((req, res) => {
   if (req.url === '/hello') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify({ tag: tokenTag() }));
+    return;
+  }
+  // /<secret>/spotify?id=...: the songs of a public Spotify playlist (see above)
+  let ru = null;
+  try { ru = new URL(req.url, 'http://x'); } catch { /* falls through to the plain answer */ }
+  const seg = ru ? ru.pathname.split('/').filter(Boolean) : [];
+  if (seg.length === 2 && seg[1] === 'spotify') {
+    const head = { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' };
+    let given = '';
+    try { given = decodeURIComponent(seg[0]); } catch { /* wrong link */ }
+    if (!sameToken(given)) { res.writeHead(404, head); res.end('{}'); return; }
+    spotifyPlaylist(ru.searchParams.get('id'))
+      .then((v) => { log('Spotify playlist read for the app (' + v.tracks.length + ' songs)'); res.writeHead(200, head); res.end(JSON.stringify(v)); })
+      .catch((e) => { log('Spotify playlist lookup failed (' + e.message + ')'); res.writeHead(502, head); res.end(JSON.stringify({ error: e.message })); });
     return;
   }
   // a plain web request: tells you the relay is alive, nothing else
