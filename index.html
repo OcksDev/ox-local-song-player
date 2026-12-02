@@ -5894,6 +5894,10 @@
     const t = setTimeout(done, ms);
     pc.addEventListener('icegatheringstatechange', chk);
   });
+  // what kinds of addresses a connection description holds: host = this device's own, srflx = public one seen by STUN
+  // (needed to cross different networks), relay = TURN. The log shows these so a failed direct attempt can be understood.
+  const kinds = (sdp) => { const m = String(sdp || '').match(/ typ (host|srflx|prflx|relay)/g) || [], c = {}; m.forEach((x) => { x = x.slice(5); c[x] = (c[x] || 0) + 1; }); return Object.keys(c).map((k) => k + ' ' + c[k]).join(', ') || 'none'; };
+  const iceWatch = (pc, who, log) => pc.addEventListener('iceconnectionstatechange', () => log('direct: ' + who + ' connection ' + pc.iceConnectionState));
   // one ntfy message holds about 4 KB: if the connection details are too long, drop the least useful addresses (TCP ones)
   async function sealSdp(km, o) {
     let text = await seal(km, o);
@@ -5940,34 +5944,39 @@
       const opened = new Promise((res) => {
         pc.ondatachannel = (e) => { const dc = e.channel; dc.binaryType = 'arraybuffer'; if (dc.readyState === 'open') res(dc); else dc.addEventListener('open', () => res(dc), { once: true }); };
       });
+      iceWatch(pc, 'answer', log);
       await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
       await pc.setLocalDescription(await pc.createAnswer());
       await iceDone(pc, 3000);
       await sigPost(km, await sealSdp(km, { k: 'answer', id: offer.id, dev: DEV_ID, sdp: pc.localDescription.sdp }));
-      log('direct: answered, connecting');
+      log('direct: answered (our addresses: ' + kinds(pc.localDescription.sdp) + '; theirs: ' + kinds(offer.sdp) + ')');
       let timer;
       const dc = await Promise.race([opened, new Promise((r) => { timer = setTimeout(() => r(null), ms); })]);
       clearTimeout(timer);
       if (dc) return { dc, pc };
+      log('direct: no connection after ' + Math.round(ms / 1000) + ' s (state ' + pc.iceConnectionState + ')');
     } catch (e) { log('direct: ' + ((e && e.message) || 'failed')); }
     try { if (pc) pc.close(); } catch { /* ignore */ }
     return null;
   }
   // the device that is waiting leaves an offer in the mailbox and listens for the answer. onOpen(dc, pc) runs if a direct channel opens.
-  // Returns stop(keepConnection): stops listening (and withdraws the offer if nobody took it).
-  function directOffer(km, onOpen, log) {
+  // Two devices that both leave an offer at the same moment would never answer each other, so the one with the larger device id
+  // gives way: onYield(theirOffer) is called, and it answers theirs instead.
+  // Returns stop(keepPc): stops listening, closes the connection (except keepPc) and withdraws the offer if nobody took it.
+  function directOffer(km, onOpen, log, onYield, onEnd) {
     let stopped = false, answered = false, pc = null, live = null;
     const id = Math.random().toString(36).slice(2, 10);
-    const stop = (keep) => {
+    const stop = (keepPc) => {
       if (stopped) return;
       stopped = true;
       try { if (live) live.abort(); } catch { /* ignore */ }
-      if (!keep) { try { if (pc) pc.close(); } catch { /* ignore */ } }
+      if (pc && pc !== keepPc) { try { pc.close(); } catch { /* ignore */ } }
       if (!answered) seal(km, { k: 'bye', id, dev: DEV_ID }).then((t) => sigPost(km, t)).catch(() => {});
     };
     (async () => {
       try {
         pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+        iceWatch(pc, 'offer', log);
         const dc = pc.createDataChannel('oxlsp', { ordered: true });
         dc.binaryType = 'arraybuffer';
         dc.addEventListener('open', () => { if (!stopped) onOpen(dc, pc); });
@@ -5975,7 +5984,10 @@
         await iceDone(pc, 3000);
         if (stopped) return;
         let last = await sigPost(km, await sealSdp(km, { k: 'offer', id, dev: DEV_ID, sdp: pc.localDescription.sdp }));
-        log('direct: offer posted, waiting for the other device');
+        log('direct: offer posted (our addresses: ' + kinds(pc.localDescription.sdp) + '), waiting for the other device');
+        // an offer that was posted a moment before ours may have been missed: if it belongs to a device that must win, answer it
+        const early = await directFind(km);
+        if (early && early.dev < DEV_ID && !stopped && onYield) { onYield(early); return; }
         while (!stopped && !answered) {
           const c = new AbortController(), timer = setTimeout(() => c.abort(), 120000);
           live = c;
@@ -5994,69 +6006,104 @@
                 if (!m || m.event !== 'message') continue;
                 last = m.id || last;
                 const o = await unseal(km, m.message);
+                if (o && o.k === 'offer' && o.dev !== DEV_ID && o.dev < DEV_ID && !answered && !stopped && onYield) { c.abort(); onYield(o); return; }
                 if (o && o.k === 'answer' && o.id === id && !answered && !stopped) {
                   answered = true;
                   c.abort();
+                  log('direct: answer received (theirs: ' + kinds(o.sdp) + ')');
                   await pc.setRemoteDescription({ type: 'answer', sdp: o.sdp });
-                  log('direct: answer received, connecting');
                 }
               }
             }
           } catch { /* the stream dropped or was stopped: look again unless finished */ } finally { clearTimeout(timer); }
           if (!stopped && !answered) await new Promise((r2) => setTimeout(r2, 1000));
         }
-      } catch (e) { log('direct: ' + ((e && e.message) || 'failed')); }
+      } catch (e) { log('direct: ' + ((e && e.message) || 'failed')); if (!stopped && onEnd) onEnd(); }
     })();
     return stop;
   }
   // ==DIRECT-END==
-  // A channel that looks like the one relayChannel gives. It finds the relay through the sync key (the relay announces its current
-  // address, encrypted, in the key's mailbox) and connects straight to it: no direct device-to-device attempt first.
-  // While no relay has announced itself yet (for example it was just started from the app) it keeps looking for up to waitMs.
-  // hooks: onPhase('find' | 'relay'), onWait, onRetry, log
+  // A channel that looks like the one relayChannel gives. Two ways to reach the other device are tried AT THE SAME TIME, with no waiting
+  // for one before the other: (1) a direct connection (offer/answer through the sync key's mailbox), (2) the relay on your PC, found
+  // through the sync key (the relay announces its current address, encrypted, in the key's mailbox). Both devices run both, so there
+  // can be two channels up at once. To make sure both devices end up on the SAME one, every channel that opens first exchanges a tiny
+  // greeting; the device with the smaller random number is the leader: it picks the first channel on which it hears the other's
+  // greeting, says "use this" on it, and the other device uses only the channel where that arrives. The sync engine sees one channel.
+  // hooks: onPhase('find' | 'relay'), onWait, onRetry, log, starting, quiet, localPort
   function keyRelayChannel(key, hooks, waitMs) {
     const ch = new EventTarget();
     ch.readyState = 'connecting'; ch.binaryType = 'arraybuffer'; ch.bufferedAmountLowThreshold = 0; ch.why = '';
     const fire = (type, extra) => { const ev = Object.assign(new Event(type), extra || {}); ch.dispatchEvent(ev); const h = ch['on' + type]; if (typeof h === 'function') h.call(ch, ev); };
-    let target = null, poll = null, findTimer = null, ended = false, userClosed = false, opened = false, liveAbort = null;
-    let dstop = null, dpc = null, committed = false; // direct connection: stop-function of our offer, its connection, and "the direct channel won"
+    let target = null, poll = null, findTimer = null, ended = false, userClosed = false, liveAbort = null;
+    let committed = null, dstop = null, directBusy = 0, relayStarted = false, relayEnded = false;
+    const cands = new Set();                       // channels that are up or coming up: { t, kind: 'relay' | 'direct', pc }
+    const myNonce = Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 8);
     const phase = (p) => { if (hooks && hooks.onPhase) hooks.onPhase(p); };
     const log = (m) => { if (hooks && hooks.log) hooks.log(m); };
     Object.defineProperty(ch, 'bufferedAmount', { get: () => (target ? target.bufferedAmount : 0) });
     ch.send = (d) => target.send(d);
-    const finish = () => { if (ended) return; ended = true; clearTimeout(findTimer); clearInterval(poll); try { if (liveAbort) liveAbort.abort(); } catch { /* ignore */ } try { if (dstop) dstop(); } catch { /* ignore */ } try { if (dpc) dpc.close(); } catch { /* ignore */ } ch.readyState = 'closed'; fire('close'); };
-    ch.close = () => { userClosed = true; clearTimeout(findTimer); try { if (liveAbort) liveAbort.abort(); } catch { /* ignore */ } try { if (target) target.close(); } catch { /* ignore */ } if (!opened) finish(); };
-    const wire = (t) => {
-      target = t;
-      const up = () => {
-        if (opened || ended) return;
-        opened = true;
-        try { if (dstop && !committed) dstop(); } catch { /* ignore */ } // the relay paired first: withdraw the direct offer
-        ch.readyState = 'open'; fire('open');
-        poll = setInterval(() => { if (t.bufferedAmount <= ch.bufferedAmountLowThreshold) fire('bufferedamountlow'); }, 40);
-      };
-      t.addEventListener('message', (e) => { if (t === target && opened) fire('message', { data: e.data }); });
-      t.addEventListener('close', () => { if (t !== target) return; if (!opened) ch.why = t.why || ch.why; finish(); });
-      t.addEventListener('open', () => { if (t === target) up(); });
-      if (t.readyState === 'open') up();
+    const closeCand = (c) => { cands.delete(c); try { c.t.close(); } catch { /* ignore */ } try { if (c.pc) c.pc.close(); } catch { /* ignore */ } };
+    const finish = () => {
+      if (ended) return;
+      ended = true; clearTimeout(findTimer); clearInterval(poll);
+      try { if (liveAbort) liveAbort.abort(); } catch { /* ignore */ }
+      try { if (dstop) dstop(); } catch { /* ignore */ }
+      for (const c of [...cands]) closeCand(c);
+      ch.readyState = 'closed'; fire('close');
+    };
+    ch.close = () => {
+      userClosed = true; clearTimeout(findTimer);
+      try { if (liveAbort) liveAbort.abort(); } catch { /* ignore */ }
+      try { if (target) target.close(); } catch { /* ignore */ }
+      if (!committed) finish();
+    };
+    // the relay gave up (or never came) and no direct attempt can still succeed: report it
+    const maybeFinish = () => { if (!committed && relayEnded && !directBusy) finish(); };
+    // this channel is THE channel: the engine sees it open, everything else is closed
+    const commit = (c) => {
+      if (committed || ended || userClosed) return;
+      committed = c; target = c.t;
+      log(c.kind === 'direct' ? 'using the direct connection' : 'using the relay');
+      clearTimeout(findTimer);
+      try { if (liveAbort) liveAbort.abort(); } catch { /* ignore */ }
+      try { if (dstop) dstop(c.pc); } catch { /* ignore */ }
+      for (const o of [...cands]) if (o !== c) closeCand(o);
+      ch.readyState = 'open'; fire('open');
+      poll = setInterval(() => { if (target.bufferedAmount <= ch.bufferedAmountLowThreshold) fire('bufferedamountlow'); }, 40);
+    };
+    const addCand = (t, kind, pc) => {
+      const c = { t, kind, pc: pc || null, hi: false };
+      cands.add(c);
+      const hi = () => { if (c.hi || ended) return; c.hi = true; try { t.send('OXLSP-HI ' + myNonce); } catch { /* ignore */ } };
+      t.addEventListener('open', hi);
+      if (t.readyState === 'open') hi();
+      t.addEventListener('message', (e) => {
+        if (ended) return;
+        const d = e.data, proto = typeof d === 'string' && d.startsWith('OXLSP-');
+        if (committed === c) { if (!proto) fire('message', { data: d }); return; }
+        if (committed || !proto) return;
+        if (d.startsWith('OXLSP-HI ')) { if (myNonce < d.slice(9)) { try { t.send('OXLSP-USE'); } catch { /* ignore */ } commit(c); } }
+        else if (d === 'OXLSP-USE') commit(c);
+      });
+      t.addEventListener('close', () => {
+        cands.delete(c);
+        if (committed === c) return finish();
+        if (committed || ended) return;
+        if (kind === 'relay') { relayEnded = true; if (t.why) ch.why = t.why; maybeFinish(); }
+      });
+      return c;
+    };
+    const startRelay = (link) => {
+      if (relayStarted || committed || ended) return;
+      relayStarted = true;
+      phase('relay');
+      addCand(relayChannel(link, AUTO_ROOM, hooks && hooks.onWait, hooks && hooks.onRetry, true, 40), 'relay');
     };
     (async () => {
       let km;
       try { km = await keyMaterial(key); } catch { ch.why = 'This browser cannot do the secure pairing here (it needs https).'; return finish(); }
       const t0 = Date.now();
       let tries = 0;
-      // a direct channel opened while we were still waiting for the relay: use it and drop the relay attempt
-      const directWin = (dc, pc) => {
-        if (opened || ended || userClosed || committed) { try { pc.close(); } catch { /* ignore */ } return; }
-        committed = true; dpc = pc;
-        log('direct connection established');
-        const old = target;
-        clearTimeout(findTimer);
-        try { if (liveAbort) liveAbort.abort(); } catch { /* ignore */ }
-        wire(dc);
-        try { if (old) old.close(); } catch { /* ignore */ }
-        try { if (dstop) dstop(true); } catch { /* ignore */ }
-      };
       const look = async () => {
         if (committed) return;
         if (ended || userClosed) return finish();
@@ -6070,10 +6117,10 @@
               if (committed) return;
               if (ended || userClosed) return finish();
               log('relay found on this PC, connecting directly');
-              phase('relay');
-              wire(relayChannel('ws://127.0.0.1:' + hooks.localPort + '/' + km.token, AUTO_ROOM, hooks.onWait, hooks.onRetry, true, 40));
+              startRelay('ws://127.0.0.1:' + hooks.localPort + '/' + km.token);
               return;
             }
+            if (committed) return;
             if (ended || userClosed) return finish();
             if (Date.now() - l0 >= lwait) break;
             await new Promise((r2) => setTimeout(r2, 200));
@@ -6083,12 +6130,7 @@
         try { link = await discoverRelay(km); } catch { /* ignore */ }
         if (committed) return;
         if (ended || userClosed) return finish();
-        if (link) {
-          log('relay address found through the sync key');
-          phase('relay');
-          wire(relayChannel(link, AUTO_ROOM, hooks && hooks.onWait, hooks && hooks.onRetry, true, 40));
-          return;
-        }
+        if (link) { log('relay address found through the sync key'); startRelay(link); return; }
         if (tries === 1 || tries % 6 === 0) log('no relay found yet: ' + discoverWhy);
         phase('find');
         const left = (waitMs || 0) - (Date.now() - t0);
@@ -6097,30 +6139,46 @@
           const live = await discoverRelayLive(km, Math.min(left, 40000), (c) => { liveAbort = c; });
           if (committed) return;
           if (ended || userClosed) return finish();
-          if (live) { log('relay announced itself'); phase('relay'); wire(relayChannel(live, AUTO_ROOM, hooks && hooks.onWait, hooks && hooks.onRetry, true, 40)); return; }
+          if (live) { log('relay announced itself'); startRelay(live); return; }
           findTimer = setTimeout(look, 300);
           return;
         }
         ch.why = 'No relay found. Start it on your PC.';
-        finish();
+        relayEnded = true;
+        maybeFinish();
       };
-      if (directOn()) {
-        // 1) someone is already waiting (their offer is in the mailbox): this device answers and tries the direct way FIRST
-        // 2) nobody is waiting: this device leaves an offer and, meanwhile, goes on looking for / starting the relay as before
-        let found = null;
-        try { found = await directFind(km); } catch { /* ignore */ }
-        if (ended || userClosed) return finish();
-        if (found) {
-          phase('direct');
-          const got = await directAnswer(km, found, 9000, log);
-          if (ended || userClosed) { if (got) { try { got.pc.close(); } catch { /* ignore */ } } return finish(); }
-          if (got) { committed = true; dpc = got.pc; log('direct connection established'); wire(got.dc); return; }
-          log('direct connection did not work, using the relay');
-        } else if (!(hooks && hooks.quiet)) {
-          dstop = directOffer(km, directWin, log);
-        }
-      }
-      look();
+      const direct = directOn();
+      if (direct) directBusy++; // placeholder: until we know whether a direct attempt runs, a missing relay must not end the session
+      look(); // the relay search starts at once; the direct attempt below runs next to it
+      if (!direct) return;
+      // someone already waiting (their offer is in the mailbox)? Answer it. Otherwise leave an offer of our own.
+      const answerOffer = (offer) => {
+        directBusy++;
+        directAnswer(km, offer, 20000, log).then((got) => {
+          directBusy--;
+          if (!got) { log('direct connection did not work'); return maybeFinish(); }
+          if (ended || userClosed || committed) { try { got.pc.close(); } catch { /* ignore */ } return; }
+          addCand(got.dc, 'direct', got.pc);
+        });
+      };
+      const makeOffer = () => {
+        directBusy++;
+        dstop = directOffer(km, (dc, pc) => {
+          if (ended || userClosed || committed) { try { pc.close(); } catch { /* ignore */ } return; }
+          addCand(dc, 'direct', pc);
+        }, log, (theirs) => {                                  // both devices offered at once and the other one wins: answer theirs
+          log('direct: both devices made an offer, answering the other one');
+          try { if (dstop) dstop(); } catch { /* ignore */ }
+          dstop = null; directBusy--;
+          answerOffer(theirs);
+        }, () => { directBusy--; maybeFinish(); });            // the offer attempt failed outright
+      };
+      let found = null;
+      try { found = await directFind(km); } catch { /* ignore */ }
+      if (ended || userClosed || committed) return;
+      if (found) answerOffer(found);
+      else if (!(hooks && hooks.quiet)) makeOffer();
+      directBusy--; maybeFinish();
     })();
     return ch;
   }
@@ -6720,8 +6778,7 @@
     if (s.statusEl && s.statusEl.isConnected) s.statusEl.textContent = text;
   }
   const waitText = (s) => {
-    if (s.phase === 'direct') return 'Connecting directly\u2026';
-    if (s.phase === 'find') return s.starting ? 'Starting relay\u2026' : 'Looking for relay\u2026';
+    if (s.phase === 'find') return s.starting ? 'Starting relay\u2026' : 'Looking for other device\u2026';
     if (s.busy) return 'Relay busy. Retrying\u2026';
     if (!s.relayOk) return 'Connecting\u2026';
     if (s.auto) return 'Waiting for other device\u2026';
