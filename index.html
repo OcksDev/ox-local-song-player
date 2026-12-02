@@ -425,7 +425,7 @@
   li.plrow .pick { padding: 11px 8px; }
   .handle { background: none; border: 0; color: var(--muted); padding: 12px 4px 12px 12px; touch-action: none; display: grid; place-items: center; }
   .handle svg { width: 22px; height: 22px; fill: currentColor; }
-  li.plrow.dragging { z-index: 10; box-shadow: 0 8px 24px rgba(0,0,0,0.7); }
+  li.plrow.dragging { z-index: 10; box-shadow: 0 8px 24px rgba(0,0,0,0.7); will-change: transform; } /* its own layer: each finger move only shifts that layer */
   li.plrow.dragging .slide { background: var(--panel-2); }
   @media (prefers-reduced-motion: no-preference) {
     li, .add-btn, .controls button, .tabs button { transition: background-color .15s; }
@@ -3400,7 +3400,10 @@
     const n = rows.length;
     const i = rows.indexOf(li);
     if (i < 0) return;
-    list.classList.add('reordering'); // rows glide while shifting
+    // Rows glide while shifting. The glide is set on each row that actually moves (not by a class on the whole list), because
+    // switching a class on a list of thousands of rows makes the browser recalculate the style of every one of them,
+    // at the start of the drag and again at the end.
+    const touched = new Set();
     const GAP = 2;
     const startScroll = main.scrollTop;
     // Nothing is measured up front: a long list used to be laid out and measured row by row before the drag could
@@ -3412,7 +3415,7 @@
     const mainRect = main.getBoundingClientRect();
     const bottomLimit = opts.bottomEl ? Math.min(mainRect.bottom, opts.bottomEl.getBoundingClientRect().top) : mainRect.bottom;
     const startY = e.clientY;
-    let lastY = startY, target = i, prevTarget = i, raf = 0, dragging = true;
+    let lastY = startY, target = i, prevTarget = i, raf = 0, dragging = true, lastDy = NaN;
     try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     li.classList.add('dragging');
     if (opts.onStart) opts.onStart();
@@ -3421,6 +3424,8 @@
     // only the rows between the old and new drop spot change, not the whole list
     const update = () => {
       const dy = (lastY - startY) + (main.scrollTop - startScroll);
+      if (dy === lastDy) return; // nothing moved since the last frame: no style writes, no layout reads
+      lastDy = dy;
       li.style.transform = 'translateY(' + dy + 'px)';
       const center = base_i + hDrag / 2 + dy;
       // start the search close to where the row was, so it only has to look at a few rows
@@ -3446,7 +3451,9 @@
         let shift = 0;
         if (i < target && k > i && k <= target) shift = -(hDrag + GAP);
         else if (i > target && k >= target && k < i) shift = hDrag + GAP;
-        rows[k].style.transform = shift ? 'translateY(' + shift + 'px)' : '';
+        const r = rows[k];
+        if (shift) { if (!touched.has(r)) { touched.add(r); r.style.transition = 'transform .15s ease'; } r.style.transform = 'translateY(' + shift + 'px)'; }
+        else r.style.transform = '';
       }
       prevTarget = target;
     };
@@ -3472,9 +3479,8 @@
       setTimeout(async () => {
         if (target !== i) await opts.onMove(i, target);
         // settle everything in place: no animation, no rebuild of the list
-        list.classList.remove('reordering');
-        const a = Math.min(i, target, prevTarget), b = Math.max(i, target, prevTarget);
-        for (let k = a; k <= b; k++) rows[k].style.transform = '';
+        for (const r of touched) { r.style.transition = ''; r.style.transform = ''; }
+        touched.clear();
         li.style.transition = '';
         li.style.transform = '';
         li.classList.remove('dragging');
