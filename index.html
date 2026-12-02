@@ -108,6 +108,7 @@
   .plnamerow { display: grid; grid-template-columns: 72px minmax(0, 1fr) 72px; align-items: center; margin-bottom: 6px; }
   .plnamerow .back { justify-self: start; padding: 8px 0; white-space: nowrap; }
   .plnamerow.hasyt { margin-bottom: 0; }
+  .ytsub.second { margin-top: 0; }
   .ytsub { display: block; margin: -8px auto 6px; padding: 2px 10px; line-height: 1.2; background: none; border: 0; font: inherit; font-size: 12px; color: var(--muted); }
   .ytsub b { color: var(--accent); font-weight: 600; }
   .ytsub { position: relative; }
@@ -627,6 +628,7 @@
   li.plitem .title { font-size: 20px; }
   li.plitem .meta { font-size: 14px; }
   li.plitem .title .ytbadge { max-width: 0; margin-right: 0; opacity: 0; transform: scale(0); overflow: hidden; }
+  li.plitem .art .ytbadge.corner.left { right: auto; left: 4px; }
   li.plitem .art .ytbadge.corner { position: absolute; right: 4px; bottom: 4px; margin: 0; padding: 2px 4px; font-size: 15px; line-height: 1;
     background: rgba(0, 0, 0, .6); border-radius: 7px; transform-origin: right bottom; }
   main.plcompact li.plitem .art { width: 44px; height: 44px; border-radius: 29%; }
@@ -2828,6 +2830,15 @@
           corner.setAttribute('aria-hidden', 'true');
           row.querySelector('.art').appendChild(corner);
         }
+        if (pl.spotify) {
+          row.querySelector('.title').prepend(mkSpIcon());
+          const corner = mkSpIcon();
+          corner.classList.add('corner');
+          if (pl.youtube) corner.classList.add('left'); // both links: YouTube keeps the right corner
+          corner.removeAttribute('role');
+          corner.setAttribute('aria-hidden', 'true');
+          row.querySelector('.art').appendChild(corner);
+        }
         list.appendChild(row);
       }
       return;
@@ -2842,7 +2853,7 @@
     const h = document.createElement('h2');
     h.textContent = pl.name;
     const nameRow = document.createElement('div');
-    nameRow.className = 'plnamerow' + (pl.youtube ? ' hasyt' : '');
+    nameRow.className = 'plnamerow' + (pl.youtube || pl.spotify ? ' hasyt' : '');
     back.setAttribute('aria-label', 'Back to playlists');
     nameRow.append(
       back,
@@ -2857,6 +2868,15 @@
       sub.innerHTML = 'Connected To: <b>YouTube</b>';
       sub.setAttribute('aria-label', 'Connected to YouTube. Open the YouTube playlist');
       sub.addEventListener('click', () => window.open(pl.youtube.url, '_blank', 'noopener'));
+      pin.appendChild(sub);
+    }
+    if (pl.spotify) {
+      const sub = document.createElement('button');
+      sub.type = 'button';
+      sub.className = 'ytsub' + (pl.youtube ? ' second' : '');
+      sub.innerHTML = 'Connected To: <b>Spotify</b>';
+      sub.setAttribute('aria-label', 'Connected to Spotify. Open the Spotify playlist');
+      sub.addEventListener('click', () => window.open(pl.spotify.url, '_blank', 'noopener'));
       pin.appendChild(sub);
     }
     if (covers.has(pl.id)) {
@@ -3875,9 +3895,14 @@
       const nIgn = (pl.youtube.ignored || []).length;
       if (nIgn) sheetOpt(panel, 'Ignored videos (' + nIgn + ')\u2026', () => { closeSheet(); afterSheet(() => openIgnoredSheet(pl)); });
       sheetOpt(panel, 'Unlink from YouTube', () => { closeSheet(); unlinkYoutube(pl); });
-    } else {
-      sheetOpt(panel, 'Link\u2026', () => { closeSheet(); afterSheet(() => openLinkMenu(pl)); });
     }
+    if (pl.spotify) {
+      const sob = sheetOpt(panel, 'Open on Spotify', () => { closeSheet(); window.open(pl.spotify.url, '_blank', 'noopener'); });
+      sob.prepend(mkSpIcon(''));
+      sheetOpt(panel, 'Refresh cover from Spotify', () => { closeSheet(); refreshSpotify(pl); });
+      sheetOpt(panel, 'Unlink from Spotify', () => { closeSheet(); unlinkSpotify(pl); });
+    }
+    if (!pl.youtube || !pl.spotify) sheetOpt(panel, 'Link\u2026', () => { closeSheet(); afterSheet(() => openLinkMenu(pl)); });
     sheetOpt(panel, 'Delete playlist', () => { closeSheet(); deletePlaylist(pl); }, true);
     sheetCancel(panel, 'Cancel');
     showSheet();
@@ -5428,7 +5453,8 @@
           sort: plSort(p),
           sortSeed: p.sortSeed || null,
           createdAt: p.createdAt || null,
-          youtube: cleanYt(p.youtube, (sid) => (goodIds.has(sid) ? sid : undefined)) // linked YouTube playlist + its videos, or null
+          youtube: cleanYt(p.youtube, (sid) => (goodIds.has(sid) ? sid : undefined)), // linked YouTube playlist + its videos, or null
+          spotify: cleanSp(p.spotify) // linked Spotify playlist (link + name), or null
         };
         const du = covers.get(p.id);
         if (du) {
@@ -5603,6 +5629,7 @@
         const cStart = off;
         if (p.coverSize) off += p.coverSize;
         const impYt = cleanYt(p.youtube, (sid) => idMap.get(sid)); // song ids in the backup become ids here
+        const impSp = cleanSp(p.spotify);
         // a YouTube-linked playlist merges into the one already linked to the same YouTube playlist, even if renamed
         const existing = (impYt && playlists.find((x) => x.youtube && x.youtube.id === impYt.id)) || byName.get(p.name);
         let plId;
@@ -5625,6 +5652,10 @@
               if (!fresh.length) await savePlaylist(existing);
             }
           }
+          if (impSp && !existing.spotify) {
+            existing.spotify = impSp;
+            if (!fresh.length) await savePlaylist(existing);
+          }
           if (fresh.length) {
             existing.songIds = [...existing.songIds, ...fresh];
             const am = addedMap(existing);
@@ -5639,6 +5670,7 @@
           if (typeof p.sortSeed === 'number' && p.sortSeed > 0) rec.sortSeed = p.sortSeed;
           rec.createdAt = typeof p.createdAt === 'number' && p.createdAt > 0 ? p.createdAt : Date.now();
           if (impYt) rec.youtube = impYt;
+          if (impSp) rec.spotify = impSp;
           const id = await dbRun('playlists', 'readwrite', (s) => s.add(rec));
           byName.set(p.name, { id, ...rec });
           plId = id;
@@ -6327,7 +6359,7 @@
       const am = p.addedAt && typeof p.addedAt === 'object' ? p.addedAt : {};
       for (const id of p.songIds || []) { const k = idToKey.get(id); if (!k) continue; ks.push(k); at.push(am[id] || 0); }
       uidToId.set(p.uid, p.id);
-      man.playlists.push({ u: p.uid, n: p.name, mod: p.mod || 0, c: p.createdAt || 0, so: p.sort || 'manual', sd: p.sortSeed || 0, ks, at, yt: cleanYt(p.youtube, (sid) => idToKey.get(sid)), cv: coverOf.has(p.id) ? 1 : 0 });
+      man.playlists.push({ u: p.uid, n: p.name, mod: p.mod || 0, c: p.createdAt || 0, so: p.sort || 'manual', sd: p.sortSeed || 0, ks, at, yt: cleanYt(p.youtube, (sid) => idToKey.get(sid)), sp: cleanSp(p.spotify), cv: coverOf.has(p.id) ? 1 : 0 });
     }
     return { man, keyToRec, coverOf, uidToId, tombs, localSongCount: keyToRec.size };
   }
@@ -6523,6 +6555,8 @@
             const rec = { name: R.n, songIds: m.ids, addedAt: m.at, sort: SORTS.some((x) => x.key === R.so) ? R.so : 'manual', createdAt: R.c || Date.now(), uid: R.u, mod: R.mod || Date.now() };
             if (R.sd > 0) rec.sortSeed = R.sd;
             if (yt) rec.youtube = yt;
+            const spN = cleanSp(R.sp);
+            if (spN) rec.spotify = spN;
             const id = await dbRun('playlists', 'readwrite', (s) => s.add(rec));
             if (R.cv) wantCov.set(R.u, id);
             sum.playlists++;
@@ -6539,6 +6573,8 @@
               L.sort = SORTS.some((x) => x.key === R.so) ? R.so : 'manual';
               if (R.sd > 0) L.sortSeed = R.sd; else delete L.sortSeed;
               if (yt) L.youtube = yt; else delete L.youtube;
+              const spT = cleanSp(R.sp);
+              if (spT) L.spotify = spT; else delete L.spotify;
               L.mod = rm || L.mod || Date.now();
               dirty.add(L);
               if (!mirror || before !== JSON.stringify([L.name, L.songIds, L.sort])) sum.playlists++;
@@ -6549,6 +6585,8 @@
             const have = new Set(L.songIds || []), add = m.ids.filter((id) => !have.has(id));
             const am = addedMap(L);
             if (add.length) { L.songIds = [...(L.songIds || []), ...add]; const now = Date.now(); add.forEach((id, k) => { am[id] = m.at[id] || now + k; }); }
+            const spC = cleanSp(R.sp);
+            if (spC && !L.spotify) L.spotify = spC;
             if (yt) {
               if (!L.youtube) L.youtube = yt;
               else if (L.youtube.id === yt.id) {
@@ -7146,6 +7184,145 @@
     if (pl) setTimeout(() => syncYoutube(pl, { quiet: true }), 1200); // then fetch its videos
     return pl;
   }
+  // ---------- Spotify-linked playlists ----------
+  // pl.spotify = { id, url, name } : just the link, the playlist's name and its cover image (the songs are not read yet).
+  // The cover is stored like any other playlist cover; the name is from Spotify's public oEmbed (no login or key needed).
+  const SP_ICON = '<svg class="yt" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#1db954"/><path d="M5.9 9c4.1-1.2 8.7-.9 12.3 1.3M6.7 12.3c3.5-1 7.1-.7 10 1M7.5 15.4c2.8-.8 5.4-.5 7.7.8" fill="none" stroke="#000" stroke-width="1.7" stroke-linecap="round"/></svg>';
+  function mkSpIcon(label) {
+    const s = document.createElement('span');
+    s.className = 'ytbadge';
+    s.innerHTML = SP_ICON;
+    s.setAttribute('role', 'img');
+    s.setAttribute('aria-label', label || 'Linked to a Spotify playlist');
+    return s;
+  }
+  // accepts open.spotify.com/playlist/... links (with or without /intl-xx/ or ?si=...), spotify:playlist:... and a bare playlist ID
+  function parseSpPlaylist(text) {
+    const raw = String(text || '').trim();
+    if (!raw) return null;
+    const okId = (id) => /^[A-Za-z0-9]{10,40}$/.test(id || '');
+    const mk = (id) => ({ id, url: 'https://open.spotify.com/playlist/' + id });
+    const uri = raw.match(/^spotify:playlist:([A-Za-z0-9]+)$/i);
+    if (uri) return okId(uri[1]) ? mk(uri[1]) : null;
+    if (okId(raw)) return mk(raw);
+    let u;
+    try { u = new URL(/^[a-z]+:\/\//i.test(raw) ? raw : 'https://' + raw); } catch { return null; }
+    if (u.hostname.toLowerCase().replace(/^(www|m)\./, '') !== 'open.spotify.com') return null;
+    const seg = u.pathname.split('/').filter(Boolean);
+    const i = seg.indexOf('playlist');
+    const id = i >= 0 ? seg[i + 1] : '';
+    return okId(id) ? mk(id) : null;
+  }
+  // tidies a spotify record (from a backup or the other device)
+  function cleanSp(y) {
+    if (!y || typeof y !== 'object') return null;
+    const out = parseSpPlaylist(y.url || y.id);
+    if (!out) return null;
+    if (typeof y.name === 'string' && y.name.trim()) out.name = y.name.trim().slice(0, 200);
+    return out;
+  }
+  // name + cover image address of a public Spotify playlist; empty strings when it could not be read
+  async function spLookup(sp) {
+    const q = encodeURIComponent(sp.url);
+    for (const url of ['https://open.spotify.com/oembed?url=' + q, 'https://noembed.com/embed?url=' + q]) {
+      const j = await fetchJson(url, 8000);
+      if (!j || j.error) continue;
+      const name = typeof j.title === 'string' ? j.title.trim() : '';
+      const image = typeof j.thumbnail_url === 'string' && /^https:\/\//i.test(j.thumbnail_url) ? j.thumbnail_url : '';
+      if (name || image) return { name, image };
+    }
+    return { name: '', image: '' };
+  }
+  // downloads the cover image; if the image host refuses cross-site requests, an image proxy is tried
+  async function spImageBlob(url) {
+    const tries = [url, 'https://images.weserv.nl/?fit=cover&w=512&h=512&url=' + encodeURIComponent(url.replace(/^https?:\/\//i, ''))];
+    for (const u of tries) {
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 10000);
+      try {
+        const r = await fetch(u, { signal: ctl.signal });
+        if (!r.ok) continue;
+        const b = await r.blob();
+        if (b.type.startsWith('image/')) return b;
+      } catch { /* try the next one */ } finally { clearTimeout(t); }
+    }
+    return null;
+  }
+  async function setSpCover(pl, image) {
+    if (!image) return false;
+    try {
+      const blob = await spImageBlob(image);
+      if (!blob) return false;
+      await storeCover(pl.id, await makeCover(blob));
+      if (queuePlId === pl.id) refreshSessionMeta();
+      return true;
+    } catch { return false; }
+  }
+  // refresh the cover (and the remembered Spotify name) of a linked playlist
+  async function refreshSpotify(pl, o = {}) {
+    if (!pl || !pl.spotify) return;
+    if (!o.quiet) toast('Getting the cover from Spotify...', { progress: true });
+    const info = await spLookup(pl.spotify);
+    if (!info.name && !info.image) { if (!o.quiet) toast('Could not reach Spotify. Is the playlist public?'); return; }
+    const gotCover = await setSpCover(pl, info.image);
+    if (info.name) pl.spotify.name = info.name;
+    try { await savePlaylist(pl); } catch { /* ignore */ }
+    await loadAll();
+    render();
+    if (!o.quiet) toast(gotCover ? 'Cover updated from Spotify' : 'Got the name, but not the cover image');
+  }
+  async function newSpotifyPlaylist() {
+    const sp = parseSpPlaylist(prompt('Paste a link to a Spotify playlist'));
+    if (!sp) { toast('That does not look like a Spotify playlist link'); return null; }
+    const already = playlists.find((p) => p.spotify && p.spotify.id === sp.id);
+    if (already) { toast('Already linked to "' + already.name + '"'); return already; }
+    toast('Looking up the playlist...', { progress: true });
+    const info = await spLookup(sp);
+    let name = info.name;
+    if (!name) {
+      // offline, private playlist, or the lookup was blocked: ask for the name instead
+      name = (prompt('Could not get the name from Spotify. Name this playlist:') || '').trim();
+      if (!name) return null;
+    }
+    sp.name = name;
+    const id = await dbRun('playlists', 'readwrite', (s) => s.add({ name, songIds: [], addedAt: {}, createdAt: Date.now(), spotify: sp }));
+    await loadAll();
+    const pl = playlists.find((p) => p.id === id) || null;
+    let gotCover = false;
+    if (pl) gotCover = await setSpCover(pl, info.image);
+    await loadAll();
+    toast('Created "' + name + '"' + (gotCover || !info.image ? '' : ' (no cover image)'));
+    return playlists.find((p) => p.id === id) || pl;
+  }
+  // turns a normal playlist into one linked to Spotify; its songs stay, and it gets Spotify's cover if it has none
+  async function linkToSpotify(pl) {
+    if (!pl || pl.spotify) return;
+    const raw = prompt('Paste a link to a Spotify playlist');
+    if (raw === null || !raw.trim()) return;
+    const sp = parseSpPlaylist(raw);
+    if (!sp) { toast('That does not look like a Spotify playlist link'); return; }
+    const other = playlists.find((p) => p.id !== pl.id && p.spotify && p.spotify.id === sp.id);
+    if (other) { toast('Already linked to "' + other.name + '"'); return; }
+    toast('Looking up the playlist...', { progress: true });
+    const info = await spLookup(sp);
+    if (info.name) sp.name = info.name;
+    pl.spotify = sp;
+    await savePlaylist(pl);
+    let gotCover = false;
+    if (!covers.has(pl.id)) gotCover = await setSpCover(pl, info.image);
+    await loadAll();
+    render();
+    toast('Linked to Spotify' + (gotCover ? ' and got its cover' : ''));
+  }
+  async function unlinkSpotify(pl) {
+    if (!pl || !pl.spotify) return;
+    if (!confirm('Unlink "' + pl.name + '" from Spotify? The playlist and its cover stay.')) return;
+    delete pl.spotify;
+    await savePlaylist(pl);
+    await loadAll();
+    toast('Unlinked from Spotify');
+    render();
+  }
   function openNewPlaylistMenu() {
     const panel = $('#sheetPanel');
     panel.innerHTML = '';
@@ -7156,6 +7333,8 @@
     sheetOpt(panel, 'Empty playlist', () => { closeSheet(); newPlaylist(); });
     const yb = sheetOpt(panel, 'From a YouTube playlist link…', () => { closeSheet(); newYoutubePlaylist().then(go); });
     if (yb) yb.prepend(mkYtIcon(''));
+    const sb = sheetOpt(panel, 'From a Spotify playlist link…', () => { closeSheet(); newSpotifyPlaylist().then(go); });
+    if (sb) sb.prepend(mkSpIcon(''));
     sheetCancel(panel, 'Cancel');
     showSheet();
   }
@@ -8213,8 +8392,14 @@
     const h = document.createElement('h3');
     h.textContent = 'Link "' + pl.name + '" to\u2026';
     panel.appendChild(h);
-    const yb = sheetOpt(panel, 'YouTube playlist\u2026', () => { closeSheet(); linkToYoutube(pl); });
-    if (yb) yb.prepend(mkYtIcon(''));
+    if (!pl.youtube) {
+      const yb = sheetOpt(panel, 'YouTube playlist\u2026', () => { closeSheet(); linkToYoutube(pl); });
+      if (yb) yb.prepend(mkYtIcon(''));
+    }
+    if (!pl.spotify) {
+      const sb = sheetOpt(panel, 'Spotify playlist\u2026', () => { closeSheet(); linkToSpotify(pl); });
+      if (sb) sb.prepend(mkSpIcon(''));
+    }
     sheetCancel(panel, 'Cancel');
     showSheet();
   }
