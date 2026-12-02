@@ -791,17 +791,18 @@
   html[data-theme="birthday"] .homebrand b i:nth-child(5) { color: #c59bff; }
   html[data-theme="birthday"] .homebrand b i::after { content: ''; position: absolute; left: 50%; top: 90%; width: 1.5px; height: 9px; margin-left: -.75px; background: rgba(255, 255, 255, .55); transform-origin: 50% 0; pointer-events: none; }
   /* April Fools: the colours are the usual purple on purpose. Only small things are off. */
-  html[data-theme="aprilfools"] .homebrand b i:nth-child(4) { transform: rotate(180deg); }
-  html[data-theme="aprilfools"] .homebrand span { transform: scaleX(-1); }
+  .homebrand.aprgone b { visibility: hidden; } /* the title has left: it lives on as .aprphys */
+  .aprphys { position: fixed; left: 0; top: 0; z-index: 12; font-size: 52px; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; color: var(--text);
+    white-space: nowrap; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: grab; will-change: transform; transform-origin: 50% 50%; }
+  .aprphys::before { content: ''; position: absolute; inset: -12px; } /* a bigger grab area than the letters */
+  .aprphys.grab { cursor: grabbing; }
   html[data-theme="aprilfools"] li:nth-child(9n) { margin-left: 3px; }
   html[data-theme="aprilfools"] li:nth-child(13n) { font-style: italic; }
   html[data-theme="aprilfools"] li:nth-child(11n) { filter: hue-rotate(9deg); }
   html[data-theme="aprilfools"] #seek { transform: translateY(1px) rotate(.25deg); }
   @media (prefers-reduced-motion: no-preference) {
     html[data-theme="aprilfools"] #playIcon { animation: tAprSpin 90s linear infinite; }
-    html[data-theme="aprilfools"] .homebrand b i:nth-child(2) { animation: tAprDrift 7s ease-in-out infinite; }
     @keyframes tAprSpin { to { transform: rotate(360deg); } }
-    @keyframes tAprDrift { 0%, 85%, 100% { transform: translateY(0); } 92% { transform: translateY(5px) rotate(4deg); } }
   }
   html[data-theme="vets"] .homebrand b i { color: #efe9d2; text-shadow: 0 2px 0 #0b0f08, 0 0 10px rgba(214, 178, 94, .35); }
   @media (prefers-reduced-motion: no-preference) {
@@ -3028,10 +3029,11 @@
     }
     const brand = document.createElement('div');
     brand.className = 'homebrand';
-    brand.innerHTML = '<b>' + [...'OXLSP'].map((ch, i) => '<i style="--i:' + i + '">' + ch + '</i>').join('') + '</b><span class="homever"></span><div class="hbfx" aria-hidden="true"></div>';
+    brand.innerHTML = '<b>' + [...brandWord()].map((ch, i) => '<i style="--i:' + i + '">' + ch + '</i>').join('') + '</b><span class="homever"></span><div class="hbfx" aria-hidden="true"></div>';
     brand.querySelector('.homever').textContent = versionOf(appVersion);
     brand.setAttribute('role', 'button');
-    brand.setAttribute('aria-label', 'OXLSP ' + versionOf(appVersion));
+    brand.setAttribute('aria-label', brandWord() + ' ' + versionOf(appVersion));
+    if (apr) brand.classList.add('aprgone'); // the physics title is already out roaming: keep the spot empty
     brand.addEventListener('click', () => { try { titleTap(brand); } catch { /* ignore */ } });
     const row = document.createElement('div');
     row.className = 'hrow';
@@ -10215,8 +10217,134 @@
     star5: 'M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z',
     david: 'M12 2L21.5 18.5H2.5zM12 22L2.5 5.5h19z'
   };
+  // ---------- April Fools: the title is a physics toy ----------
+  // Tapping the title knocks it loose. It then falls, bounces and spins around the whole screen (resting on top of the player bar),
+  // stays there on every screen, and can be grabbed, dragged and flung. It lives on <body>, so changing screens never touches it.
+  var apr = null; // the loose title: { el, x, y, vx, vy, a, w, hw, hh, drag, ... } (var: the home screen may ask before this code has run)
+  const aprOn = () => !!(activeTheme && activeTheme.id === 'aprilfools');
+  function brandWord() { try { return aprOn() ? 'OXSLP' : 'OXLSP'; } catch { return 'OXLSP'; } }
+  const aprTop = () => { const hd = document.querySelector('header'); return hd ? Math.max(0, (parseFloat(getComputedStyle(hd).paddingTop) || 14) - 14) : 0; }; // notch / status bar
+  const aprExt = (a) => { const c = Math.abs(Math.cos(a.a)), s = Math.abs(Math.sin(a.a)); return [c * a.hw + s * a.hh, s * a.hw + c * a.hh]; }; // half size of the tilted box
+  const aprPaint = (a) => { a.el.style.transform = 'translate(' + (a.x - a.hw).toFixed(1) + 'px, ' + (a.y - a.hh).toFixed(1) + 'px) rotate(' + a.a.toFixed(4) + 'rad)'; };
+  function aprStep(a, dt) {
+    const W = window.innerWidth, floor = footTop(window.innerHeight), top = a.top;
+    if (a.drag) {
+      a.vx = 0; a.vy = 0; a.w = 0;
+      a.a += (Math.max(-0.6, Math.min(0.6, a.dvx * 0.0006)) - a.a) * Math.min(1, 12 * dt); // it swings a little as you drag it
+    } else {
+      a.vy += 2400 * dt;
+      a.vx *= 1 - 0.1 * dt; a.w *= 1 - 0.5 * dt;
+      a.x += a.vx * dt; a.y += a.vy * dt; a.a += a.w * dt;
+    }
+    const [ex, ey] = aprExt(a);
+    let onFloor = false;
+    if (a.y + ey >= floor) {
+      a.y = floor - ey; onFloor = true;
+      if (a.vy > 0) {
+        const imp = a.vy;
+        a.vy = imp > 240 ? -imp * 0.55 : 0;                 // small bounces die out
+        a.vx *= 0.9;
+        if (imp > 240) a.w += a.vx / 120 * 0.8 + (Math.random() - 0.5) * Math.min(6, imp / 250); // a landing sets it spinning
+      }
+    }
+    if (a.y - ey < top) { a.y = top + ey; if (a.vy < 0) { a.vy = -a.vy * 0.55; a.w *= 0.8; } }
+    if (a.x - ex < 0) { a.x = ex; if (a.vx < 0) { a.vx = -a.vx * 0.55; a.w += a.vy * 0.0008; } }
+    if (a.x + ex > W) { a.x = W - ex; if (a.vx > 0) { a.vx = -a.vx * 0.55; a.w -= a.vy * 0.0008; } }
+    if (onFloor && !a.drag && Math.abs(a.vy) < 30) {         // lying on the floor: slide to a stop and tip over onto a flat side
+      a.vx *= 1 - Math.min(1, 5 * dt);
+      const tgt = Math.round(a.a / Math.PI) * Math.PI;
+      a.w += ((tgt - a.a) * 40 - a.w * 9) * dt;
+      if (Math.abs(a.vx) < 4 && Math.abs(a.w) < 0.08 && Math.abs(tgt - a.a) < 0.01) { a.a = tgt; a.vx = 0; a.vy = 0; a.w = 0; a.asleep = true; }
+    }
+  }
+  function aprLoop(now) {
+    const a = apr;
+    if (!a) return;
+    a.raf = requestAnimationFrame(aprLoop);
+    const dt = Math.min(0.033, (now - a.last) / 1000);
+    a.last = now; a.frame++;
+    if (a.frame % 30 === 0) a.top = aprTop();
+    if (a.asleep) {                                          // resting: only look now and then whether the floor or the window moved
+      if (a.frame % 15 === 0) { const [ex, ey] = aprExt(a); if (Math.abs(a.y + ey - footTop(window.innerHeight)) > 1 || a.x + ex > window.innerWidth + 1) a.asleep = false; }
+      if (a.asleep) return;
+    }
+    const n = Math.max(1, Math.ceil(dt / 0.008));            // small steps, so a fast fling cannot skip through a wall
+    for (let i = 0; i < n; i++) aprStep(a, dt / n);
+    aprPaint(a);
+  }
+  function aprDown(a, e) {
+    if (a.drag) return;
+    e.preventDefault(); e.stopPropagation();
+    try { a.el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    a.el.classList.add('grab');
+    a.asleep = false; a.dvx = 0;
+    const t0 = performance.now();
+    a.drag = { id: e.pointerId, ox: a.x - e.clientX, oy: a.y - e.clientY, x0: e.clientX, y0: e.clientY, t0, moved: false, s: [{ t: t0, x: e.clientX, y: e.clientY }] };
+    const move = (ev) => {
+      const d = a.drag;
+      if (!d || ev.pointerId !== d.id) return;
+      const now = performance.now();
+      if (Math.hypot(ev.clientX - d.x0, ev.clientY - d.y0) > 6) d.moved = true;
+      a.x = ev.clientX + d.ox; a.y = ev.clientY + d.oy;
+      d.s.push({ t: now, x: ev.clientX, y: ev.clientY });
+      while (d.s.length > 2 && now - d.s[0].t > 100) d.s.shift(); // only the last tenth of a second counts as the throw
+      const f = d.s[0];
+      a.dvx = (ev.clientX - f.x) / Math.max(16, now - f.t) * 1000;
+    };
+    const up = (ev) => {
+      const d = a.drag;
+      if (!d || ev.pointerId !== d.id) return;
+      const now = performance.now();
+      a.drag = null;
+      a.el.classList.remove('grab');
+      a.el.removeEventListener('pointermove', move); a.el.removeEventListener('pointerup', up); a.el.removeEventListener('pointercancel', up);
+      try { a.el.releasePointerCapture(ev.pointerId); } catch { /* ignore */ }
+      a.asleep = false;
+      if (!d.moved && now - d.t0 < 350) { a.vy = -rand(900, 1500); a.vx = rand(-500, 500); a.w = rand(-7, 7); return; } // a plain tap kicks it
+      const f = d.s[0], l = d.s[d.s.length - 1], span = Math.max(16, l.t - f.t), clamp = (v) => Math.max(-4000, Math.min(4000, v));
+      const held = now - l.t > 80;                           // it stopped moving before you let go: no throw
+      a.vx = held ? 0 : clamp((l.x - f.x) / span * 1000);
+      a.vy = held ? 0 : clamp((l.y - f.y) / span * 1000);
+      a.w = a.vx * 0.003;
+    };
+    a.el.addEventListener('pointermove', move); a.el.addEventListener('pointerup', up); a.el.addEventListener('pointercancel', up);
+  }
+  function aprMake() {
+    const el = document.createElement('div');
+    el.className = 'aprphys'; el.textContent = 'OXSLP'; el.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(el);
+    const a = { el, x: 0, y: 0, vx: 0, vy: 0, a: 0, w: 0, hw: el.offsetWidth / 2, hh: el.offsetHeight / 2, drag: null, dvx: 0, asleep: false, raf: 0, last: performance.now(), frame: 0, top: aprTop() };
+    el.addEventListener('pointerdown', (e) => aprDown(a, e));
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+    a.raf = requestAnimationFrame(aprLoop);
+    return a;
+  }
+  // knock the title off the home screen (or, if it is already loose, drop it again from there)
+  function aprRelease(brand) {
+    const b = brand.querySelector('b');
+    if (!b) return;
+    const r = b.getBoundingClientRect();
+    if (!apr) apr = aprMake();
+    const a = apr;
+    a.hw = a.el.offsetWidth / 2; a.hh = a.el.offsetHeight / 2;
+    a.x = r.left + r.width / 2; a.y = r.top + r.height / 2;
+    a.vx = rand(-450, 450); a.vy = -rand(500, 900); a.w = rand(-5, 5); a.a = 0;
+    a.asleep = false; a.drag = null;
+    brand.classList.add('aprgone');
+    aprPaint(a);
+  }
+  // keeps the title in step with the theme: the right spelling on the home screen, and the loose title gone when the theme is
+  function aprSync() {
+    const word = brandWord();
+    document.querySelectorAll('.homebrand b').forEach((b) => { [...word].forEach((ch, i) => { if (b.children[i]) b.children[i].textContent = ch; }); });
+    if (!aprOn() && apr) {
+      cancelAnimationFrame(apr.raf); apr.el.remove(); apr = null;
+      document.querySelectorAll('.homebrand.aprgone').forEach((h) => h.classList.remove('aprgone'));
+    }
+  }
   function titleTap(brand) {
     const t = activeTheme;
+    if (t && t.id === 'aprilfools') { if (!reduceMotion()) aprRelease(brand); return; }
     if (!t || reduceMotion()) return;
     const b = brand.querySelector('b'), host = brand.querySelector('.hbfx');
     if (!b || !host) return;
@@ -10521,6 +10649,7 @@
     wrapCols = wrapTriples(t);
     wrapCols.forEach((c, i) => r.setProperty('--wg' + i, 'linear-gradient(155deg, ' + c[0] + ' 0%, ' + c[1] + (i ? ' 60%, ' : ' 55%, ') + c[2] + ' 100%)'));
     document.documentElement.dataset.theme = t ? t.id : '';
+    try { aprSync(); } catch { /* ignore */ }
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', p.ink);
     startFx();
