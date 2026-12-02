@@ -10923,22 +10923,30 @@
         };
         c.globalAlpha = 0.97;
         c.fillStyle = 'rgba(0, 0, 0, .22)'; c.beginPath(); c.ellipse(cx0, base - 1, W1 * 0.58, 4, 0, 0, 7); c.fill();
-        const y1 = base - H1, y2 = y1 - H2 + 4;
+        const y1 = base - H1, y2 = y1 - H2 + 1;                                     // top tier rests on the bottom tier's frosting
+        tier(W2, H2, y2, '#c59bff', '#fff4e6');                                      // top tier first, so the bottom frosting overlaps its base
         tier(W1, H1, y1, '#ff7eb6', '#fff4e6');
         c.fillStyle = '#ffd84d'; rr(cx0 - W1 / 2 + 4, base - 5, W1 - 8, 3, 1.5);   // base stripe
-        tier(W2, H2, y2, '#c59bff', '#fff4e6');
-        for (let i = 0; i < 3; i++) {                                               // candles + flames
-          const cx = cx0 + (i - 1) * 22, top = y2 - 14, fl = 1 + 0.18 * Math.sin(t * 9 + i * 2);
-          c.fillStyle = ['#3fe0ff', '#9bf56a', '#ffd84d'][i]; rr(cx - 2, top, 4, 13, 1.5);
-          c.fillStyle = '#ffb02e'; c.beginPath(); c.ellipse(cx, top - 4, 3 * fl, 5.5 * fl, 0, 0, 7); c.fill();
-          c.fillStyle = '#fff3a8'; c.beginPath(); c.ellipse(cx, top - 3, 1.4, 3, 0, 0, 7); c.fill();
-        }
-        if (age > 0) {                                                              // age on a white plaque so it reads clearly
-          const txt = String(age);
-          c.font = '800 20px -apple-system, "Segoe UI", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-          const pw = Math.max(34, c.measureText(txt).width + 16), py = y1 + 11;
-          c.fillStyle = '#ffffff'; rr(cx0 - pw / 2, py, pw, 19, 9.5);
-          c.fillStyle = '#8a1456'; c.fillText(txt, cx0, py + 10.5);
+        const txt = age > 0 ? String(age) : '', n = txt.length || 3;
+        c.font = '800 30px -apple-system, "Segoe UI", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'alphabetic'; c.lineJoin = 'round';
+        const gap = 3, ws = txt ? [...txt].map((ch) => c.measureText(ch).width) : [], tot = ws.reduce((q, v) => q + v, 0) + gap * (n - 1);
+        if (txt) {                                                                   // number candles: each digit is a candle with its own flame
+          let x = cx0 - tot / 2; const gy = y2 - 1;
+          [...txt].forEach((ch, i) => {
+            const mx = x + ws[i] / 2, fl = 1 + 0.18 * Math.sin(t * 9 + i * 2), col = ['#3fe0ff', '#ffd84d', '#9bf56a'][i % 3];
+            c.strokeStyle = '#fff4e6'; c.lineWidth = 5; c.strokeText(ch, mx, gy);   // wax edge
+            c.fillStyle = col; c.fillText(ch, mx, gy);
+            c.fillStyle = '#ffb02e'; c.beginPath(); c.ellipse(mx, gy - 30, 3.2 * fl, 6 * fl, 0, 0, 7); c.fill();
+            c.fillStyle = '#fff3a8'; c.beginPath(); c.ellipse(mx, gy - 29, 1.5, 3.2, 0, 0, 7); c.fill();
+            x += ws[i] + gap;
+          });
+        } else {                                                                     // no birth year: three plain candles
+          for (let i = 0; i < 3; i++) {
+            const cx = cx0 + (i - 1) * 22, top = y2 - 14, fl = 1 + 0.18 * Math.sin(t * 9 + i * 2);
+            c.fillStyle = ['#3fe0ff', '#9bf56a', '#ffd84d'][i]; rr(cx - 2, top, 4, 13, 1.5);
+            c.fillStyle = '#ffb02e'; c.beginPath(); c.ellipse(cx, top - 4, 3 * fl, 5.5 * fl, 0, 0, 7); c.fill();
+            c.fillStyle = '#fff3a8'; c.beginPath(); c.ellipse(cx, top - 3, 1.4, 3, 0, 0, 7); c.fill();
+          }
         }
         c.globalAlpha = 1;
       };
