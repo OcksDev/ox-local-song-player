@@ -734,7 +734,7 @@
   .hcard .hplay:active { transform: scale(.93); }
   /* Songs and Artists side by side, and a small Sync button under them */
   /* OXLSP title + version above the recent playlists */
-  .homebrand { padding: 6px 6px 8px; text-align: center; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .homebrand { padding: 6px 6px 8px; text-align: center; cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   .homebrand b { display: block; font-size: 52px; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; }
   .homebrand span { display: block; margin-top: 4px; font-size: 17px; color: var(--muted); }
   .homebrand span:empty { display: none; }
@@ -9876,6 +9876,18 @@
       { transform: 'translate(0, 0) rotate(0deg)', opacity: 1, offset: 0 },
       { transform: 'translate(' + dx * 0.5 + 'px, ' + (-up) + 'px) rotate(' + spin / 2 + 'deg)', opacity: 1, offset: 0.4, easing: 'ease-in' },
       { transform: 'translate(' + dx + 'px, ' + fall + 'px) rotate(' + spin + 'deg)', opacity: 0, offset: 1 }], dur, delay, 'ease-out');
+    // pieces fly out from random spots on the letters in real arcs (launch speed + gravity, px and px/s) instead of rising from one line
+    const spot = () => [at(), y0 + rand(h * 0.15, h * 0.85)];
+    const toss = (e, vx, vy, g, dur, delay, spin, flip) => {
+      const T = dur / 1000, frames = [];
+      for (let k = 0; k <= 12; k++) {
+        const f = k / 12, tt = f * T;
+        frames.push({ transform: 'translate(' + vx * tt + 'px, ' + (vy * tt + 0.5 * g * tt * tt) + 'px) rotate(' + spin * f + 'deg)' + (flip ? ' scaleX(' + Math.cos(f * flip) + ')' : ''), opacity: f < 0.7 ? 1 : 1 - (f - 0.7) / 0.3, offset: f });
+      }
+      go(e, frames, dur, delay, 'linear');
+    };
+    const cxT = (x0 + x1) / 2;
+    const outward = (x) => (x - cxT) * rand(0.8, 2) + rand(-40, 40); // pieces fly away from the middle of the title
     switch (t.id) {
       case 'newyear':
         n(16).forEach((i) => { const e = bit(TP.star, rand(10, 22), pick(['#fff4c7', '#f2c94c', '#ffffff', '#ffe08a']), at(), y0 + rand(0, h)); go(e, [{ transform: 'scale(0) rotate(0deg)', opacity: 0 }, { transform: 'scale(1) rotate(90deg)', opacity: 1, offset: 0.4 }, { transform: 'scale(0) rotate(180deg)', opacity: 0 }], rand(600, 900), i * 45); });
@@ -9884,10 +9896,12 @@
         n(10).forEach((i) => { const e = bit(TP.heart, rand(12, 26), pick(cols), at(), ym + rand(-6, 10)); const dx = rand(-30, 30); go(e, [{ transform: 'translate(0, 0) scale(.4)', opacity: 0 }, { transform: 'translate(' + dx / 2 + 'px, -30px) scale(1)', opacity: 1, offset: 0.25 }, { transform: 'translate(' + dx + 'px, ' + rand(-90, -60) + 'px) scale(.8)', opacity: 0 }], rand(1100, 1600), i * 70); });
         break;
       case 'stpatrick':
-        n(14).forEach((i) => lob(dot(rand(9, 14), pick(['#f2c94c', '#ffd84d', '#e0b02a']), at(), ym, 'coin'), rand(-60, 60), rand(40, 90), rand(40, 90), rand(900, 1300), i * 40, rand(-200, 200)));
+        n(16).forEach((i) => { const [x, y] = spot(); toss(dot(rand(9, 14), pick(['#f2c94c', '#ffd84d', '#e0b02a']), x, y, 'coin'), outward(x), -rand(170, 340), 700, rand(1100, 1500), i * 35 + rand(0, 80), rand(-240, 240), rand(10, 24)); });
+        n(6).forEach((i) => { const [x, y] = spot(); go(bit(TP.star, rand(8, 14), pick(['#fff4c7', '#f2c94c', '#3ccf7a']), x, y), [{ transform: 'scale(0) rotate(0deg)', opacity: 0 }, { transform: 'scale(1) rotate(90deg)', opacity: 1, offset: 0.4 }, { transform: 'scale(0) rotate(180deg)', opacity: 0 }], rand(500, 800), i * 90); });
         break;
       case 'easter':
-        n(9).forEach((i) => lob(dot(rand(12, 17), pick(cols), at(), ym, 'egg'), rand(-70, 70), rand(36, 80), rand(50, 90), rand(900, 1300), i * 55, rand(-120, 120)));
+        n(10).forEach((i) => { const [x, y] = spot(); toss(dot(rand(12, 17), pick(cols), x, y, 'egg'), outward(x), -rand(150, 300), 650, rand(1200, 1600), i * 50 + rand(0, 80), rand(-220, 220)); });
+        n(10).forEach((i) => { const [x, y] = spot(); toss(dot(rand(4, 7), pick(cols), x, y), outward(x) * 0.7, -rand(60, 160), 380, rand(1100, 1500), 100 + i * 45, 0); });
         break;
       case 'july4':
         n(3).forEach((f) => {
@@ -9916,8 +9930,8 @@
         n(14).forEach((i) => { const e = dot(rand(2, 4), pick(['#ffd36b', '#ffb347', '#fff1b0']), at(), y0 + rand(0, 8)); go(e, [{ transform: 'translate(0, 0)', opacity: 1 }, { transform: 'translate(' + rand(-12, 12) + 'px, ' + (-rand(26, 56)) + 'px)', opacity: 0 }], rand(800, 1300), i * 40); });
         break;
       case 'vets':
-        n(12).forEach((i) => lob(bit(TP.star5, rand(10, 18), pick(['#ffffff', '#d6b25e', '#e0343c', '#5a86ff']), at(), ym), rand(-60, 60), rand(30, 70), rand(40, 80), rand(900, 1300), i * 50, rand(-180, 180)));
-        n(8).forEach((i) => lob(dot(rand(5, 8), '#c1272d', at(), ym), rand(-40, 40), rand(20, 50), rand(50, 90), rand(1000, 1500), 200 + i * 60, rand(-90, 90)));
+        n(12).forEach((i) => { const [x, y] = spot(); toss(bit(TP.star5, rand(10, 18), pick(['#ffffff', '#d6b25e', '#e0343c', '#5a86ff']), x, y), outward(x), -rand(170, 330), 700, rand(1100, 1500), i * 45 + rand(0, 60), rand(-240, 240)); });
+        n(10).forEach((i) => { const [x, y] = spot(); const e = dot(rand(5, 8), '#c1272d', x, y); e.style.borderRadius = '50% 10% 50% 10%'; toss(e, outward(x) * 0.6, -rand(40, 130), 170, rand(1600, 2200), 150 + i * 70, rand(-300, 300)); });
         break;
     }
   }
