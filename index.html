@@ -5213,7 +5213,7 @@
     clrB.addEventListener('click', async () => { await saveBirthday(''); paintB(); toast('Birthday cleared'); });
     paintB();
     brow.append(mSel, dSel, ySel, clrB);
-    bdayBox.append(brow, pfEl('p', 'pfbnote', 'Your birthday is only used to switch on a birthday theme on your day. If you add the year, it also works out your age for the theme (a balloon with your age and a \u201cturning N\u201d greeting). It is not shown or shared anywhere, apart from syncing between your own devices.'));
+    bdayBox.append(brow, pfEl('p', 'pfbnote', 'Your birthday is only used to switch on a birthday theme on your day. If you add the year, it also works out your age for the theme (a little cake with your age on the player bar and a \u201cHappy Nth Birthday\u201d greeting). It is not shown or shared anywhere, apart from syncing between your own devices.'));
     box.append(hint, cardBox, acts, bdayBox, statsBox);
 
     const curName = () => cleanProfileName($('#pfName').value);
@@ -10910,8 +10910,29 @@
       const cols = ['#ff5fb0', '#ffd84d', '#3fe0ff', '#9bf56a', '#c59bff', '#ff8a4d'];
       const balloons = [], bits = [];
       let started = false, nextB = 0, wasDown = false;
-      const age = birthdayAge(new Date()); let made = 0; // with a birth year set, every 4th balloon carries your age
-      const add = (y) => { const tag = age > 0 && made++ % 4 === 1; balloons.push({ x: rand(24, Math.max(40, S.W - 24)), y, r: tag ? rand(20, 24) : rand(11, 17), vy: rand(22, 46), ph: rand(0, 6.3), col: pick(cols), label: tag ? String(age) : '' }); };
+      const age = birthdayAge(new Date()); // with a birth year set, a little cake with your age sits on the player bar
+      const add = (y) => balloons.push({ x: rand(24, Math.max(40, S.W - 24)), y, r: rand(11, 17), vy: rand(22, 46), ph: rand(0, 6.3), col: pick(cols) });
+      const cake = (c, t) => {
+        const w = 92, h = 46, x = Math.round(S.W / 2 - w / 2), y = S.foot - h, rr = (px, py, pw, ph, r) => { c.beginPath(); c.roundRect(px, py, pw, ph, r); c.fill(); };
+        c.globalAlpha = 0.95;
+        c.fillStyle = 'rgba(0, 0, 0, .22)'; c.beginPath(); c.ellipse(x + w / 2, S.foot - 1, w * 0.58, 4, 0, 0, 7); c.fill();
+        c.fillStyle = '#ff9ec7'; rr(x, y + 18, w, 28, 6);           // sponge
+        c.fillStyle = '#fff4e6'; rr(x - 2, y + 12, w + 4, 12, 6);    // frosting
+        c.fillStyle = '#fff4e6'; for (let i = 0; i < 5; i++) rr(x + 8 + i * 19, y + 20, 8, 10 + (i % 2) * 5, 4); // drips
+        c.fillStyle = '#ffd84d'; rr(x + 4, y + 40, w - 8, 4, 2);      // base stripe
+        for (let i = 0; i < 3; i++) {                                 // candles + flames
+          const cx = x + w * (0.25 + i * 0.25), fl = 1 + 0.18 * Math.sin(t * 9 + i * 2);
+          c.fillStyle = ['#3fe0ff', '#9bf56a', '#c59bff'][i]; rr(cx - 2, y + 1, 4, 12, 1.5);
+          c.fillStyle = '#ffb02e'; c.beginPath(); c.ellipse(cx, y - 3, 3 * fl, 5.5 * fl, 0, 0, 7); c.fill();
+          c.fillStyle = '#fff3a8'; c.beginPath(); c.ellipse(cx, y - 2, 1.4, 3, 0, 0, 7); c.fill();
+        }
+        if (age > 0) {
+          const txt = String(age);
+          c.font = '800 ' + (txt.length > 2 ? 17 : 21) + 'px -apple-system, "Segoe UI", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+          c.fillStyle = '#c2307a'; c.fillText(txt, x + w / 2, y + 32);
+        }
+        c.globalAlpha = 1;
+      };
       const confetti = (x, y, k, spd, up) => {
         for (let i = 0; i < k; i++) { const a = up ? rand(-2.6, -0.54) : rand(0, 6.283), v = rand(spd * 0.3, spd); bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, rot: rand(0, 6.3), vr: rand(-6, 6), w: rand(4, 7), h: rand(2, 3.5), col: pick(cols), age: 0, life: rand(2.2, 3.6) }); }
       };
@@ -10943,9 +10964,9 @@
           c.beginPath(); c.moveTo(bx, bot - 1); c.lineTo(bx - 3, bot + 4); c.lineTo(bx + 3, bot + 4); c.closePath(); c.fill();
           c.fillStyle = 'rgba(255, 255, 255, .55)';
           c.beginPath(); c.ellipse(bx - r * 0.38, by - r * 0.45, r * 0.2, r * 0.32, -0.5, 0, 7); c.fill();
-          if (b.label) { c.globalAlpha = 0.95; c.fillStyle = '#ffffff'; c.font = '800 ' + Math.round(r * (b.label.length > 2 ? 0.8 : 1.05)) + 'px -apple-system, "Segoe UI", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(b.label, bx, by + 1); }
         }
         c.globalAlpha = 1;
+        if (age > 0) cake(c, t);
       } };
     }
   };
