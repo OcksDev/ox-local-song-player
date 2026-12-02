@@ -5964,7 +5964,7 @@
   // gives way: onYield(theirOffer) is called, and it answers theirs instead.
   // Returns stop(keepPc): stops listening, closes the connection (except keepPc) and withdraws the offer if nobody took it.
   function directOffer(km, onOpen, log, onYield, onEnd) {
-    let stopped = false, answered = false, pc = null, live = null;
+    let stopped = false, answered = false, yielded = false, pc = null, live = null;
     const id = Math.random().toString(36).slice(2, 10);
     const stop = (keepPc) => {
       if (stopped) return;
@@ -5973,6 +5973,8 @@
       if (pc && pc !== keepPc) { try { pc.close(); } catch { /* ignore */ } }
       if (!answered) seal(km, { k: 'bye', id, dev: DEV_ID }).then((t) => sigPost(km, t)).catch(() => {});
     };
+    // give way to a rival offer (once): stop listening for our own answer and let the caller answer theirs
+    const yieldTo = (o) => { if (yielded || stopped || answered || !onYield) return false; yielded = true; try { if (live) live.abort(); } catch { /* ignore */ } onYield(o); return true; };
     (async () => {
       try {
         pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
@@ -5986,8 +5988,8 @@
         let last = await sigPost(km, await sealSdp(km, { k: 'offer', id, dev: DEV_ID, sdp: pc.localDescription.sdp }));
         log('direct: offer posted (our addresses: ' + kinds(pc.localDescription.sdp) + '), waiting for the other device');
         // an offer that was posted a moment before ours may have been missed: if it belongs to a device that must win, answer it
-        const early = await directFind(km);
-        if (early && early.dev < DEV_ID && !stopped && onYield) { onYield(early); return; }
+        // This look runs NEXT to the answer stream below (not before it), so listening for our answer starts at once.
+        directFind(km).then((early) => { if (early && early.dev < DEV_ID) yieldTo(early); }).catch(() => {});
         while (!stopped && !answered) {
           const c = new AbortController(), timer = setTimeout(() => c.abort(), 120000);
           live = c;
@@ -6006,7 +6008,7 @@
                 if (!m || m.event !== 'message') continue;
                 last = m.id || last;
                 const o = await unseal(km, m.message);
-                if (o && o.k === 'offer' && o.dev !== DEV_ID && o.dev < DEV_ID && !answered && !stopped && onYield) { c.abort(); onYield(o); return; }
+                if (o && o.k === 'offer' && o.dev !== DEV_ID && o.dev < DEV_ID) { if (yieldTo(o)) return; }
                 if (o && o.k === 'answer' && o.id === id && !answered && !stopped) {
                   answered = true;
                   c.abort();
@@ -6104,45 +6106,53 @@
       try { km = await keyMaterial(key); } catch { ch.why = 'This browser cannot do the secure pairing here (it needs https).'; return finish(); }
       const t0 = Date.now();
       let tries = 0;
+      // Every way of finding the relay runs AT THE SAME TIME and the first answer wins: (a) a relay on this PC (localhost), (b) the relay's
+      // announcement in the sync key's mailbox, first as a quick look, then as an open stream that is pushed the moment it announces.
+      // Before, the PC checked localhost (up to 12 s right after "Start relay") BEFORE it even asked the mailbox.
       const look = async () => {
         if (committed) return;
         if (ended || userClosed) return finish();
         tries++;
-        if (hooks && hooks.localPort) {
-          // right after "Start relay" it takes the relay about a second to listen: wait for that, but never longer than 12 s
-          const l0 = Date.now(), lwait = hooks.starting && tries === 1 ? 12000 : 0;
-          phase('find');
-          for (;;) {
-            if (await localRelayUp(km, hooks.localPort)) {
-              if (committed) return;
-              if (ended || userClosed) return finish();
-              log('relay found on this PC, connecting directly');
-              startRelay('ws://127.0.0.1:' + hooks.localPort + '/' + km.token);
-              return;
-            }
-            if (committed) return;
-            if (ended || userClosed) return finish();
-            if (Date.now() - l0 >= lwait) break;
-            await new Promise((r2) => setTimeout(r2, 200));
-          }
-        }
-        let link = null;
-        try { link = await discoverRelay(km); } catch { /* ignore */ }
-        if (committed) return;
-        if (ended || userClosed) return finish();
-        if (link) { log('relay address found through the sync key'); startRelay(link); return; }
-        if (tries === 1 || tries % 6 === 0) log('no relay found yet: ' + discoverWhy);
         phase('find');
         const left = (waitMs || 0) - (Date.now() - t0);
-        if (left > 0) {
-          // keep a stream open so the announcement reaches us the instant the relay sends it; if the stream drops, look again shortly
-          const live = await discoverRelayLive(km, Math.min(left, 40000), (c) => { liveAbort = c; });
-          if (committed) return;
-          if (ended || userClosed) return finish();
-          if (live) { log('relay announced itself'); startRelay(live); return; }
-          findTimer = setTimeout(look, 300);
-          return;
-        }
+        let settled = false;
+        const finders = [];
+        if (hooks && hooks.localPort) finders.push((async () => {
+          // right after "Start relay" it takes the relay about a second to listen: keep asking, but never longer than 12 s
+          const l0 = Date.now(), lwait = hooks.starting && tries === 1 ? 12000 : 0;
+          for (;;) {
+            if (settled || committed || ended || userClosed) return null;
+            if (await localRelayUp(km, hooks.localPort)) return { link: 'ws://127.0.0.1:' + hooks.localPort + '/' + km.token, how: 'relay found on this PC, connecting directly' };
+            if (settled || Date.now() - l0 >= lwait) return null;
+            await new Promise((r2) => setTimeout(r2, 200));
+          }
+        })());
+        finders.push((async () => {
+          let link = null;
+          try { link = await discoverRelay(km); } catch { /* ignore */ }
+          if (link) return { link, how: 'relay address found through the sync key' };
+          if (settled || committed || ended || userClosed) return null;
+          if (tries === 1 || tries % 6 === 0) log('no relay found yet: ' + discoverWhy);
+          if (left > 0) {
+            // keep a stream open so the announcement reaches us the instant the relay sends it
+            const live = await discoverRelayLive(km, Math.min(left, 40000), (c) => { liveAbort = c; });
+            if (live) return { link: live, how: 'relay announced itself' };
+          }
+          return null;
+        })());
+        const win = await new Promise((resolve) => {
+          let pending = finders.length;
+          finders.forEach((p) => p.catch(() => null).then((v) => {
+            pending--;
+            if (v && !settled) { settled = true; resolve(v); } else if (!pending && !settled) resolve(null);
+          }));
+        });
+        settled = true;
+        try { if (liveAbort) liveAbort.abort(); } catch { /* ignore */ }   // a winner makes the other searches pointless
+        if (committed) return;
+        if (ended || userClosed) return finish();
+        if (win) { log(win.how); startRelay(win.link); return; }
+        if ((waitMs || 0) - (Date.now() - t0) > 0) { findTimer = setTimeout(look, 300); return; }
         ch.why = 'No relay found. Start it on your PC.';
         relayEnded = true;
         maybeFinish();
