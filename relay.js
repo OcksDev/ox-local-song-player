@@ -260,6 +260,55 @@ function refuse(sock, status) {
 
 let pubBase = null, lastAnnounce = 'not yet';
 const tokenTag = () => crypto.createHash('sha256').update('tag/' + TOKEN).digest('hex').slice(0, 12);
+
+// ----- Spotify playlist songs for the app: GET /<secret>/spotify?id=<playlist id> -----
+// Spotify's public embed page lists the first 100 songs of a public playlist (no login, no key). Browsers cannot read that page,
+// so the app asks this relay, which reads it from the PC. Needs the same secret as the sync link; nothing is stored (60 s memory).
+const spCache = new Map();
+function parseSpotifyEmbed(html) {
+  const m = /<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/.exec(html || '');
+  if (!m) return null;
+  let j;
+  try { j = JSON.parse(m[1]); } catch { return null; }
+  const find = (o, d) => {
+    if (!o || typeof o !== 'object' || d > 9) return null;
+    if (Array.isArray(o.trackList)) return o;
+    for (const k of Object.keys(o)) { const r = find(o[k], d + 1); if (r) return r; }
+    return null;
+  };
+  const ent = find(j, 0);
+  if (!ent) return null;
+  const tracks = [], seen = new Set();
+  for (const t of ent.trackList) {
+    const id = (/^spotify:track:([A-Za-z0-9]+)$/.exec(String((t && t.uri) || '')) || [])[1];
+    const title = String((t && t.title) || '').replace(/\u00a0/g, ' ').trim();
+    if (!id || !title || seen.has(id)) continue;
+    seen.add(id);
+    tracks.push({ id, title, artist: String(t.subtitle || '').replace(/\u00a0/g, ' ').trim() });
+  }
+  let image = '';
+  const srcs = (ent.coverArt && ent.coverArt.sources) || (ent.visualIdentity && ent.visualIdentity.image) || [];
+  if (Array.isArray(srcs)) {
+    const best = srcs.filter((x) => x && typeof x.url === 'string').sort((a, b) => (b.width || b.maxWidth || 0) - (a.width || a.maxWidth || 0))[0];
+    if (best && /^https:\/\//i.test(best.url)) image = best.url;
+  }
+  return { name: String(ent.name || ent.title || '').trim(), tracks, image };
+}
+async function spotifyPlaylist(id) {
+  if (!/^[A-Za-z0-9]{10,40}$/.test(id || '')) throw new Error('bad playlist id');
+  const hit = spCache.get(id);
+  if (hit && Date.now() - hit.t < 60000) return hit.v;
+  const r = await fetch('https://open.spotify.com/embed/playlist/' + id, {
+    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36', 'Accept-Language': 'en-US,en;q=0.9' },
+    signal: AbortSignal.timeout(15000)
+  });
+  if (!r.ok) throw new Error('Spotify answered ' + r.status);
+  const v = parseSpotifyEmbed(await r.text());
+  if (!v || !v.tracks.length) throw new Error('no songs found (is the playlist public?)');
+  spCache.set(id, { t: Date.now(), v });
+  return v;
+}
+
 const server = http.createServer((req, res) => {
   // /status, only from this PC itself (not through the tunnel): lets a newly started relay check on this one
   const local = /^(::ffff:)?127\.0\.0\.1$|^::1$/.test(req.socket.remoteAddress || '') && !req.headers['cf-connecting-ip'] && !req.headers['x-forwarded-for'];
@@ -273,6 +322,20 @@ const server = http.createServer((req, res) => {
   if (req.url === '/hello') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify({ tag: tokenTag() }));
+    return;
+  }
+  // /<secret>/spotify?id=...: the songs of a public Spotify playlist (see above)
+  let ru = null;
+  try { ru = new URL(req.url, 'http://x'); } catch { /* falls through to the plain answer */ }
+  const seg = ru ? ru.pathname.split('/').filter(Boolean) : [];
+  if (seg.length === 2 && seg[1] === 'spotify') {
+    const head = { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' };
+    let given = '';
+    try { given = decodeURIComponent(seg[0]); } catch { /* wrong link */ }
+    if (!sameToken(given)) { res.writeHead(404, head); res.end('{}'); return; }
+    spotifyPlaylist(ru.searchParams.get('id'))
+      .then((v) => { log('Spotify playlist read for the app (' + v.tracks.length + ' songs)'); res.writeHead(200, head); res.end(JSON.stringify(v)); })
+      .catch((e) => { log('Spotify playlist lookup failed (' + e.message + ')'); res.writeHead(502, head); res.end(JSON.stringify({ error: e.message })); });
     return;
   }
   // a plain web request: tells you the relay is alive, nothing else

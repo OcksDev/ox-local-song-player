@@ -7348,12 +7348,44 @@
     }
     return { name: String(ent.name || ent.title || '').trim(), tracks, image };
   }
+  // The relay on your PC (relay.js, an updated copy) reads the page itself and hands the songs over. It is found the same way
+  // the sync finds it: a relay link you pasted, this PC's localhost, or the address announced through the sync key.
+  async function relaySpotify(id) {
+    const bases = [];
+    const manual = normRelay(relayUrl());
+    if (manual && !(location.protocol === 'https:' && /^ws:/i.test(manual) && !/^ws:\/\/(localhost|127\.0\.0\.1|\[::1\])/i.test(manual))) bases.push(manual.replace(/^ws/i, 'http'));
+    const key = syncKey();
+    let km = null;
+    if (key) { try { km = await keyMaterial(key); } catch { km = null; } }
+    if (km) {
+      const desktop = window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches;
+      if (desktop && await localRelayUp(km, relayPort())) bases.unshift('http://127.0.0.1:' + relayPort() + '/' + km.token);
+      else {
+        let link = null;
+        try { link = await discoverRelay(km); } catch { /* ignore */ }
+        if (link) bases.push(String(link).replace(/^ws/i, 'http'));
+      }
+    }
+    for (const base of bases) {
+      const txt = await fetchText(base.replace(/\/+$/, '') + '/spotify?id=' + encodeURIComponent(id), 20000);
+      if (!txt) continue;
+      let j;
+      try { j = JSON.parse(txt); } catch { continue; } // an older relay.js answers with plain text
+      const c = j && Array.isArray(j.tracks) ? cleanSp({ id, tracks: j.tracks }) : null;
+      if (!c || !c.tracks || !c.tracks.length) continue;
+      return { name: String(j.name || '').trim(), tracks: c.tracks, image: typeof j.image === 'string' && /^https:\/\//i.test(j.image) ? j.image : '' };
+    }
+    return null;
+  }
   const spEmbedMem = new Map(); // playlist id -> { t, r }, so a lookup right after another one does not ask again
   async function fetchSpEmbed(id) {
     const hit = spEmbedMem.get(id);
     if (hit && Date.now() - hit.t < 60000) return hit.r;
     const target = 'https://open.spotify.com/embed/playlist/' + id;
-    const r = await new Promise((res) => {
+    let r = null;
+    // your own relay (relay.js on your PC) is asked first when one is set up: no third party sees the playlist
+    if (relayUrl() || syncKey()) { try { r = await relaySpotify(id); } catch { /* use the proxies */ } }
+    if (!r) r = await new Promise((res) => {
       let left = SP_PROXIES.length;
       const fail = () => { if (--left === 0) res(null); };
       SP_PROXIES.forEach((mk) => fetchText(mk(target), 12000).then((h) => { const o = spParseEmbed(h); if (o && o.tracks.length) res(o); else fail(); }, fail));
