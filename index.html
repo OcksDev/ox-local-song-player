@@ -825,8 +825,8 @@
     /* Thanksgiving: the letters hang and sway like autumn leaves; tap and they drop away and fall back in from above */
     html[data-theme="thanksgiving"] .homebrand b i { animation: tSway 3.8s ease-in-out infinite alternate; animation-delay: calc(var(--i) * -.55s); transform-origin: 50% 0; }
     @keyframes tSway { from { transform: rotate(-6deg); } to { transform: rotate(6deg); } }
-    html[data-theme="thanksgiving"] .homebrand b.hit i { animation: tLeaf 1.4s ease-in both; animation-delay: calc(var(--i) * .07s); }
-    @keyframes tLeaf { 0% { transform: none; opacity: 1; } 35% { transform: translate(8px, 34px) rotate(40deg); opacity: 0; } 36% { transform: translate(-6px, -30px) rotate(-30deg); opacity: 0; } 100% { transform: none; opacity: 1; } }
+    html[data-theme="thanksgiving"] .homebrand b.hit i { animation: tSway 3.8s ease-in-out infinite alternate, tLeaf 1.4s ease-in both; animation-delay: calc(var(--i) * -.55s), calc(var(--i) * .07s); }
+    @keyframes tLeaf { 0% { translate: 0 0; rotate: 0deg; opacity: 1; } 35% { translate: 8px 34px; rotate: 40deg; opacity: 0; } 36% { translate: -6px -30px; rotate: -30deg; opacity: 0; } 100% { translate: 0 0; rotate: 0deg; opacity: 1; } }
     /* Christmas: a string of lights, each letter a bulb that chases through red, green and gold; tap and the string strobes */
     html[data-theme="christmas"] .homebrand b i { animation: tBulb 2.7s steps(1) infinite; animation-delay: calc(var(--i) * -.54s); }
     @keyframes tBulb { 0% { color: #f0414f; text-shadow: 0 0 14px #f0414f, 0 0 30px rgba(240, 65, 79, .5); } 33% { color: #3ccf7a; text-shadow: 0 0 14px #3ccf7a, 0 0 30px rgba(60, 207, 122, .5); } 66% { color: #f2c94c; text-shadow: 0 0 14px #f2c94c, 0 0 30px rgba(242, 201, 76, .5); } }
@@ -1143,7 +1143,7 @@
   // The birthday is only ever used to switch on the birthday theme on that day. It is stored as 'MM-DD' (no year) in the 'meta' store,
   // travels with sync (newest change wins, like the name) and with backups.
   const BDAY_RE = /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
-  let birthday = '', birthdayAt = 0;
+  let birthday = '', birthdayAt = 0, birthYear = 0; // birthYear is optional (0 = not set); only used to work out your age for the birthday theme
   let covers = new Map();  // playlist id -> cover image as a data URL
   let stats = new Map();   // song id -> { id, plays, skips, lastPlayed, firstPlayed, dur, time }
   let query = '';          // search text for whichever list is showing
@@ -1265,6 +1265,7 @@
     profilePicAt = pp && Number.isFinite(pp.mt) ? pp.mt : 0;
     const bm = metas.find((m) => m.id === 'birthday');
     birthday = bm && BDAY_RE.test(bm.md || '') ? bm.md : '';
+    birthYear = birthday && bm && Number.isInteger(bm.y) && bm.y >= 1900 && bm.y <= new Date().getFullYear() ? bm.y : 0;
     birthdayAt = bm && Number.isFinite(bm.mt) ? bm.mt : 0;
     try { applyTheme(false); setTimeout(greetTheme, 800); } catch { /* the theme code is not ready yet; it picks the birthday up when it starts */ }
     songsNow.forEach((s) => {
@@ -4888,10 +4889,11 @@
     } catch { /* ignore */ }
   }
   // md: 'MM-DD' or '' to clear. mt: like the name, sync passes the other device's time
-  async function saveBirthday(md, mt) {
+  async function saveBirthday(md, mt, y) {
     birthday = BDAY_RE.test(md || '') ? md : '';
+    birthYear = birthday && Number.isInteger(y) && y >= 1900 && y <= new Date().getFullYear() ? y : 0;
     birthdayAt = Number.isFinite(mt) ? mt : Date.now();
-    try { await dbRun('meta', 'readwrite', (st) => st.put({ id: 'birthday', md: birthday, mt: birthdayAt })); } catch { /* ignore */ }
+    try { await dbRun('meta', 'readwrite', (st) => st.put({ id: 'birthday', md: birthday, y: birthYear || undefined, mt: birthdayAt })); } catch { /* ignore */ }
     try { applyTheme(false); setTimeout(greetTheme, 300); } catch { /* ignore */ }
   }
   async function saveProfilePic(dataUrl, mt) {
@@ -5182,29 +5184,36 @@
     ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'].forEach((nm, i) => mSel.add(new Option(nm, String(i + 1))));
     dSel.add(new Option('Day', ''));
     for (let d = 1; d <= 31; d++) dSel.add(new Option(String(d), String(d)));
+    const ySel = document.createElement('select');
+    ySel.setAttribute('aria-label', 'Birth year (optional)');
+    ySel.add(new Option('Year (optional)', ''));
+    for (let yy = new Date().getFullYear(); yy >= 1900; yy--) ySel.add(new Option(String(yy), String(yy)));
     const clrB = pfEl('button', 'pill', 'Clear');
     clrB.type = 'button';
     const paintB = () => {
       const [bm, bd] = birthday ? birthday.split('-').map(Number) : [0, 0];
       mSel.value = bm ? String(bm) : '';
       dSel.value = bd ? String(bd) : '';
+      ySel.value = birthYear ? String(birthYear) : '';
       clrB.disabled = !birthday;
     };
     const saveB = async () => {
       const m = Number(mSel.value), d = Number(dSel.value);
       if (!m || !d) return;
       const md = String(m).padStart(2, '0') + '-' + String(Math.min(d, [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1])).padStart(2, '0');
-      if (md === birthday) return;
-      await saveBirthday(md);
+      const yy = Number(ySel.value) || 0;
+      if (md === birthday && yy === birthYear) return;
+      await saveBirthday(md, undefined, yy);
       paintB();
       toast('Birthday saved');
     };
     mSel.addEventListener('change', saveB);
     dSel.addEventListener('change', saveB);
+    ySel.addEventListener('change', saveB);
     clrB.addEventListener('click', async () => { await saveBirthday(''); paintB(); toast('Birthday cleared'); });
     paintB();
-    brow.append(mSel, dSel, clrB);
-    bdayBox.append(brow, pfEl('p', 'pfbnote', 'Your birthday is only used to switch on a birthday theme on your day. It is not shown or shared anywhere, apart from syncing between your own devices.'));
+    brow.append(mSel, dSel, ySel, clrB);
+    bdayBox.append(brow, pfEl('p', 'pfbnote', 'Your birthday is only used to switch on a birthday theme on your day. If you add the year, it also works out your age for the theme (a balloon with your age and a \u201cturning N\u201d greeting). It is not shown or shared anywhere, apart from syncing between your own devices.'));
     box.append(hint, cardBox, acts, bdayBox, statsBox);
 
     const curName = () => cleanProfileName($('#pfName').value);
@@ -5412,7 +5421,7 @@
         app: 'OXLSP',
         version: 2,
         exported: new Date().toISOString(),
-        profile: (profileName || picBlob || birthday) ? { name: profileName || undefined, birthday: birthday || undefined, picType: picBlob ? picBlob.type : undefined, picSize: picBlob ? picBlob.size : undefined } : undefined,
+        profile: (profileName || picBlob || birthday) ? { name: profileName || undefined, birthday: birthday || undefined, birthYear: birthYear || undefined, picType: picBlob ? picBlob.type : undefined, picSize: picBlob ? picBlob.size : undefined } : undefined,
         songs: good.map((s) => {
           const st = statOf(s.id);
           return {
@@ -5624,7 +5633,7 @@
       let nameAdded = false;
       if (impName && !profileName) { await saveProfileName(impName); nameAdded = true; }
       const impBday = header.profile && typeof header.profile.birthday === 'string' && BDAY_RE.test(header.profile.birthday) ? header.profile.birthday : '';
-      if (impBday && !birthday) await saveBirthday(impBday);
+      if (impBday && !birthday) await saveBirthday(impBday, undefined, header.profile.birthYear);
       // the profile picture sits right after the last playlist cover in the file; an existing picture is kept
       let picAdded = false;
       const ip = header.profile || {};
@@ -6001,7 +6010,7 @@
       const mem = playlists.find((x) => x.id === p.id);
       if (mem) mem.uid = p.uid;
     }
-    const man = { songs: [], playlists: [], tombs: { songs: tombs.songs, pls: tombs.pls }, profile: { n: profileName || '', nt: profileNameAt || 0, pic: profilePic ? 1 : 0, pt: profilePicAt || 0, b: birthday || '', bt: birthdayAt || 0 } };
+    const man = { songs: [], playlists: [], tombs: { songs: tombs.songs, pls: tombs.pls }, profile: { n: profileName || '', nt: profileNameAt || 0, pic: profilePic ? 1 : 0, pt: profilePicAt || 0, b: birthday || '', bt: birthdayAt || 0, by: birthYear || 0 } };
     { // the playlists played most recently on this device (by their hidden ids) so the other device can show them too
       const uidOfId = new Map(pls.map((p) => [p.id, p.uid]));
       man.recent = recentPls.filter((id) => uidOfId.get(id)).map((id) => [uidOfId.get(id), recentAt[id] || 0]);
@@ -6294,8 +6303,9 @@
           try { await saveProfileName(rn, rnt); } catch { /* ignore */ }
         }
         const rb = BDAY_RE.test(rp.b || '') ? rp.b : '', rbt = Number(rp.bt) || 0; // the birthday follows the same newest-wins rule
-        if (rb !== birthday && (role === 'mirror' ? true : rbt > birthdayAt || (rbt === birthdayAt && !birthday))) {
-          try { await saveBirthday(rb, rbt); } catch { /* ignore */ }
+        const rby = Number(rp.by) || 0;
+        if ((rb !== birthday || rby !== birthYear) && (role === 'mirror' ? true : rbt > birthdayAt || (rbt === birthdayAt && !birthday))) {
+          try { await saveBirthday(rb, rbt, rby); } catch { /* ignore */ }
         }
         const picNewer = role === 'mirror' ? rpt !== profilePicAt : rpt > profilePicAt;
         let wantPic = false;
@@ -10160,6 +10170,8 @@
     return 0;
   }
   // is it the birthday set on the Profile page? (a 29 Feb birthday is celebrated on 28 Feb in years without one)
+  // age turning today (or this year), from the optional birth year; 0 when no year is set
+  function birthdayAge(dt) { return birthYear ? Math.max(0, dt.getFullYear() - birthYear) : 0; }
   function isBirthdayOn(dt) {
     if (!birthday) return false;
     const [m, d] = birthday.split('-').map(Number), y = dt.getFullYear();
@@ -10898,7 +10910,8 @@
       const cols = ['#ff5fb0', '#ffd84d', '#3fe0ff', '#9bf56a', '#c59bff', '#ff8a4d'];
       const balloons = [], bits = [];
       let started = false, nextB = 0, wasDown = false;
-      const add = (y) => balloons.push({ x: rand(24, Math.max(40, S.W - 24)), y, r: rand(11, 17), vy: rand(22, 46), ph: rand(0, 6.3), col: pick(cols) });
+      const age = birthdayAge(new Date()); let made = 0; // with a birth year set, every 4th balloon carries your age
+      const add = (y) => { const tag = age > 0 && made++ % 4 === 1; balloons.push({ x: rand(24, Math.max(40, S.W - 24)), y, r: tag ? rand(20, 24) : rand(11, 17), vy: rand(22, 46), ph: rand(0, 6.3), col: pick(cols), label: tag ? String(age) : '' }); };
       const confetti = (x, y, k, spd, up) => {
         for (let i = 0; i < k; i++) { const a = up ? rand(-2.6, -0.54) : rand(0, 6.283), v = rand(spd * 0.3, spd); bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, rot: rand(0, 6.3), vr: rand(-6, 6), w: rand(4, 7), h: rand(2, 3.5), col: pick(cols), age: 0, life: rand(2.2, 3.6) }); }
       };
@@ -10930,6 +10943,7 @@
           c.beginPath(); c.moveTo(bx, bot - 1); c.lineTo(bx - 3, bot + 4); c.lineTo(bx + 3, bot + 4); c.closePath(); c.fill();
           c.fillStyle = 'rgba(255, 255, 255, .55)';
           c.beginPath(); c.ellipse(bx - r * 0.38, by - r * 0.45, r * 0.2, r * 0.32, -0.5, 0, 7); c.fill();
+          if (b.label) { c.globalAlpha = 0.95; c.fillStyle = '#ffffff'; c.font = '800 ' + Math.round(r * (b.label.length > 2 ? 0.8 : 1.05)) + 'px -apple-system, "Segoe UI", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(b.label, bx, by + 1); }
         }
         c.globalAlpha = 1;
       } };
@@ -10999,7 +11013,12 @@
       if (localStorage.getItem('oxlsp-theme-greeted') === day) return;
       localStorage.setItem('oxlsp-theme-greeted', day);
     } catch { /* ignore */ }
-    toast(activeTheme.id === 'birthday' && profileName ? 'Happy Birthday, ' + profileName + '!' : activeTheme.hello);
+    let msg = activeTheme.hello;
+    if (activeTheme.id === 'birthday') {
+      const age = birthdayAge(new Date());
+      msg = 'Happy ' + (age > 0 ? age + (age % 100 >= 11 && age % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][age % 10 > 3 ? 0 : age % 10]) + ' ' : '') + 'Birthday' + (profileName ? ', ' + profileName : '') + '!';
+    }
+    toast(msg);
   }
   applyTheme(true);
   setTimeout(greetTheme, 1200);
