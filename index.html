@@ -2910,6 +2910,7 @@
     sb.addEventListener('click', () => openSortMenu(pl));
     sortRow.appendChild(mkCompactBtn()); // left of Sort
     if (pl.youtube && !selMode) sortRow.appendChild(mkYtRefreshBtn(pl)); // left of Sort
+    if (pl.spotify && !selMode) sortRow.appendChild(mkSpRefreshBtn(pl)); // left of Sort
     if (pl.youtube && !selMode && ytMissing(pl).length) sortRow.appendChild(mkYtDownloadAllBtn(pl)); // only while some songs are YouTube-only
     sortRow.appendChild(sb);
     if (plSort(pl) === 'random') sortRow.appendChild(mkReshuffleBtn(() => reshufflePlaylist(pl)));
@@ -2918,24 +2919,39 @@
     const missing = ytMissing(pl);
     const shownMissing = selMode ? [] : missing.filter((v) => matchesQuery(v.title));
     if (missing.length) count.textContent += ' · ' + missing.length + ' only on YouTube';
-    if (!ids.length && !missing.length) {
+    const spAll = spMissing(pl);
+    const spShown = selMode ? [] : spAll.filter((t) => matchesQuery(t.title + ' ' + t.artist));
+    if (spAll.length) count.textContent += ' · ' + spAll.length + ' only on Spotify';
+    if (!ids.length && !missing.length && !spAll.length) {
       empty.innerHTML = pl.youtube
         ? (ytSyncing.has(pl.id) ? '<strong>Getting the videos from YouTube…</strong>' : '<strong>This playlist is empty.</strong><br>Tap the YouTube button next to <strong>Sort</strong> to get its videos.')
-        : '<strong>This playlist is empty.</strong><br>Go to <strong>Songs</strong> and tap the <strong>+</strong> next to a song to add it here.';
+        : pl.spotify
+          ? (spSyncing.has(pl.id) ? '<strong>Getting the songs from Spotify…</strong>' : '<strong>This playlist is empty.</strong><br>Tap the Spotify button next to <strong>Sort</strong> to get its songs.')
+          : '<strong>This playlist is empty.</strong><br>Go to <strong>Songs</strong> and tap the <strong>+</strong> next to a song to add it here.';
       empty.classList.remove('hidden');
-    } else if (!shownIds.length && !shownMissing.length) {
+    } else if (!shownIds.length && !shownMissing.length && !spShown.length) {
       empty.innerHTML = '<strong>No songs match.</strong><br>Try a different search.';
       empty.classList.remove('hidden');
     }
     const pos = new Map(ids.map((x, i) => [x, i + 1]));
     const numCh = String(ids.length).length + 1;
-    if (shownMissing.length) {
-      const sep = document.createElement('li');
-      sep.className = 'ytsep';
-      sep.textContent = 'Only on YouTube (' + shownMissing.length + ')';
-      sep.prepend(mkYtIcon(''));
-      list.appendChild(sep);
-      shownMissing.forEach((v) => list.appendChild(mkYtVideoRow(pl, v)));
+    if (shownMissing.length || spShown.length) {
+      if (shownMissing.length) {
+        const sep = document.createElement('li');
+        sep.className = 'ytsep';
+        sep.textContent = 'Only on YouTube (' + shownMissing.length + ')';
+        sep.prepend(mkYtIcon(''));
+        list.appendChild(sep);
+        shownMissing.forEach((v) => list.appendChild(mkYtVideoRow(pl, v)));
+      }
+      if (spShown.length) {
+        const sepS = document.createElement('li');
+        sepS.className = 'ytsep';
+        sepS.textContent = 'Only on Spotify (' + spShown.length + ')';
+        sepS.prepend(mkSpIcon(''));
+        list.appendChild(sepS);
+        spShown.forEach((t) => list.appendChild(mkSpTrackRow(pl, t)));
+      }
       if (shownIds.length) {
         const sep2 = document.createElement('li');
         sep2.className = 'ytsep';
@@ -3899,6 +3915,7 @@
     if (pl.spotify) {
       const sob = sheetOpt(panel, 'Open on Spotify', () => { closeSheet(); window.open(pl.spotify.url, '_blank', 'noopener'); });
       sob.prepend(mkSpIcon(''));
+      sheetOpt(panel, 'Refresh songs from Spotify', () => { closeSheet(); syncSpotifySongs(pl); });
       sheetOpt(panel, 'Refresh cover from Spotify', () => { closeSheet(); refreshSpotify(pl); });
       sheetOpt(panel, 'Unlink from Spotify', () => { closeSheet(); unlinkSpotify(pl); });
     }
@@ -5652,7 +5669,7 @@
               if (!fresh.length) await savePlaylist(existing);
             }
           }
-          if (impSp && !existing.spotify) {
+          if (impSp && (!existing.spotify || (existing.spotify.id === impSp.id && impSp.tracks && (impSp.synced || 0) > (existing.spotify.synced || 0)))) {
             existing.spotify = impSp;
             if (!fresh.length) await savePlaylist(existing);
           }
@@ -6586,7 +6603,7 @@
             const am = addedMap(L);
             if (add.length) { L.songIds = [...(L.songIds || []), ...add]; const now = Date.now(); add.forEach((id, k) => { am[id] = m.at[id] || now + k; }); }
             const spC = cleanSp(R.sp);
-            if (spC && !L.spotify) L.spotify = spC;
+            if (spC && (!L.spotify || (L.spotify.id === spC.id && spC.tracks && (spC.synced || 0) > (L.spotify.synced || 0)))) L.spotify = spC;
             if (yt) {
               if (!L.youtube) L.youtube = yt;
               else if (L.youtube.id === yt.id) {
@@ -7219,6 +7236,18 @@
     const out = parseSpPlaylist(y.url || y.id);
     if (!out) return null;
     if (typeof y.name === 'string' && y.name.trim()) out.name = y.name.trim().slice(0, 200);
+    if (typeof y.synced === 'number' && y.synced > 0) out.synced = y.synced;
+    if (Array.isArray(y.tracks)) {
+      const tr = [];
+      for (const t of y.tracks) {
+        if (!t || typeof t.id !== 'string' || !/^[A-Za-z0-9]{10,40}$/.test(t.id)) continue;
+        const title = String(t.title || '').slice(0, 300);
+        if (!title) continue;
+        tr.push({ id: t.id, title, artist: String(t.artist || '').slice(0, 300) });
+        if (tr.length >= 1000) break;
+      }
+      if (tr.length) out.tracks = tr;
+    }
     return out;
   }
   // name + cover image address of a public Spotify playlist; empty strings when it could not be read
@@ -7271,6 +7300,156 @@
     render();
     if (!o.quiet) toast(gotCover ? 'Cover updated from Spotify' : 'Got the name, but not the cover image');
   }
+  // ----- reading the songs of a Spotify playlist (no login, no key) -----
+  // Spotify's public embed page lists a playlist's songs (title, artists, id) inside a JSON block, but only the first 100,
+  // and browsers cannot read that page directly, so it is requested through public CORS proxies, all at once; the first
+  // answer that holds a song list wins. (Those proxies see which playlist is asked for.)
+  const SP_PROXIES = [
+    (u) => u,
+    (u) => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u),
+    (u) => 'https://corsproxy.io/?url=' + encodeURIComponent(u),
+    (u) => 'https://api.codetabs.com/v1/proxy/?quest=' + encodeURIComponent(u)
+  ];
+  async function fetchText(url, ms) {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), ms);
+    try {
+      const r = await fetch(url, { signal: ctl.signal });
+      return r.ok ? await r.text() : null;
+    } catch { return null; } finally { clearTimeout(t); }
+  }
+  function spFindEntity(o, depth) {
+    if (!o || typeof o !== 'object' || depth > 9) return null;
+    if (Array.isArray(o.trackList)) return o;
+    for (const k of Object.keys(o)) { const r = spFindEntity(o[k], depth + 1); if (r) return r; }
+    return null;
+  }
+  function spParseEmbed(html) {
+    const m = /<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/.exec(html || '');
+    if (!m) return null;
+    let j;
+    try { j = JSON.parse(m[1]); } catch { return null; }
+    const ent = spFindEntity(j, 0);
+    if (!ent) return null;
+    const tracks = [];
+    const seen = new Set();
+    for (const t of ent.trackList) {
+      const id = (/^spotify:track:([A-Za-z0-9]+)$/.exec(String((t && t.uri) || '')) || [])[1];
+      const title = String((t && t.title) || '').replace(/\u00a0/g, ' ').trim();
+      if (!id || !title || seen.has(id)) continue;
+      seen.add(id);
+      tracks.push({ id, title, artist: String(t.subtitle || '').replace(/\u00a0/g, ' ').trim() });
+    }
+    let image = '';
+    const srcs = (ent.coverArt && ent.coverArt.sources) || (ent.visualIdentity && ent.visualIdentity.image) || [];
+    if (Array.isArray(srcs) && srcs.length) {
+      const best = srcs.filter((x) => x && typeof x.url === 'string').sort((a, b) => (b.width || b.maxWidth || 0) - (a.width || a.maxWidth || 0))[0];
+      if (best && /^https:\/\//i.test(best.url)) image = best.url;
+    }
+    return { name: String(ent.name || ent.title || '').trim(), tracks, image };
+  }
+  const spEmbedMem = new Map(); // playlist id -> { t, r }, so a lookup right after another one does not ask again
+  async function fetchSpEmbed(id) {
+    const hit = spEmbedMem.get(id);
+    if (hit && Date.now() - hit.t < 60000) return hit.r;
+    const target = 'https://open.spotify.com/embed/playlist/' + id;
+    const r = await new Promise((res) => {
+      let left = SP_PROXIES.length;
+      const fail = () => { if (--left === 0) res(null); };
+      SP_PROXIES.forEach((mk) => fetchText(mk(target), 12000).then((h) => { const o = spParseEmbed(h); if (o && o.tracks.length) res(o); else fail(); }, fail));
+    });
+    if (r) spEmbedMem.set(id, { t: Date.now(), r });
+    return r;
+  }
+  // the library song for a Spotify track (same title, compatible artist), or null
+  function spMatchTrack(t, idx) {
+    const artists = String(t.artist || '').split(/,\s*/).filter(Boolean);
+    for (const a of artists) { const s = sameSongIn(idx, [], t.title, a); if (s && s.id != null) return s; }
+    return artists.length ? null : sameSongIn(idx, [], t.title, '');
+  }
+  const spMissCache = new Map(); // playlist id -> { key, list }
+  // Spotify songs that are not in the library
+  function spMissing(pl) {
+    const tr = pl && pl.spotify && Array.isArray(pl.spotify.tracks) ? pl.spotify.tracks : [];
+    if (!tr.length) return [];
+    const key = songs.length + ':' + tr.length + ':' + (pl.spotify.synced || 0);
+    const c = spMissCache.get(pl.id);
+    if (c && c.key === key) return c.list;
+    const idx = buildTitleIndex();
+    const list = tr.filter((t) => !spMatchTrack(t, idx));
+    spMissCache.set(pl.id, { key, list });
+    return list;
+  }
+  const spSyncing = new Set();
+  // Reads the playlist's songs from Spotify, adds the ones already in the library to this playlist, and lists the rest
+  // as "Only on Spotify". Songs are only added, never removed, so nothing you took out comes back as a library song.
+  async function syncSpotifySongs(pl, { quiet = false } = {}) {
+    if (!pl || !pl.spotify || spSyncing.has(pl.id)) return;
+    spSyncing.add(pl.id);
+    render();
+    try {
+      if (!quiet) toast('Reading the playlist from Spotify...', { progress: true });
+      const r = await fetchSpEmbed(pl.spotify.id);
+      const cur = playlists.find((p) => p.id === pl.id) || pl;
+      if (!cur.spotify) return;
+      if (!r) { if (!quiet) toast('Could not read the songs from Spotify. Is the playlist public? Try again later.'); return; }
+      if (!covers.has(cur.id) && r.image) await setSpCover(cur, r.image);
+      const idx = buildTitleIndex();
+      const add = [];
+      for (const t of r.tracks) {
+        const s = spMatchTrack(t, idx);
+        if (s && !cur.songIds.includes(s.id) && !add.includes(s.id)) add.push(s.id);
+      }
+      if (add.length) { cur.songIds = [...cur.songIds, ...add]; markAdded(cur, add); }
+      cur.spotify.tracks = r.tracks.slice(0, 1000);
+      cur.spotify.synced = Date.now();
+      if (r.name) cur.spotify.name = r.name;
+      await savePlaylist(cur);
+      spMissCache.delete(cur.id);
+      if (add.length) refreshQueue(cur);
+      const miss = spMissing(cur).length;
+      if (!quiet) toast(r.tracks.length + ' songs from Spotify: ' + (r.tracks.length - miss) + ' in your library' + (add.length ? ' (' + add.length + ' added here)' : '') + (r.tracks.length >= 100 ? '. Spotify only shows the first 100.' : ''));
+    } finally {
+      spSyncing.delete(pl.id);
+      render();
+    }
+  }
+  function mkSpRefreshBtn(pl) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'sortbtn reshuf ytsync' + (spSyncing.has(pl.id) ? ' busy' : '');
+    b.setAttribute('aria-label', 'Refresh songs from Spotify');
+    b.innerHTML = SP_ICON + '<svg class="spin" viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>';
+    b.addEventListener('click', () => syncSpotifySongs(pl));
+    return b;
+  }
+  const SEARCH_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>';
+  // a Spotify song that is not in the library: tap opens it on Spotify, the button searches YouTube for it
+  function mkSpTrackRow(pl, t) {
+    const li = document.createElement('li');
+    li.className = 'ytrow';
+    li.dataset.sp = t.id;
+    const art = document.createElement('div');
+    art.className = 'art ytart';
+    art.innerHTML = SP_ICON;
+    const pick = document.createElement('button');
+    pick.type = 'button';
+    pick.className = 'pick';
+    const ti = document.createElement('span');
+    ti.className = 'title';
+    ti.textContent = t.title;
+    const m = document.createElement('span');
+    m.className = 'meta';
+    m.textContent = (t.artist ? t.artist + ' · ' : '') + 'Not in your library';
+    pick.append(ti, m);
+    const open = () => window.open('https://open.spotify.com/track/' + t.id, '_blank', 'noopener');
+    pick.addEventListener('click', open);
+    art.addEventListener('click', open);
+    const sb = mkBtn('act more ytopen', '', 'Search YouTube for ' + t.title, () => window.open('https://www.youtube.com/results?search_query=' + encodeURIComponent((t.artist + ' ' + t.title).trim()), '_blank', 'noopener'));
+    sb.innerHTML = SEARCH_ICON;
+    li.append(art, pick, sb);
+    return li;
+  }
   async function newSpotifyPlaylist() {
     const sp = parseSpPlaylist(prompt('Paste a link to a Spotify playlist'));
     if (!sp) { toast('That does not look like a Spotify playlist link'); return null; }
@@ -7279,6 +7458,7 @@
     toast('Looking up the playlist...', { progress: true });
     const info = await spLookup(sp);
     let name = info.name;
+    if (!name) { const emb = await fetchSpEmbed(sp.id); if (emb && emb.name) name = emb.name; }
     if (!name) {
       // offline, private playlist, or the lookup was blocked: ask for the name instead
       name = (prompt('Could not get the name from Spotify. Name this playlist:') || '').trim();
@@ -7292,6 +7472,7 @@
     if (pl) gotCover = await setSpCover(pl, info.image);
     await loadAll();
     toast('Created "' + name + '"' + (gotCover || !info.image ? '' : ' (no cover image)'));
+    if (pl) setTimeout(() => syncSpotifySongs(playlists.find((p) => p.id === id) || pl), 600); // then read its songs
     return playlists.find((p) => p.id === id) || pl;
   }
   // turns a normal playlist into one linked to Spotify; its songs stay, and it gets Spotify's cover if it has none
@@ -7313,6 +7494,7 @@
     await loadAll();
     render();
     toast('Linked to Spotify' + (gotCover ? ' and got its cover' : ''));
+    setTimeout(() => syncSpotifySongs(playlists.find((p) => p.id === pl.id) || pl), 600); // then read its songs
   }
   async function unlinkSpotify(pl) {
     if (!pl || !pl.spotify) return;
