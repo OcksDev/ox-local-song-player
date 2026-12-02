@@ -194,6 +194,12 @@
   .pfname:focus { outline: none; background: var(--panel-2); }
   .pfname::placeholder { color: var(--muted); font-weight: 600; }
   .pfupd { display: flex; justify-content: center; margin: 0 0 14px; }
+  .pfbday { background: var(--panel); border-radius: 18px; padding: 14px 12px 12px; margin: 18px 0 8px; }
+  .pfbday h3 { margin: 0 8px 10px; font-size: 17px; }
+  .pfbrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 0 6px; }
+  .pfbrow select { flex: 1 1 110px; min-width: 0; height: 40px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--panel-2); color: var(--text); font: inherit; font-size: 15px; }
+  .pfbrow .pill:disabled { opacity: .4; }
+  .pfbnote { margin: 10px 8px 0; color: var(--muted); font-size: 13px; line-height: 1.4; }
   .pfhint { margin: 0 0 14px; color: var(--muted); font-size: 13px; text-align: center; line-height: 1.4; }
   .pfacts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 16px 0 6px; }
   .pfacts .pill { padding: 11px 18px; font-size: 15px; }
@@ -770,6 +776,12 @@
   html[data-theme="hanukkah"] .homebrand b i { position: relative; color: #dbe8ff; text-shadow: 0 0 14px rgba(91, 157, 255, .65); }
   html[data-theme="hanukkah"] .homebrand b i::after { content: ''; position: absolute; left: 50%; top: -7px; width: 9px; height: 15px; margin-left: -4.5px; pointer-events: none; transform-origin: 50% 100%;
     border-radius: 50% 50% 50% 50% / 62% 62% 38% 38%; background: radial-gradient(ellipse at 50% 78%, #fff6c8 0 22%, #ffd36b 46%, #ff9a2e 82%); box-shadow: 0 0 10px 2px rgba(255, 190, 70, .6); }
+  html[data-theme="birthday"] .homebrand b i { position: relative; color: #ff5fb0; text-shadow: 0 0 12px currentColor; }
+  html[data-theme="birthday"] .homebrand b i:nth-child(2) { color: #ffd84d; }
+  html[data-theme="birthday"] .homebrand b i:nth-child(3) { color: #3fe0ff; }
+  html[data-theme="birthday"] .homebrand b i:nth-child(4) { color: #9bf56a; }
+  html[data-theme="birthday"] .homebrand b i:nth-child(5) { color: #c59bff; }
+  html[data-theme="birthday"] .homebrand b i::after { content: ''; position: absolute; left: 50%; top: 90%; width: 1.5px; height: 9px; margin-left: -.75px; background: rgba(255, 255, 255, .55); transform-origin: 50% 0; pointer-events: none; }
   html[data-theme="vets"] .homebrand b i { color: #efe9d2; text-shadow: 0 2px 0 #0b0f08, 0 0 10px rgba(214, 178, 94, .35); }
   @media (prefers-reduced-motion: no-preference) {
     /* New Year's: a gold glow travels along the letters; tap and they pop in a wave */
@@ -834,6 +846,14 @@
     html[data-theme="hanukkah"] .homebrand b.hit i::after { animation: tFlare .9s ease-out both; animation-delay: calc(var(--i) * .1s); }
     @keyframes tShine { 0%, 100% { color: #dbe8ff; } 30% { color: #fff3c4; text-shadow: 0 0 24px #ffd36b, 0 0 48px rgba(255, 211, 107, .8); } }
     @keyframes tFlare { 0%, 100% { transform: scale(1); } 30% { transform: translateY(-4px) scale(1.9, 2.3); box-shadow: 0 0 22px 8px rgba(255, 200, 90, .95); } }
+    /* Birthday: every letter is a balloon bobbing on its string; tap and the balloons pop one by one (in confetti) and blow back up.
+       The pop uses the separate scale and opacity properties, so the floating underneath never restarts */
+    html[data-theme="birthday"] .homebrand b i { animation: tBalloon 3.2s ease-in-out infinite; animation-delay: calc(var(--i) * -.55s); }
+    @keyframes tBalloon { 0%, 100% { transform: translateY(0) rotate(-3deg); } 50% { transform: translateY(-8px) rotate(3deg); } }
+    html[data-theme="birthday"] .homebrand b i::after { animation: tString 3.2s ease-in-out infinite; animation-delay: calc(var(--i) * -.55s); }
+    @keyframes tString { 0%, 100% { transform: rotate(7deg); } 50% { transform: rotate(-7deg); } }
+    html[data-theme="birthday"] .homebrand b.hit i { animation: tBalloon 3.2s ease-in-out infinite, tPop 1.1s ease-out both; animation-delay: calc(var(--i) * -.55s), calc(var(--i) * .1s); }
+    @keyframes tPop { 0% { scale: 1; opacity: 1; } 16% { scale: 1.3; opacity: 1; } 24% { scale: 1.65; opacity: 0; } 55% { scale: 0; opacity: 0; } 80% { scale: 1.18; opacity: 1; } 100% { scale: 1; opacity: 1; } }
     /* Veterans Day: the letters ripple like a flag in the wind; tap and they snap to attention one by one, flashing red, white and blue */
     html[data-theme="vets"] .homebrand b i { animation: tFlagWave 3.2s ease-in-out infinite; animation-delay: calc(var(--i) * -.4s); transform-origin: 0 50%; }
     @keyframes tFlagWave { 0%, 100% { transform: skewY(-5deg) translateY(1px) scaleX(.97); filter: brightness(.82); } 50% { transform: skewY(5deg) translateY(-3px) scaleX(1.02); filter: brightness(1.18); } }
@@ -1120,6 +1140,10 @@
   let pfPaint = null;      // set while the Profile page is showing: redraws its Wrapped card
   let profileName = '';    // the name shown on the Profile page; saved in the 'meta' store and in backups
   let profileNameAt = 0, profilePicAt = 0; // when the name / picture last changed (ms), so sync can keep the newest
+  // The birthday is only ever used to switch on the birthday theme on that day. It is stored as 'MM-DD' (no year) in the 'meta' store,
+  // travels with sync (newest change wins, like the name) and with backups.
+  const BDAY_RE = /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+  let birthday = '', birthdayAt = 0;
   let covers = new Map();  // playlist id -> cover image as a data URL
   let stats = new Map();   // song id -> { id, plays, skips, lastPlayed, firstPlayed, dur, time }
   let query = '';          // search text for whichever list is showing
@@ -1239,6 +1263,10 @@
     const pp = metas.find((m) => m.id === 'profilePic');
     profilePic = pp && typeof pp.dataUrl === 'string' ? pp.dataUrl : '';
     profilePicAt = pp && Number.isFinite(pp.mt) ? pp.mt : 0;
+    const bm = metas.find((m) => m.id === 'birthday');
+    birthday = bm && BDAY_RE.test(bm.md || '') ? bm.md : '';
+    birthdayAt = bm && Number.isFinite(bm.mt) ? bm.mt : 0;
+    try { applyTheme(false); setTimeout(greetTheme, 800); } catch { /* the theme code is not ready yet; it picks the birthday up when it starts */ }
     songsNow.forEach((s) => {
       const m = metaById.get(s.id);
       if (!m) return;
@@ -4859,6 +4887,13 @@
       await dbRun('meta', 'readwrite', (st) => st.put({ id: 'profile', name: profileName, mt: profileNameAt }));
     } catch { /* ignore */ }
   }
+  // md: 'MM-DD' or '' to clear. mt: like the name, sync passes the other device's time
+  async function saveBirthday(md, mt) {
+    birthday = BDAY_RE.test(md || '') ? md : '';
+    birthdayAt = Number.isFinite(mt) ? mt : Date.now();
+    try { await dbRun('meta', 'readwrite', (st) => st.put({ id: 'birthday', md: birthday, mt: birthdayAt })); } catch { /* ignore */ }
+    try { applyTheme(false); setTimeout(greetTheme, 300); } catch { /* ignore */ }
+  }
   async function saveProfilePic(dataUrl, mt) {
     profilePic = dataUrl || '';
     profilePicAt = Number.isFinite(mt) ? mt : Date.now();
@@ -5136,7 +5171,41 @@
     const statsBox = pfEl('section', 'pfstats');
     statsBox.appendChild(pfEl('h3', null, 'Listening stats'));
     fillLibraryStats(statsBox);
-    box.append(hint, cardBox, acts, statsBox);
+    // birthday: only used to turn on the birthday theme on your day
+    const bdayBox = pfEl('section', 'pfbday');
+    bdayBox.appendChild(pfEl('h3', null, 'Birthday'));
+    const brow = pfEl('div', 'pfbrow');
+    const mSel = document.createElement('select'), dSel = document.createElement('select');
+    mSel.setAttribute('aria-label', 'Birthday month');
+    dSel.setAttribute('aria-label', 'Birthday day');
+    mSel.add(new Option('Month', ''));
+    ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'].forEach((nm, i) => mSel.add(new Option(nm, String(i + 1))));
+    dSel.add(new Option('Day', ''));
+    for (let d = 1; d <= 31; d++) dSel.add(new Option(String(d), String(d)));
+    const clrB = pfEl('button', 'pill', 'Clear');
+    clrB.type = 'button';
+    const paintB = () => {
+      const [bm, bd] = birthday ? birthday.split('-').map(Number) : [0, 0];
+      mSel.value = bm ? String(bm) : '';
+      dSel.value = bd ? String(bd) : '';
+      clrB.disabled = !birthday;
+    };
+    const saveB = async () => {
+      const m = Number(mSel.value), d = Number(dSel.value);
+      if (!m || !d) return;
+      const md = String(m).padStart(2, '0') + '-' + String(Math.min(d, [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1])).padStart(2, '0');
+      if (md === birthday) return;
+      await saveBirthday(md);
+      paintB();
+      toast('Birthday saved');
+    };
+    mSel.addEventListener('change', saveB);
+    dSel.addEventListener('change', saveB);
+    clrB.addEventListener('click', async () => { await saveBirthday(''); paintB(); toast('Birthday cleared'); });
+    paintB();
+    brow.append(mSel, dSel, clrB);
+    bdayBox.append(brow, pfEl('p', 'pfbnote', 'Your birthday is only used to switch on a birthday theme on your day. It is not shown or shared anywhere, apart from syncing between your own devices.'));
+    box.append(hint, cardBox, acts, bdayBox, statsBox);
 
     const curName = () => cleanProfileName($('#pfName').value);
     let shareTimer = 0;
@@ -5343,7 +5412,7 @@
         app: 'OXLSP',
         version: 2,
         exported: new Date().toISOString(),
-        profile: (profileName || picBlob) ? { name: profileName || undefined, picType: picBlob ? picBlob.type : undefined, picSize: picBlob ? picBlob.size : undefined } : undefined,
+        profile: (profileName || picBlob || birthday) ? { name: profileName || undefined, birthday: birthday || undefined, picType: picBlob ? picBlob.type : undefined, picSize: picBlob ? picBlob.size : undefined } : undefined,
         songs: good.map((s) => {
           const st = statOf(s.id);
           return {
@@ -5554,6 +5623,8 @@
       const impName = header.profile && typeof header.profile.name === 'string' ? cleanProfileName(header.profile.name) : '';
       let nameAdded = false;
       if (impName && !profileName) { await saveProfileName(impName); nameAdded = true; }
+      const impBday = header.profile && typeof header.profile.birthday === 'string' && BDAY_RE.test(header.profile.birthday) ? header.profile.birthday : '';
+      if (impBday && !birthday) await saveBirthday(impBday);
       // the profile picture sits right after the last playlist cover in the file; an existing picture is kept
       let picAdded = false;
       const ip = header.profile || {};
@@ -5930,7 +6001,7 @@
       const mem = playlists.find((x) => x.id === p.id);
       if (mem) mem.uid = p.uid;
     }
-    const man = { songs: [], playlists: [], tombs: { songs: tombs.songs, pls: tombs.pls }, profile: { n: profileName || '', nt: profileNameAt || 0, pic: profilePic ? 1 : 0, pt: profilePicAt || 0 } };
+    const man = { songs: [], playlists: [], tombs: { songs: tombs.songs, pls: tombs.pls }, profile: { n: profileName || '', nt: profileNameAt || 0, pic: profilePic ? 1 : 0, pt: profilePicAt || 0, b: birthday || '', bt: birthdayAt || 0 } };
     { // the playlists played most recently on this device (by their hidden ids) so the other device can show them too
       const uidOfId = new Map(pls.map((p) => [p.id, p.uid]));
       man.recent = recentPls.filter((id) => uidOfId.get(id)).map((id) => [uidOfId.get(id), recentAt[id] || 0]);
@@ -6221,6 +6292,10 @@
         const rn = cleanProfileName(rp.n || ''), rnt = Number(rp.nt) || 0, rpt = Number(rp.pt) || 0;
         if (rn !== profileName && (role === 'mirror' ? true : rnt > profileNameAt || (rnt === profileNameAt && !profileName))) {
           try { await saveProfileName(rn, rnt); } catch { /* ignore */ }
+        }
+        const rb = BDAY_RE.test(rp.b || '') ? rp.b : '', rbt = Number(rp.bt) || 0; // the birthday follows the same newest-wins rule
+        if (rb !== birthday && (role === 'mirror' ? true : rbt > birthdayAt || (rbt === birthdayAt && !birthday))) {
+          try { await saveBirthday(rb, rbt); } catch { /* ignore */ }
         }
         const picNewer = role === 'mirror' ? rpt !== profilePicAt : rpt > profilePicAt;
         let wantPic = false;
@@ -9942,6 +10017,22 @@
         n(9).forEach((i) => { const e = bit(TP.david, rand(10, 20), pick(['#ffffff', '#a9c8ff', '#5b9dff', '#ffd36b']), at(), y0 + rand(0, h * 0.4)); const dx = rand(-24, 24); go(e, [{ transform: 'translate(0, 0) rotate(0deg) scale(.4)', opacity: 0 }, { opacity: 1, offset: 0.2 }, { transform: 'translate(' + dx + 'px, ' + (-rand(30, 60)) + 'px) rotate(' + rand(-120, 120) + 'deg) scale(1)', opacity: 0 }], rand(1100, 1600), i * 60); });
         n(14).forEach((i) => { const e = dot(rand(2, 4), pick(['#ffd36b', '#ffb347', '#fff1b0']), at(), y0 + rand(0, 8)); go(e, [{ transform: 'translate(0, 0)', opacity: 1 }, { transform: 'translate(' + rand(-12, 12) + 'px, ' + (-rand(26, 56)) + 'px)', opacity: 0 }], rand(800, 1300), i * 40); });
         break;
+      case 'birthday':
+        Array.from(b.children).forEach((l, k) => { // each balloon pops with a puff of confetti, at the moment its letter pops
+          const cx = l.offsetLeft + l.offsetWidth / 2, popAt = 264 + k * 100;
+          n(10).forEach((i) => {
+            const a = i / 10 * 6.283 + rand(-0.3, 0.3), r = rand(28, 58), e = dot(rand(4, 7), pick(cols), cx, ym - 4);
+            if (i % 2) e.style.borderRadius = '1px';
+            go(e, [{ transform: 'translate(0, 0) scale(.4)', opacity: 0 }, { transform: 'translate(0, 0) scale(1)', opacity: 1, offset: 0.01 }, { transform: 'translate(' + Math.cos(a) * r + 'px, ' + (Math.sin(a) * r + 14) + 'px) rotate(' + rand(-200, 200) + 'deg) scale(.8)', opacity: 0 }], rand(700, 1000), popAt, 'cubic-bezier(.1, .8, .3, 1)');
+          });
+        });
+        n(14).forEach((i) => { // streamers of confetti drift down over the title, swaying
+          const e = dot(rand(5, 7), pick(cols), at(), y0 - 8), dx = rand(-24, 24), sw = rand(6, 14), rot = rand(-300, 300), fr = [];
+          e.style.borderRadius = '1px';
+          for (let q = 0; q <= 8; q++) { const f = q / 8; fr.push({ transform: 'translate(' + (dx * f + Math.sin(f * 9.4) * sw) + 'px, ' + (h * 1.6 * f) + 'px) rotate(' + rot * f + 'deg)', opacity: f < 0.1 ? f / 0.1 : f > 0.8 ? (1 - f) / 0.2 : 1, offset: f }); }
+          go(e, fr, rand(1300, 1900), 200 + i * 60, 'linear');
+        });
+        break;
       case 'vets':
         n(12).forEach((i) => { const [x, y] = spot(); toss(bit(TP.star5, rand(10, 18), pick(['#ffffff', '#d6b25e', '#e0343c', '#5a86ff']), x, y), outward(x), -rand(170, 330), 700, rand(1100, 1500), i * 45 + rand(0, 60), rand(-240, 240)); });
         n(10).forEach((i) => { const [x, y] = spot(); const e = dot(rand(5, 8), '#c1272d', x, y); e.style.borderRadius = '50% 10% 50% 10%'; toss(e, outward(x) * 0.6, -rand(40, 130), 170, rand(1600, 2200), 150 + i * 70, rand(-300, 300)); });
@@ -9989,7 +10080,10 @@
       stars: ['#5b9dff', '#ffffff', '#a9c8ff', '#ffd36b', '#c8d7f0', '#3d7cf0'] },
     { id: 'vets', name: 'Veterans Day', when: 'Nov 11', hello: 'Thank you to all who served.',
       ink: '#050704', panel: '#141b12', panel2: '#273222', text: '#f1efe2', muted: '#a5ab91', accent: '#d6b25e', accentInk: '#1c1400',
-      stars: ['#d6b25e', '#f1efe2', '#c1272d', '#3c5a99', '#8a9a5b', '#e8d9a0'] }
+      stars: ['#d6b25e', '#f1efe2', '#c1272d', '#3c5a99', '#8a9a5b', '#e8d9a0'] },
+    { id: 'birthday', name: 'Birthday', when: 'Your birthday (set it on the Profile page)', hello: 'Happy Birthday!',
+      ink: '#0d0212', panel: '#25092e', panel2: '#3c1049', text: '#fff3fc', muted: '#d6a6dd', accent: '#ff5fb0', accentInk: '#2a0018',
+      stars: ['#ff5fb0', '#ffd84d', '#3fe0ff', '#9bf56a', '#ffffff', '#c59bff'] }
   ];
   const themeById = (id) => THEMES.find((t) => t.id === id) || null;
   // Wrapped slides use six gradients (dark, bright, light). The usual purple theme keeps its mix of colours;
@@ -10065,9 +10159,17 @@
     }
     return 0;
   }
-  // which holiday (if any) today is, on this device's clock
+  // is it the birthday set on the Profile page? (a 29 Feb birthday is celebrated on 28 Feb in years without one)
+  function isBirthdayOn(dt) {
+    if (!birthday) return false;
+    const [m, d] = birthday.split('-').map(Number), y = dt.getFullYear();
+    if (m === 2 && d === 29 && !((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0)) return dt.getMonth() === 1 && dt.getDate() === 28;
+    return dt.getMonth() + 1 === m && dt.getDate() === d;
+  }
+  // which holiday (if any) today is, on this device's clock. A birthday comes before every seasonal theme.
   function holidayOn(dt) {
     hanukkahDay = 0;
+    if (isBirthdayOn(dt)) return 'birthday';
     const y = dt.getFullYear(), mo = dt.getMonth() + 1, d = dt.getDate();
     if ((mo === 12 && d === 31) || (mo === 1 && d === 1)) return 'newyear';
     if (cnyOn(dt)) return 'cny';
@@ -10789,6 +10891,48 @@
         });
         c.globalAlpha = 1;
       } };
+    },
+
+    // Birthday: balloons float up from the bottom on wobbly strings while confetti drifts down; touch the screen for a party-popper burst
+    birthday() {
+      const cols = ['#ff5fb0', '#ffd84d', '#3fe0ff', '#9bf56a', '#c59bff', '#ff8a4d'];
+      const balloons = [], bits = [];
+      let started = false, nextB = 0, wasDown = false;
+      const add = (y) => balloons.push({ x: rand(24, Math.max(40, S.W - 24)), y, r: rand(11, 17), vy: rand(22, 46), ph: rand(0, 6.3), col: pick(cols) });
+      const confetti = (x, y, k, spd, up) => {
+        for (let i = 0; i < k; i++) { const a = up ? rand(-2.6, -0.54) : rand(0, 6.283), v = rand(spd * 0.3, spd); bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, rot: rand(0, 6.3), vr: rand(-6, 6), w: rand(4, 7), h: rand(2, 3.5), col: pick(cols), age: 0, life: rand(2.2, 3.6) }); }
+      };
+      return { frame(c, dt, t) {
+        if (!started) { started = true; for (let i = 0; i < 5; i++) add(rand(S.top + 60, S.foot)); }
+        if ((nextB -= dt) <= 0 && balloons.length < 7) { add(S.foot + 40); nextB = rand(1.8, 3.8); }
+        if (Math.random() < 4 * dt) confetti(rand(0, S.W), S.top - 4, 1, 30, false);
+        if (fxTouch.down && !wasDown) confetti(fxTouch.x, fxTouch.y, 22, 260, true);
+        wasDown = fxTouch.down;
+        for (let i = bits.length - 1; i >= 0; i--) {
+          const p = bits[i];
+          p.age += dt;
+          if (p.age >= p.life) { bits.splice(i, 1); continue; }
+          p.vx *= 1 - 1.2 * dt; p.vy = p.vy * (1 - 1.2 * dt) + 60 * dt; // bursts slow down, then every piece floats gently down
+          p.x += (p.vx + Math.sin(t * 2 + i) * 8) * dt; p.y += p.vy * dt; p.rot += p.vr * dt;
+          c.globalAlpha = 0.8 * Math.min(1, (p.life - p.age) / 0.6); c.fillStyle = p.col;
+          c.save(); c.translate(p.x, p.y); c.rotate(p.rot); c.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); c.restore();
+        }
+        for (let i = balloons.length - 1; i >= 0; i--) {
+          const b = balloons[i];
+          b.y -= b.vy * dt;
+          if (b.y < S.top - 70) { balloons.splice(i, 1); continue; }
+          const bx = b.x + Math.sin(t * 0.8 + b.ph) * 12, by = b.y, r = b.r, bot = by + r * 1.18;
+          c.globalAlpha = 0.5;
+          c.strokeStyle = 'rgba(255, 255, 255, .7)'; c.lineWidth = 1;
+          c.beginPath(); c.moveTo(bx, bot + 3); c.quadraticCurveTo(bx + Math.sin(t * 2 + b.ph) * 6, bot + 22, bx + Math.sin(t * 1.6 + b.ph) * 3, bot + 40); c.stroke();
+          c.fillStyle = b.col;
+          c.beginPath(); c.ellipse(bx, by, r, r * 1.18, 0, 0, 7); c.fill();
+          c.beginPath(); c.moveTo(bx, bot - 1); c.lineTo(bx - 3, bot + 4); c.lineTo(bx + 3, bot + 4); c.closePath(); c.fill();
+          c.fillStyle = 'rgba(255, 255, 255, .55)';
+          c.beginPath(); c.ellipse(bx - r * 0.38, by - r * 0.45, r * 0.2, r * 0.32, -0.5, 0, 7); c.fill();
+        }
+        c.globalAlpha = 1;
+      } };
     }
   };
 
@@ -10855,7 +10999,7 @@
       if (localStorage.getItem('oxlsp-theme-greeted') === day) return;
       localStorage.setItem('oxlsp-theme-greeted', day);
     } catch { /* ignore */ }
-    toast(activeTheme.hello);
+    toast(activeTheme.id === 'birthday' && profileName ? 'Happy Birthday, ' + profileName + '!' : activeTheme.hello);
   }
   applyTheme(true);
   setTimeout(greetTheme, 1200);
