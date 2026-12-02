@@ -317,7 +317,7 @@
     position: absolute; left: 0; right: 0; bottom: 0; z-index: 5;
     background: var(--panel);
     border-radius: 18px 18px 0 0;
-    border-top: 8px solid var(--ink); /* a dark rim so the player stands out from the lists; --ink is set by every theme */
+    border-top: 8px solid color-mix(in srgb, var(--panel) 78%, #fff); /* a lighter rim than the panel so the player stands out from the lists */
     padding: 14px 18px calc(env(safe-area-inset-bottom, 0px) * 0.4 + 14px);
   }
   .now { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 20px; }
@@ -10933,7 +10933,7 @@
         if (txt) {                                                                   // number candles: each digit is a candle with its own flame
           let x = cx0 - tot / 2; const gy = y2 - 1;
           [...txt].forEach((ch, i) => {
-            const mx = x + ws[i] / 2, fl = 1 + 0.18 * Math.sin(t * 9 + i * 2), col = ['#3fe0ff', '#ffd84d', '#9bf56a'][i % 3];
+            const mx = x + ws[i] / 2, fl = 1 + 0.18 * Math.sin(t * 9 + i * 2), col = ['#1596cc', '#d6307f', '#28a745'][i % 3]; // deep colours so they read against the cream wax edge
             c.strokeStyle = '#fff4e6'; c.lineWidth = 5; c.strokeText(ch, mx, gy);   // wax edge
             c.fillStyle = col; c.fillText(ch, mx, gy);
             c.fillStyle = '#ffb02e'; c.beginPath(); c.ellipse(mx, gy - 30, 3.2 * fl, 6 * fl, 0, 0, 7); c.fill();
@@ -10943,7 +10943,7 @@
         } else {                                                                     // no birth year: three plain candles
           for (let i = 0; i < 3; i++) {
             const cx = cx0 + (i - 1) * 22, top = y2 - 14, fl = 1 + 0.18 * Math.sin(t * 9 + i * 2);
-            c.fillStyle = ['#3fe0ff', '#9bf56a', '#ffd84d'][i]; rr(cx - 2, top, 4, 13, 1.5);
+            c.fillStyle = ['#1596cc', '#d6307f', '#28a745'][i]; rr(cx - 2, top, 4, 13, 1.5);
             c.fillStyle = '#ffb02e'; c.beginPath(); c.ellipse(cx, top - 4, 3 * fl, 5.5 * fl, 0, 0, 7); c.fill();
             c.fillStyle = '#fff3a8'; c.beginPath(); c.ellipse(cx, top - 3, 1.4, 3, 0, 0, 7); c.fill();
           }
@@ -11029,6 +11029,7 @@
     if (fullOpen) return; // nothing to see: hold still
     fxTime += dt;
     if (now - fxMeasuredAt > 400) { fxMeasuredAt = now; fxMeasure(); }
+    else { const f = document.querySelector('footer'); if (f) S.foot = Math.round(f.getBoundingClientRect().top); } // every frame, so scenes ride the player bar's animations smoothly instead of snapping
     const c = fxCtx;
     c.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
     c.clearRect(0, 0, S.W, S.H);
