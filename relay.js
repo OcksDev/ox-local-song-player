@@ -10,6 +10,7 @@
 //   node relay.js --key XXXX-XXXX-XXXX-XXXX-XXXX   use the sync key from the app (Sync > Sync key): devices then find this relay
 //                                         by themselves, nothing to copy around (remembered). The relay is only the BACKUP path;
 //                                         devices normally connect straight to each other.
+//   node relay.js --idle 30               a relay started by the app quits after 30 idle minutes (default: keeps running, so syncs start instantly)
 //   node relay.js --autostart             start the relay by itself, hidden, every time you log in to this PC
 //   node relay.js --autostart-remove      undo that
 //   node relay.js --install-launcher      let the app's "Start relay on this PC" button start the relay (one time; needs --key too)
@@ -161,7 +162,7 @@ function launcher(remove) {
     }
     console.log('Done. In OXLSP on this PC, Sync > "Start relay on this PC" now starts the relay hidden in the background.');
     console.log('Your browser may ask once whether to open the link: allow it (and tick "always allow").');
-    console.log('A relay started that way stops by itself after 30 minutes without any syncing.');
+    console.log('A relay started that way keeps running in the background so the next sync is instant (use --idle 30 to make it quit after 30 idle minutes).');
   } catch (e) { console.log('Could not set up the launcher: ' + e.message); process.exitCode = 1; }
 }
 if (args.includes('--install-launcher') || args.includes('--uninstall-launcher')) { launcher(args.includes('--uninstall-launcher')); return; }
@@ -267,6 +268,13 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify({ pid: process.pid, tag: tokenTag(), peers: peers.size, base: pubBase, announced: lastAnnounce }));
     return;
   }
+  // /hello: lets the app on this PC check, in a few milliseconds, that a relay with ITS sync key is already listening here
+  // (it only returns a short hash of the token, never the token). That lets the app skip the tunnel for its own side.
+  if (req.url === '/hello') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ tag: tokenTag() }));
+    return;
+  }
   // a plain web request: tells you the relay is alive, nothing else
   res.writeHead(200, { 'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*' });
   res.end('OXLSP relay is running.\n');
@@ -333,9 +341,11 @@ server.on('upgrade', (req, sock) => {
 });
 
 // a relay started by the app's button stops by itself once nobody has used it for a while
-const IDLE_LIMIT = 30 * 60 * 1000;
+// Off by default: a relay that quits when idle means the next sync pays for a cold tunnel start (the slow part). --idle 30 brings it back.
+if (argVal('--idle') != null) { cfg.idle = Math.max(0, Number(argVal('--idle')) || 0); saveCfg(); }
+const IDLE_LIMIT = (cfg.idle || 0) * 60 * 1000;
 let lastUse = Date.now();
-if (LAUNCHED) setInterval(() => { if (peers.size) lastUse = Date.now(); else if (Date.now() - lastUse > IDLE_LIMIT) { log('No syncing for 30 minutes, stopping.'); shutdown(); } }, 30000).unref();
+if (LAUNCHED && IDLE_LIMIT) setInterval(() => { if (peers.size) lastUse = Date.now(); else if (Date.now() - lastUse > IDLE_LIMIT) { log('No syncing for ' + cfg.idle + ' minutes, stopping.'); shutdown(); } }, 30000).unref();
 
 // keeps connections alive through tunnels and notices devices that vanished
 setInterval(() => {
@@ -426,12 +436,16 @@ async function dnsCheck(url) {
   }
   log('Address still not visible on public DNS after 2 minutes. Announcing anyway.');
 }
+let tunnelChild = null, tunnelFails = 0;
+process.on('exit', () => { try { if (tunnelChild) tunnelChild.kill(); } catch { /* ignore */ } });
 function startTunnel() {
   const targs = ['tunnel', '--no-autoupdate'];
   // TCP (http2) works on networks that block the default UDP/QUIC route, which is common on campus and public Wi-Fi
   if (!args.includes('--quic')) targs.push('--protocol', 'http2');
   targs.push('--url', 'http://127.0.0.1:' + PORT);
   const t = spawn('cloudflared', targs, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  tunnelChild = t;
+  let missing = false, health = null, misses = 0;
   let url = null, shown = false, registered = false, dnsOk = false, announcedNow = false;
   const tail = [];
   // announce only when BOTH are true: the tunnel is connected and the name is visible on public DNS. The DNS check starts
@@ -447,8 +461,21 @@ function startTunnel() {
     if (shown || !url) return;
     shown = true;
     log('Tunnel connected.');
+    tunnelFails = 0;
     showLink('wss://' + url.slice(8), true);
     registered = true; go();
+    // a tunnel can die quietly (laptop sleep, network change) while the old address is still announced. Check it every 5 minutes
+    // and, if it stopped answering twice in a row, restart it so the next sync never meets a dead address.
+    health = setInterval(async () => {
+      try {
+        const r = await fetch('https://' + url.slice(8) + '/', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+        if (!/OXLSP relay/.test(await r.text())) throw new Error('wrong answer');
+        misses = 0;
+      } catch (e) {
+        if (++misses >= 2) { log('Tunnel stopped answering (' + e.message + '), restarting it.'); try { t.kill(); } catch { /* ignore */ } }
+      }
+    }, 5 * 60 * 1000);
+    health.unref();
   };
   const onLine = (line) => {
     line = line.trim();
@@ -468,6 +495,7 @@ function startTunnel() {
   timer.unref();
   t.on('error', (e) => {
     if (e.code === 'ENOENT') {
+      missing = true;
       console.log('\ncloudflared is not installed, so there is no internet address yet.');
       console.log('Easiest fix (free, stable link): install Tailscale (https://tailscale.com/download), then run:  node relay.js --tunnel tailscale');
       console.log('Or install cloudflared (free, no account): https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/');
@@ -475,8 +503,15 @@ function startTunnel() {
       console.log('Then run this again. (Or use your own tunnel and point it at http://localhost:' + PORT + ')\n');
     } else console.log('tunnel problem: ' + e.message);
   });
-  t.on('exit', (c) => { if (shown) console.log('\nThe tunnel stopped (' + c + '). Restart this program to get a new link.'); });
-  process.on('exit', () => { try { t.kill(); } catch { /* ignore */ } });
+  t.on('exit', (c) => {
+    clearInterval(health); clearTimeout(timer);
+    if (closing || missing) return;
+    // tell the devices the old address is gone, then bring the tunnel back by itself (new address, announced once it is really reachable)
+    clearInterval(announceTimer); announce(null);
+    const wait = Math.min(30000, 2000 * Math.pow(2, Math.min(tunnelFails++, 4)));
+    log('The tunnel stopped (' + c + '). Starting a new one in ' + Math.round(wait / 1000) + ' s.');
+    setTimeout(startTunnel, wait);
+  });
 }
 
 // ----- Tailscale Funnel: a stable public https address (yourpc.your-tailnet.ts.net) that survives restarts -----

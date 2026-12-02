@@ -5836,6 +5836,21 @@
     } catch (e) { discoverWhy = 'could not reach ntfy.sh (' + ((e && e.name === 'AbortError') ? 'timed out' : (e && e.message) || 'network error') + ')'; return null; } finally { clearTimeout(t); }
   }
 
+  // The relay runs on THIS PC, so this PC never needs the tunnel, ntfy.sh or public DNS to reach it: if a relay with this key is
+  // listening on localhost, connect straight to it. That is instant (the relay listens a moment after it starts, long before its tunnel
+  // is up) and keeps this PC's half of a big transfer off the internet. /hello answers with a hash of the token, so a relay with
+  // another key (or an older relay.js without /hello) is simply not matched and the normal lookup below takes over.
+  const relayPort = () => { try { return Number(localStorage.getItem('oxlsp-relay-port')) || 8787; } catch { return 8787; } };
+  async function localRelayUp(km, port) {
+    const c = new AbortController(), t = setTimeout(() => c.abort(), 1500);
+    try {
+      const r = await fetch('http://127.0.0.1:' + port + '/hello', { cache: 'no-store', signal: c.signal });
+      const j = await r.json();
+      const want = [...(await sha('tag/' + km.token))].slice(0, 6).map((x) => x.toString(16).padStart(2, '0')).join('');
+      return !!(j && j.tag === want);
+    } catch { return false; } finally { clearTimeout(t); }
+  }
+
   // Waits on ntfy.sh for the relay's announcement to be PUSHED to us (an open stream), instead of asking again and again.
   // A relay that is starting up is found the moment it announces itself, not on the next poll. Returns the link, or null after ms.
   async function discoverRelayLive(km, ms, setAbort) {
@@ -5897,6 +5912,23 @@
       const look = async () => {
         if (ended || userClosed) return finish();
         tries++;
+        if (hooks && hooks.localPort) {
+          // right after "Start relay" it takes the relay about a second to listen: wait for that, but never longer than 12 s
+          const l0 = Date.now(), lwait = hooks.starting && tries === 1 ? 12000 : 0;
+          phase('find');
+          for (;;) {
+            if (await localRelayUp(km, hooks.localPort)) {
+              if (ended || userClosed) return finish();
+              log('relay found on this PC, connecting directly');
+              phase('relay');
+              wire(relayChannel('ws://127.0.0.1:' + hooks.localPort + '/' + km.token, AUTO_ROOM, hooks.onWait, hooks.onRetry, true, 40));
+              return;
+            }
+            if (ended || userClosed) return finish();
+            if (Date.now() - l0 >= lwait) break;
+            await new Promise((r2) => setTimeout(r2, 200));
+          }
+        }
         let link = null;
         try { link = await discoverRelay(km); } catch { /* ignore */ }
         if (ended || userClosed) return finish();
@@ -6633,7 +6665,8 @@
       setStatus(s, waitText(s));
     };
     const ch = key
-      ? keyRelayChannel(key, { onPhase: (p) => { s.phase = p; setStatus(s, waitText(s)); }, onWait, onRetry, log: slog }, opts.quiet ? 0 : (opts.starting ? 4 : 2) * 60 * 1000)
+      ? keyRelayChannel(key, { onPhase: (p) => { s.phase = p; setStatus(s, waitText(s)); }, onWait, onRetry, log: slog,
+          starting: !!opts.starting, localPort: (window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches) ? relayPort() : 0 }, opts.quiet ? 0 : (opts.starting ? 4 : 2) * 60 * 1000)
       : relayChannel(base, code, onWait, onRetry, auto);
     s.ch = ch;
     armConnect(s, (opts.quiet ? 10 : 15) * 60 * 1000);
@@ -6677,7 +6710,7 @@
       const box = syncInput(panel, cmd, '');
       box.readOnly = true;
       syncBtn(panel, 'Copy command', async () => { try { await navigator.clipboard.writeText(cmd); toast('Command copied'); } catch { toast('Could not copy. Select the command and copy it by hand.'); } }, true);
-      syncNote(panel, 'After that, tapping Sync now in OXLSP on that PC starts the relay hidden in the background (your browser may ask once whether to open the link: allow it and tick "always"). The relay stops by itself after 30 minutes with no syncing. To undo:  node relay.js --uninstall-launcher\n\nStarting the relay only works on that PC. On your phone, just tap Sync now: it finds the relay once the PC has started it.');
+      syncNote(panel, 'After that, tapping Sync now in OXLSP on that PC starts the relay hidden in the background (your browser may ask once whether to open the link: allow it and tick "always"). The relay then keeps running quietly in the background, so every sync starts instantly (to make it quit when idle: node relay.js --idle 30). To undo:  node relay.js --uninstall-launcher\n\nStarting the relay only works on that PC. On your phone, just tap Sync now: it finds the relay once the PC has started it.');
       syncBtn(panel, 'Back', () => openSyncMenu());
     });
   }
