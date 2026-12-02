@@ -271,6 +271,12 @@ function spFindEntity(o, depth) {
   for (const k of Object.keys(o)) { const r = spFindEntity(o[k], depth + 1); if (r) return r; }
   return null;
 }
+function spFindKey(o, key, depth) {
+  if (!o || typeof o !== 'object' || depth > 12) return undefined;
+  if (typeof o[key] === 'string' || typeof o[key] === 'number') return o[key];
+  for (const k of Object.keys(o)) { const v = spFindKey(o[k], key, depth + 1); if (v !== undefined) return v; }
+  return undefined;
+}
 // collects every song-like object (a spotify:track: uri plus a title) anywhere in the data, in page order
 function spCollect(o, out, seen, depth) {
   if (!o || typeof o !== 'object' || depth > 16) return;
@@ -280,7 +286,13 @@ function spCollect(o, out, seen, depth) {
   if (m) {
     const title = spClean(o.title || o.name);
     let artist = spClean(o.subtitle);
-    if (!artist && Array.isArray(o.artists)) artist = o.artists.map((a) => spClean(a && a.name)).filter(Boolean).join(', ');
+    if (!artist) {
+      const names = (x) => (Array.isArray(x) ? x : (x && Array.isArray(x.items) ? x.items : [])).map((a) => spClean(a && (a.name || (a.profile && a.profile.name)))).filter(Boolean);
+      let ns = names(o.artists);
+      if (!ns.length) ns = names(o.firstArtist).concat(names(o.otherArtists));
+      if (!ns.length && o.albumOfTrack) ns = names(o.albumOfTrack.artists);
+      artist = ns.join(', ');
+    }
     if (title && !seen.has(m[1])) { seen.add(m[1]); out.push({ id: m[1], title, artist }); }
     return;
   }
@@ -322,7 +334,7 @@ function spParseEmbed(html) {
     }
     if (!image) { const og = spMeta(html, 'og:image'); if (/^https:\/\//i.test(og)) image = og; }
     const name = spClean((ent && (ent.name || ent.title)) || spMeta(html, 'og:title'));
-    return { name, tracks, image };
+    return { name, tracks, image, token: spClean(spFindKey(j, 'accessToken', 0)) };
   }
   return null;
 }
@@ -333,27 +345,87 @@ function spExplain(html) {
   const n = spJsonBlocks(html).length;
   return 'no song list in the page (' + html.length + ' bytes, ' + n + ' data block' + (n === 1 ? '' : 's') + (/__NEXT_DATA__/.test(html) ? ', has page data' : ', no page data') + ')';
 }
-const RELAY_FEAT = 2; // 2 = Spotify songs + shut down from the app. A newer copy replaces an older running relay that is idle.
+const RELAY_FEAT = 3; // 3 = Spotify songs (all of them) + shut down from the app. A newer copy replaces an older running relay that is idle.
+const SP_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
+const spSleep = (ms) => new Promise((r2) => setTimeout(r2, ms));
+async function spGetText(url, headers) {
+  const r2 = await fetch(url, { headers: Object.assign({ 'User-Agent': SP_UA, 'Accept-Language': 'en-US,en;q=0.9' }, headers || {}), redirect: 'follow', signal: AbortSignal.timeout(20000) });
+  if (!r2.ok) throw new Error('HTTP ' + r2.status + ' from ' + new URL(url).host);
+  return r2.text();
+}
+// The embed page only lists 100 songs. The whole list comes from the same data service the Spotify web player uses
+// (a "persisted query" named fetchPlaylist), asked with the anonymous token that every embed page carries. The query's id changes
+// whenever Spotify updates its web player, so it is looked up in the web player's own code, not written in here.
+// (--spotify-hash <64 hex characters> in the config can pin one by hand.)
+let spHashMem = null;
+async function spPlaylistHash() {
+  if (cfg && /^[0-9a-f]{64}$/.test(String(cfg.spHash || ''))) return cfg.spHash;
+  if (spHashMem && Date.now() - spHashMem.t < 6 * 3600 * 1000) return spHashMem.h;
+  const home = await spGetText('https://open.spotify.com/');
+  const urls = [...new Set([...home.matchAll(/https:\/\/[^"'\s\\]+\.js/g)].map((m) => m[0]))];
+  const rank = (u) => (/web-player\.[0-9a-f]+\.js/.test(u) ? 0 : /web-player/.test(u) ? 1 : 2);
+  urls.sort((x, y) => rank(x) - rank(y));
+  for (const u of urls.slice(0, 14)) {
+    let js = '';
+    try { js = await spGetText(u); } catch { continue; }
+    const m = /fetchPlaylist["']?\s*[,:]\s*["']?query["']?\s*[,:]\s*["']([0-9a-f]{64})["']/.exec(js);
+    if (m) { spHashMem = { h: m[1], t: Date.now() }; return m[1]; }
+  }
+  throw new Error('could not find the playlist query in the web player code (Spotify changed it)');
+}
+async function spPathfinderPage(token, hash, id, offset, limit) {
+  const vars = JSON.stringify({ uri: 'spotify:playlist:' + id, offset, limit, enableWatchFeedEntrypoint: false });
+  const ext = JSON.stringify({ persistedQuery: { version: 1, sha256Hash: hash } });
+  const url = 'https://api-partner.spotify.com/pathfinder/v1/query?operationName=fetchPlaylist&variables=' + encodeURIComponent(vars) + '&extensions=' + encodeURIComponent(ext);
+  const txt = await spGetText(url, { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json', 'App-Platform': 'WebPlayer' });
+  let j;
+  try { j = JSON.parse(txt); } catch { throw new Error('the data service did not answer with data'); }
+  if (j && Array.isArray(j.errors) && j.errors.length) { spHashMem = null; throw new Error('the data service refused the query (' + String((j.errors[0] && j.errors[0].message) || 'error').slice(0, 80) + ')'); }
+  return j;
+}
+async function spotifyAll(id, token) {
+  const hash = await spPlaylistHash();
+  const tracks = [], seen = new Set();
+  let total = 0, name = '', offset = 0;
+  for (let page = 0; page < 100; page++) { // up to 10 000 songs
+    const j = await spPathfinderPage(token, hash, id, offset, 100);
+    const pl = j && j.data && j.data.playlistV2;
+    const content = pl && pl.content;
+    if (!content) throw new Error('the data service answered without a playlist');
+    const items = Array.isArray(content.items) ? content.items : [];
+    if (page === 0) name = spClean(pl.name);
+    total = Number(content.totalCount) || total;
+    const got = [];
+    spCollect(items, got, new Set(), 0);
+    for (const t of got) if (!seen.has(t.id)) { seen.add(t.id); tracks.push(t); }
+    if (!items.length) break;
+    offset += items.length;
+    if (total && offset >= total) break;
+    await spSleep(150);
+  }
+  return { name, tracks, total: total || tracks.length };
+}
 const spCache = new Map();
 async function spotifyPlaylist(id) {
   if (!/^[A-Za-z0-9]{10,40}$/.test(id || '')) throw new Error('bad playlist id');
   const hit = spCache.get(id);
   if (hit && Date.now() - hit.t < 60000) return hit.v;
-  const r = await fetch('https://open.spotify.com/embed/playlist/' + id, {
-    headers: {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
-      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'Accept-Language': 'en-US,en;q=0.9'
-    },
-    redirect: 'follow',
-    signal: AbortSignal.timeout(15000)
-  });
-  if (!r.ok) throw new Error('Spotify answered HTTP ' + r.status);
-  const html = await r.text();
-  const v = spParseEmbed(html);
-  if (!v) throw new Error(spExplain(html));
-  spCache.set(id, { t: Date.now(), v });
-  return v;
+  const html = await spGetText('https://open.spotify.com/embed/playlist/' + id, { 'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' });
+  const e = spParseEmbed(html);
+  if (!e) throw new Error(spExplain(html));
+  const out = { name: e.name, tracks: e.tracks, image: e.image, total: e.tracks.length, full: false, why: '' };
+  if (e.tracks.length >= 100) {
+    if (!e.token) out.why = 'no access token in the embed page';
+    else {
+      try {
+        const f = await spotifyAll(id, e.token);
+        if (f.tracks.length > e.tracks.length) { out.tracks = f.tracks; out.total = f.total; out.full = true; if (f.name) out.name = f.name; }
+        else out.why = 'the data service returned ' + f.tracks.length + ' songs';
+      } catch (err) { out.why = err.message; log('Spotify: could not read past the first 100 songs (' + err.message + ')'); }
+    }
+  }
+  spCache.set(id, { t: Date.now(), v: out });
+  return out;
 }
 
 const server = http.createServer((req, res) => {
@@ -394,7 +466,7 @@ const server = http.createServer((req, res) => {
     try { given = decodeURIComponent(seg[0]); } catch { /* wrong link */ }
     if (!sameToken(given)) { res.writeHead(404, head); res.end('{}'); return; }
     spotifyPlaylist(ru.searchParams.get('id'))
-      .then((v) => { log('Spotify playlist read for the app (' + v.tracks.length + ' songs)'); res.writeHead(200, head); res.end(JSON.stringify(v)); })
+      .then((v) => { log('Spotify playlist read for the app (' + v.tracks.length + ' songs' + (v.full ? '' : v.why ? ', only the first 100: ' + v.why : '') + ')'); res.writeHead(200, head); res.end(JSON.stringify(v)); })
       .catch((e) => { log('Spotify playlist lookup failed (' + e.message + ')'); res.writeHead(502, head); res.end(JSON.stringify({ error: e.message })); });
     return;
   }

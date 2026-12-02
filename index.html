@@ -2950,7 +2950,16 @@
         sepS.textContent = 'Only on Spotify (' + spShown.length + ')';
         sepS.prepend(mkSpIcon(''));
         list.appendChild(sepS);
-        spShown.forEach((t) => list.appendChild(mkSpTrackRow(pl, t)));
+        const spLim = spShowAll.has(pl.id) ? spShown.length : 200;
+        spShown.slice(0, spLim).forEach((t) => list.appendChild(mkSpTrackRow(pl, t)));
+        if (spShown.length > spLim) {
+          const more = document.createElement('li');
+          more.className = 'ytsep';
+          more.style.cursor = 'pointer';
+          more.textContent = 'Show all ' + spShown.length + '\u2026';
+          more.addEventListener('click', () => { spShowAll.add(pl.id); render(); });
+          list.appendChild(more);
+        }
       }
       if (shownIds.length) {
         const sep2 = document.createElement('li');
@@ -7272,7 +7281,7 @@
         const title = String(t.title || '').slice(0, 300);
         if (!title) continue;
         tr.push({ id: t.id, title, artist: String(t.artist || '').slice(0, 300) });
-        if (tr.length >= 1000) break;
+        if (tr.length >= 5000) break;
       }
       if (tr.length) out.tracks = tr;
     }
@@ -7353,6 +7362,12 @@
     for (const k of Object.keys(o)) { const r = spFindEntity(o[k], depth + 1); if (r) return r; }
     return null;
   }
+  function spFindKey(o, key, depth) {
+    if (!o || typeof o !== 'object' || depth > 12) return undefined;
+    if (typeof o[key] === 'string' || typeof o[key] === 'number') return o[key];
+    for (const k of Object.keys(o)) { const v = spFindKey(o[k], key, depth + 1); if (v !== undefined) return v; }
+    return undefined;
+  }
   // collects every song-like object (a spotify:track: uri plus a title) anywhere in the data, in page order
   function spCollect(o, out, seen, depth) {
     if (!o || typeof o !== 'object' || depth > 16) return;
@@ -7362,7 +7377,13 @@
     if (m) {
       const title = spClean(o.title || o.name);
       let artist = spClean(o.subtitle);
-      if (!artist && Array.isArray(o.artists)) artist = o.artists.map((a) => spClean(a && a.name)).filter(Boolean).join(', ');
+      if (!artist) {
+        const names = (x) => (Array.isArray(x) ? x : (x && Array.isArray(x.items) ? x.items : [])).map((a) => spClean(a && (a.name || (a.profile && a.profile.name)))).filter(Boolean);
+        let ns = names(o.artists);
+        if (!ns.length) ns = names(o.firstArtist).concat(names(o.otherArtists));
+        if (!ns.length && o.albumOfTrack) ns = names(o.albumOfTrack.artists);
+        artist = ns.join(', ');
+      }
       if (title && !seen.has(m[1])) { seen.add(m[1]); out.push({ id: m[1], title, artist }); }
       return;
     }
@@ -7404,7 +7425,7 @@
       }
       if (!image) { const og = spMeta(html, 'og:image'); if (/^https:\/\//i.test(og)) image = og; }
       const name = spClean((ent && (ent.name || ent.title)) || spMeta(html, 'og:title'));
-      return { name, tracks, image };
+      return { name, tracks, image, token: spClean(spFindKey(j, 'accessToken', 0)) };
     }
     return null;
   }
@@ -7437,7 +7458,7 @@
     if (!bases.length) { whys.push('relay: not found'); return null; }
     for (const base of bases) {
       const ctl = new AbortController();
-      const t = setTimeout(() => ctl.abort(), 20000);
+      const t = setTimeout(() => ctl.abort(), 120000); // a long playlist is read page by page
       try {
         const r = await fetch(base.replace(/\/+$/, '') + '/spotify?id=' + encodeURIComponent(id), { signal: ctl.signal, cache: 'no-store' });
         const txt = await r.text();
@@ -7445,7 +7466,7 @@
         try { j = JSON.parse(txt); } catch { /* an older relay.js answers with plain text */ }
         if (!j) { whys.push('relay: old relay.js? replace it and restart it'); continue; }
         const c = Array.isArray(j.tracks) ? cleanSp({ id, tracks: j.tracks }) : null;
-        if (c && c.tracks && c.tracks.length) return { name: String(j.name || '').trim(), tracks: c.tracks, image: typeof j.image === 'string' && /^https:\/\//i.test(j.image) ? j.image : '' };
+        if (c && c.tracks && c.tracks.length) return { name: String(j.name || '').trim(), tracks: c.tracks, image: typeof j.image === 'string' && /^https:\/\//i.test(j.image) ? j.image : '', full: !!j.full, why: String(j.why || '').slice(0, 200) };
         whys.push('relay: ' + (j.error || ('HTTP ' + r.status)));
       } catch (e) { whys.push('relay: ' + (e && e.name === 'AbortError' ? 'timed out' : 'could not connect')); } finally { clearTimeout(t); }
     }
@@ -7500,6 +7521,7 @@
     return list;
   }
   const spSyncing = new Set();
+  const spShowAll = new Set(); // playlists whose whole "Only on Spotify" list is shown (long lists show the first 200)
   // Reads the playlist's songs from Spotify, adds the ones already in the library to this playlist, and lists the rest
   // as "Only on Spotify". Songs are only added, never removed, so nothing you took out comes back as a library song.
   async function syncSpotifySongs(pl, { quiet = false } = {}) {
@@ -7507,7 +7529,7 @@
     spSyncing.add(pl.id);
     render();
     try {
-      if (!quiet) toast('Reading the playlist from Spotify...', { progress: true });
+      if (!quiet) toast('Reading the playlist from Spotify (long playlists take a moment)...', { progress: true });
       const r = await fetchSpEmbed(pl.spotify.id);
       const cur = playlists.find((p) => p.id === pl.id) || pl;
       if (!cur.spotify) return;
@@ -7520,14 +7542,14 @@
         if (s && !cur.songIds.includes(s.id) && !add.includes(s.id)) add.push(s.id);
       }
       if (add.length) { cur.songIds = [...cur.songIds, ...add]; markAdded(cur, add); }
-      cur.spotify.tracks = r.tracks.slice(0, 1000);
+      cur.spotify.tracks = r.tracks.slice(0, 5000);
       cur.spotify.synced = Date.now();
       if (r.name) cur.spotify.name = r.name;
       await savePlaylist(cur);
       spMissCache.delete(cur.id);
       if (add.length) refreshQueue(cur);
       const miss = spMissing(cur).length;
-      if (!quiet) toast(r.tracks.length + ' songs from Spotify: ' + (r.tracks.length - miss) + ' in your library' + (add.length ? ' (' + add.length + ' added here)' : '') + (r.tracks.length >= 100 ? '. Spotify only shows the first 100.' : ''));
+      if (!quiet) toast(r.tracks.length + ' songs from Spotify: ' + (r.tracks.length - miss) + ' in your library' + (add.length ? ' (' + add.length + ' added here)' : '') + (r.tracks.length >= 100 && !r.full ? (r.why ? '. Only the first 100 (' + r.why + ')' : '. Only the first 100: reading more needs the relay (relay.js)') : ''));
     } finally {
       spSyncing.delete(pl.id);
       render();
