@@ -320,8 +320,8 @@
     --rim: var(--panel-2); /* fallback: the theme's lighter panel shade */
     padding: 22px 18px calc(env(safe-area-inset-bottom, 0px) * 0.4 + 14px);
   }
-  /* a lighter rim than the panel, same hue and saturation (only the lightness goes up) */
-  @supports (color: oklch(from red l c h)) { footer { --rim: oklch(from var(--panel) calc(l + .13) c h); } }
+  /* --rim: a brighter, more saturated version of each theme's base (--panel) colour: same hue, lightness up and chroma up */
+  @supports (color: oklch(from red l c h)) { footer { --rim: oklch(from var(--panel) calc(l + .15) calc(c * 1.8) h); } }
   /* the rim is an even 8px ring that follows the rounded corners (a plain border-top pinches to nothing at the curve); it fades out below the corners so the sides stay clean */
   footer::after {
     content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
@@ -11002,14 +11002,20 @@
   window.addEventListener('pointermove', (e) => { if (fxTouch.down) fxPoint(e); }, { capture: true, passive: true });
   ['pointerup', 'pointercancel'].forEach((ev) => window.addEventListener(ev, () => { fxTouch.down = false; }, { capture: true, passive: true }));
   window.addEventListener('blur', () => { fxTouch.down = false; });
+  // top of the player bar, tracked live. While the bar is going idle a copy of the old bar slides away, so the highest
+  // of the two is used: scenes sink with the old bar, then hand over to the new one without a jump
+  function footTop(fallback) {
+    let y = Infinity;
+    document.querySelectorAll('footer').forEach((f) => { y = Math.min(y, f.getBoundingClientRect().top); });
+    return y === Infinity ? fallback : Math.round(y);
+  }
   function fxMeasure() {
     const dpr = Math.min(2, window.devicePixelRatio || 1), W = window.innerWidth, H = window.innerHeight;
     if (fxCanvas.width !== Math.round(W * dpr) || fxCanvas.height !== Math.round(H * dpr)) {
       fxCanvas.width = Math.round(W * dpr); fxCanvas.height = Math.round(H * dpr);
     }
     S.W = W; S.H = H; S.dpr = dpr;
-    const f = document.querySelector('footer');
-    S.foot = f ? Math.round(f.getBoundingClientRect().top) : H;
+    S.foot = footTop(H);
     const hd = document.querySelector('header');
     S.top = hd ? Math.max(0, (parseFloat(getComputedStyle(hd).paddingTop) || 14) - 14) : 0; // the notch / status bar
   }
@@ -11037,7 +11043,7 @@
     if (fullOpen) return; // nothing to see: hold still
     fxTime += dt;
     if (now - fxMeasuredAt > 400) { fxMeasuredAt = now; fxMeasure(); }
-    else { const f = document.querySelector('footer'); if (f) S.foot = Math.round(f.getBoundingClientRect().top); } // every frame, so scenes ride the player bar's animations smoothly instead of snapping
+    else S.foot = footTop(S.foot); // every frame, so scenes ride the player bar's animations smoothly instead of snapping
     const c = fxCtx;
     c.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
     c.clearRect(0, 0, S.W, S.H);
