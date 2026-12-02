@@ -333,6 +333,7 @@ function spExplain(html) {
   const n = spJsonBlocks(html).length;
   return 'no song list in the page (' + html.length + ' bytes, ' + n + ' data block' + (n === 1 ? '' : 's') + (/__NEXT_DATA__/.test(html) ? ', has page data' : ', no page data') + ')';
 }
+const RELAY_FEAT = 2; // 2 = Spotify songs + shut down from the app. A newer copy replaces an older running relay that is idle.
 const spCache = new Map();
 async function spotifyPlaylist(id) {
   if (!/^[A-Za-z0-9]{10,40}$/.test(id || '')) throw new Error('bad playlist id');
@@ -360,7 +361,7 @@ const server = http.createServer((req, res) => {
   const local = /^(::ffff:)?127\.0\.0\.1$|^::1$/.test(req.socket.remoteAddress || '') && !req.headers['cf-connecting-ip'] && !req.headers['x-forwarded-for'];
   if (local && req.url === '/status') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ pid: process.pid, tag: tokenTag(), peers: peers.size, base: pubBase, announced: lastAnnounce }));
+    res.end(JSON.stringify({ pid: process.pid, tag: tokenTag(), peers: peers.size, base: pubBase, announced: lastAnnounce, feat: RELAY_FEAT }));
     return;
   }
   // /hello: lets the app on this PC check, in a few milliseconds, that a relay with ITS sync key is already listening here
@@ -374,6 +375,19 @@ const server = http.createServer((req, res) => {
   let ru = null;
   try { ru = new URL(req.url, 'http://x'); } catch { /* falls through to the plain answer */ }
   const seg = ru ? ru.pathname.split('/').filter(Boolean) : [];
+  // /<secret>/shutdown, only from this PC itself: stops the relay (the app's "Shut down the relay on this PC" button).
+  // Syncing from the app starts it again.
+  if (seg.length === 2 && seg[1] === 'shutdown') {
+    const head = { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' };
+    let given = '';
+    try { given = decodeURIComponent(seg[0]); } catch { /* wrong link */ }
+    if (!local || !sameToken(given)) { res.writeHead(404, head); res.end('{}'); return; }
+    log('Shut down from the app on this PC');
+    res.writeHead(200, head);
+    res.end(JSON.stringify({ ok: true, pid: process.pid }));
+    setTimeout(shutdown, 200);
+    return;
+  }
   if (seg.length === 2 && seg[1] === 'spotify') {
     const head = { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' };
     let given = '';
@@ -670,7 +684,9 @@ async function portTaken() {
   try { st = JSON.parse(raw); } catch { /* an older relay.js without /status */ }
   if (st) {
     console.log('Another relay is already running (pid ' + st.pid + ', address ' + (st.base || 'none') + ', announced: ' + st.announced + ', devices connected: ' + st.peers + ').');
-    const healthy = st.tag === tokenTag() && st.base && /^ok/.test(String(st.announced));
+    const older = !(st.feat >= RELAY_FEAT);
+    const healthy = !older && st.tag === tokenTag() && st.base && /^ok/.test(String(st.announced));
+    if (older && st.peers === 0) console.log('That relay is an older version of this script, so it is being replaced by this one.');
     if (healthy) { console.log('It is working with your sync key, so it stays and this copy quits.'); process.exit(0); }
     if (st.peers > 0) { console.log('It is in the middle of a sync, so it stays and this copy quits.'); process.exit(0); }
   } else {

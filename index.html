@@ -6890,6 +6890,33 @@
     else openKeyMenu('Create a sync key on one device and enter it on the other (one time only).');
   }
 
+  // Stops the relay that runs on THIS PC (relay.js). It is found like the sync finds it: by the sync key on localhost, or a localhost relay link.
+  // Only this PC can do it (the relay refuses the request from anywhere else). Syncing from here starts it again.
+  async function stopRelayHere() {
+    if (!confirm('Shut down the relay on this PC?\n\nSyncing will not work until it is started again (Sync now starts it).')) return;
+    let base = '';
+    const port = relayPort();
+    const key = syncKey();
+    if (key) {
+      try { const km = await keyMaterial(key); if (await localRelayUp(km, port)) base = 'http://127.0.0.1:' + port + '/' + km.token; } catch { /* ignore */ }
+    }
+    if (!base) {
+      const n = normRelay(relayUrl());
+      if (n && /^ws:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/)/i.test(n)) base = n.replace(/^ws/i, 'http');
+    }
+    if (!base) { toast('No relay with this sync key found on this PC. (An old relay.js can only be closed by ending node.exe in Task Manager.)'); return; }
+    toast('Shutting the relay down...', { progress: true });
+    let j = null;
+    try {
+      const r = await fetch(base.replace(/\/+$/, '') + '/shutdown', { cache: 'no-store' });
+      try { j = JSON.parse(await r.text()); } catch { j = null; }
+    } catch { /* a relay that is already gone does not answer */ }
+    if (!j || !j.ok) { toast('This relay does not know the shut down command (an old relay.js). End node.exe in Task Manager once, then start the new relay.js.'); return; }
+    await new Promise((r2) => setTimeout(r2, 800));
+    let still = false;
+    try { const km2 = key ? await keyMaterial(key) : null; still = km2 ? await localRelayUp(km2, port) : false; } catch { /* ignore */ }
+    toast(still ? 'The relay is still stopping, check again in a moment' : 'Relay on this PC shut down');
+  }
   function openSyncMenu() {
     if (syncSess) {
       syncPanel((panel) => {
@@ -6915,6 +6942,7 @@
       sheetOpt(panel, 'Copy the OTHER device to this device\u2026', () => go('pull'));
       sheetOpt(panel, 'Sync key' + (syncKey() ? ' (set)' : ' (not set)') + '\u2026', () => openKeyMenu());
       sheetOpt(panel, 'Set up \u201cStart relay\u201d on this PC\u2026', () => openLauncherMenu());
+      if ((syncKey() || relayUrl()) && window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches) sheetOpt(panel, 'Shut down the relay on this PC', () => stopRelayHere(), true);
       if (relayUrl()) sheetOpt(panel, 'Use a pairing code instead\u2026', () => openCodeMenu());
       sheetOpt(panel, 'Message log…', () => openLogMenu(false));
       sheetCancel(panel, 'Cancel');
