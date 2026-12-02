@@ -807,6 +807,12 @@
     html[data-theme="aprilfools"] #playIcon { animation: tAprSpin 90s linear infinite; }
     @keyframes tAprSpin { to { transform: rotate(360deg); } }
   }
+  html[data-theme="friday13"] .homebrand b i { color: #e0121f; text-shadow: 0 2px 0 #000, 0 0 14px rgba(224, 18, 31, .65); }
+  @media (prefers-reduced-motion: no-preference) {
+    /* Friday the 13th: each letter flickers like a failing light bulb */
+    html[data-theme="friday13"] .homebrand b i { animation: tF13 5.3s linear infinite; animation-delay: calc(var(--i) * -1.3s); }
+    @keyframes tF13 { 0%, 100% { opacity: 1; } 8% { opacity: .25; } 10% { opacity: 1; } 12% { opacity: .5; } 14% { opacity: 1; } 62% { opacity: 1; } 64% { opacity: .2; } 66% { opacity: 1; } }
+  }
   html[data-theme="vets"] .homebrand b i { color: #efe9d2; text-shadow: 0 2px 0 #0b0f08, 0 0 10px rgba(214, 178, 94, .35); }
   @media (prefers-reduced-motion: no-preference) {
     /* New Year's: a gold glow travels along the letters; tap and they pop in a wave */
@@ -11590,6 +11596,9 @@
           go(e, fr, rand(1300, 1900), 200 + i * 60, 'linear');
         });
         break;
+      case 'friday13':
+        n(16).forEach((i) => { const [x, y] = spot(); const e = dot(rand(5, 9), pick(cols), x, y); e.style.borderRadius = '50% 50% 50% 50% / 62% 62% 38% 38%'; toss(e, outward(x) * 0.6, -rand(50, 190), 330, rand(1200, 1700), i * 40 + rand(0, 60), rand(-120, 120)); });
+        break;
       case 'vets':
         n(12).forEach((i) => { const [x, y] = spot(); toss(bit(TP.star5, rand(10, 18), pick(['#ffffff', '#d6b25e', '#e0343c', '#5a86ff']), x, y), outward(x), -rand(170, 330), 700, rand(1100, 1500), i * 45 + rand(0, 60), rand(-240, 240)); });
         n(10).forEach((i) => { const [x, y] = spot(); const e = dot(rand(5, 8), '#c1272d', x, y); e.style.borderRadius = '50% 10% 50% 10%'; toss(e, outward(x) * 0.6, -rand(40, 130), 170, rand(1600, 2200), 150 + i * 70, rand(-300, 300)); });
@@ -11641,6 +11650,9 @@
     { id: 'aprilfools', name: 'April Fools', when: 'Apr 1', hello: 'Welcome back. Everything is perfectly normal.',
       ink: '#000000', panel: '#130b20', panel2: '#26143f', text: '#f1eafc', muted: '#9a8bb8', accent: '#a86bff', accentInk: '#0a0612',
       stars: ['#a86bff', '#c59bff', '#8a4dff', '#d9b8ff', '#b57bff', '#9a5cff'] },
+    { id: 'friday13', name: 'Friday the 13th', when: 'Any Friday the 13th', hello: 'Happy Friday the 13th. Watch your step.',
+      ink: '#000000', panel: '#130406', panel2: '#2b0a0e', text: '#f7ecec', muted: '#a98688', accent: '#e0121f', accentInk: '#ffffff',
+      stars: ['#e0121f', '#ff3b3b', '#8f0b12', '#ff6b6b', '#5a0508', '#c4101b'] },
     { id: 'birthday', name: 'Birthday', when: 'Your birthday (set it on the Profile page)', hello: 'Happy Birthday!',
       ink: '#0d0212', panel: '#25092e', panel2: '#3c1049', text: '#fff3fc', muted: '#d6a6dd', accent: '#ff5fb0', accentInk: '#2a0018',
       stars: ['#ff5fb0', '#ffd84d', '#3fe0ff', '#9bf56a', '#ffffff', '#c59bff'] }
@@ -11747,6 +11759,7 @@
     if (mo === 12 && (d === 24 || d === 25)) return 'christmas';
     hanukkahDay = hanukkahDayOf(dt);
     if (hanukkahDay) return 'hanukkah';
+    if (dt.getDay() === 5 && d === 13) return 'friday13';
     return null;
   }
   let themePref = 'auto';
@@ -12453,6 +12466,32 @@
           for (let x = 0; x <= S.W + 5; x += 5) { const y = S.top + 3 + b * 2.6 + 3 * Math.sin(x * 0.025 - t * 2 + b * 0.25); if (x) c.lineTo(x, y); else c.moveTo(x, y); }
           c.stroke();
         });
+        c.globalAlpha = 1;
+      } };
+    },
+
+    // Friday the 13th: blood-red drops fall down the screen, and now and then everything flickers like a dying light
+    friday13() {
+      const drops = [];
+      let flick = 0, nextFlick = rand(3, 6);
+      return { frame(c, dt, t) {
+        if (drops.length < 46 && Math.random() < 3.4 * dt) drops.push({ x: rand(0, S.W), y: S.top - 6, vy: rand(80, 150), len: rand(8, 20), w: rand(1.3, 2.4), a: rand(0.35, 0.7) });
+        c.lineCap = 'round';
+        for (let i = drops.length - 1; i >= 0; i--) {
+          const d = drops[i];
+          d.vy += 90 * dt; d.y += d.vy * dt;
+          if (d.y - d.len > S.foot) { drops.splice(i, 1); continue; }
+          c.globalAlpha = d.a; c.strokeStyle = '#b3121c'; c.lineWidth = d.w;
+          c.beginPath(); c.moveTo(d.x, d.y - d.len); c.lineTo(d.x, d.y); c.stroke();
+          c.fillStyle = '#e0121f';
+          c.beginPath(); c.arc(d.x, d.y, d.w * 1.1, 0, 7); c.fill();
+        }
+        nextFlick -= dt;
+        if (nextFlick <= 0) { flick = 0.45; nextFlick = rand(5, 11); }
+        if (flick > 0) { // a few quick red flashes, never bright enough to hurt readability
+          flick -= dt;
+          if (Math.sin(flick * 70) > 0) { c.globalAlpha = 0.1; c.fillStyle = '#c4101b'; c.fillRect(0, 0, S.W, S.H); }
+        }
         c.globalAlpha = 1;
       } };
     },
