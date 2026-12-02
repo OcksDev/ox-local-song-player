@@ -5876,6 +5876,140 @@
     } catch { return null; } finally { clearTimeout(t); if (setAbort) setAbort(null); }
   }
 
+  // ==DIRECT-BEGIN==
+  // ---------- direct connection (WebRTC): phone and PC talk straight to each other, across different networks ----------
+  // The two devices swap their connection details (encrypted with the sync key) through the same ntfy.sh mailbox the relay uses, then
+  // open a direct data channel. Free public STUN servers only help each side learn its own public address: no account, and the data
+  // itself never touches a server, so there is no tunnel start-up, no DNS wait and no bandwidth limit. Some networks (mostly mobile
+  // carriers with strict NAT) cannot be punched through; then the relay below is used exactly as before.
+  const ICE_SERVERS = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
+  const DIRECT_KEY = 'oxlsp-direct';
+  const directOn = () => { try { if (localStorage.getItem(DIRECT_KEY) === '0') return false; } catch { /* ignore */ } return typeof RTCPeerConnection === 'function'; };
+  const DEV_ID = (() => { const mk = () => Math.random().toString(36).slice(2, 12); try { let d = localStorage.getItem('oxlsp-dev'); if (!d) { d = mk(); localStorage.setItem('oxlsp-dev', d); } return d; } catch { return mk(); } })();
+  const OFFER_MAX_AGE = 14 * 60; // seconds: a waiting device gives up after 15 minutes anyway
+  const iceDone = (pc, ms) => new Promise((res) => {
+    if (pc.iceGatheringState === 'complete') return res();
+    const done = () => { clearTimeout(t); pc.removeEventListener('icegatheringstatechange', chk); res(); };
+    const chk = () => { if (pc.iceGatheringState === 'complete') done(); };
+    const t = setTimeout(done, ms);
+    pc.addEventListener('icegatheringstatechange', chk);
+  });
+  // one ntfy message holds about 4 KB: if the connection details are too long, drop the least useful addresses (TCP ones)
+  async function sealSdp(km, o) {
+    let text = await seal(km, o);
+    if (text.length > 3800) { o.sdp = o.sdp.split(/\r?\n/).filter((l) => !/^a=candidate:.* tcp /i.test(l) && l).join('\r\n') + '\r\n'; text = await seal(km, o); }
+    return text;
+  }
+  async function sigPost(km, text) {
+    const r = await ntfyPost(km.sig, text);
+    if (!r.ok) throw new Error('ntfy.sh answered ' + r.status);
+    const j = await r.json();
+    return j && j.id;
+  }
+  async function sigRead(km, ms) {
+    const c = new AbortController(), t = setTimeout(() => c.abort(), ms || 4000);
+    try {
+      const r = await fetch(NTFY + '/' + km.sig + '/json?poll=1&since=all', { cache: 'no-store', signal: c.signal });
+      if (!r.ok) return [];
+      const out = [];
+      for (const line of (await r.text()).split('\n')) {
+        let m; try { m = JSON.parse(line); } catch { continue; }
+        if (!m || m.event !== 'message') continue;
+        const o = await unseal(km, m.message);
+        if (o && o.k) out.push({ id: m.id, time: m.time, o });
+      }
+      return out;
+    } catch { return []; } finally { clearTimeout(t); }
+  }
+  // the newest offer from ANOTHER device that nobody has answered or withdrawn yet
+  async function directFind(km) {
+    const list = await sigRead(km, 3000), now = Date.now() / 1000, offers = new Map(), dead = new Set();
+    for (const { time, o } of list) {
+      if (o.k === 'offer') offers.set(o.id, { time, o });
+      else if (o.k === 'answer' || o.k === 'bye') dead.add(o.id);
+    }
+    let best = null;
+    for (const [id, v] of offers) if (!dead.has(id) && v.o.dev !== DEV_ID && now - v.time < OFFER_MAX_AGE && (!best || v.time >= best.time)) best = v;
+    return best ? best.o : null;
+  }
+  // the device that arrives second answers the waiting device's offer. Resolves { dc, pc } once the channel is open, or null.
+  async function directAnswer(km, offer, ms, log) {
+    let pc = null;
+    try {
+      pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      const opened = new Promise((res) => {
+        pc.ondatachannel = (e) => { const dc = e.channel; dc.binaryType = 'arraybuffer'; if (dc.readyState === 'open') res(dc); else dc.addEventListener('open', () => res(dc), { once: true }); };
+      });
+      await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
+      await pc.setLocalDescription(await pc.createAnswer());
+      await iceDone(pc, 3000);
+      await sigPost(km, await sealSdp(km, { k: 'answer', id: offer.id, dev: DEV_ID, sdp: pc.localDescription.sdp }));
+      log('direct: answered, connecting');
+      let timer;
+      const dc = await Promise.race([opened, new Promise((r) => { timer = setTimeout(() => r(null), ms); })]);
+      clearTimeout(timer);
+      if (dc) return { dc, pc };
+    } catch (e) { log('direct: ' + ((e && e.message) || 'failed')); }
+    try { if (pc) pc.close(); } catch { /* ignore */ }
+    return null;
+  }
+  // the device that is waiting leaves an offer in the mailbox and listens for the answer. onOpen(dc, pc) runs if a direct channel opens.
+  // Returns stop(keepConnection): stops listening (and withdraws the offer if nobody took it).
+  function directOffer(km, onOpen, log) {
+    let stopped = false, answered = false, pc = null, live = null;
+    const id = Math.random().toString(36).slice(2, 10);
+    const stop = (keep) => {
+      if (stopped) return;
+      stopped = true;
+      try { if (live) live.abort(); } catch { /* ignore */ }
+      if (!keep) { try { if (pc) pc.close(); } catch { /* ignore */ } }
+      if (!answered) seal(km, { k: 'bye', id, dev: DEV_ID }).then((t) => sigPost(km, t)).catch(() => {});
+    };
+    (async () => {
+      try {
+        pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+        const dc = pc.createDataChannel('oxlsp', { ordered: true });
+        dc.binaryType = 'arraybuffer';
+        dc.addEventListener('open', () => { if (!stopped) onOpen(dc, pc); });
+        await pc.setLocalDescription(await pc.createOffer());
+        await iceDone(pc, 3000);
+        if (stopped) return;
+        let last = await sigPost(km, await sealSdp(km, { k: 'offer', id, dev: DEV_ID, sdp: pc.localDescription.sdp }));
+        log('direct: offer posted, waiting for the other device');
+        while (!stopped && !answered) {
+          const c = new AbortController(), timer = setTimeout(() => c.abort(), 120000);
+          live = c;
+          try {
+            const r = await fetch(NTFY + '/' + km.sig + '/json?since=' + last, { cache: 'no-store', signal: c.signal });
+            if (!r.ok || !r.body) throw new Error('stream');
+            const rd = r.body.getReader(), dec = new TextDecoder();
+            let buf = '';
+            for (;;) {
+              const { value, done } = await rd.read();
+              if (done) break;
+              buf += dec.decode(value, { stream: true });
+              const lines = buf.split('\n'); buf = lines.pop();
+              for (const line of lines) {
+                let m; try { m = JSON.parse(line); } catch { continue; }
+                if (!m || m.event !== 'message') continue;
+                last = m.id || last;
+                const o = await unseal(km, m.message);
+                if (o && o.k === 'answer' && o.id === id && !answered && !stopped) {
+                  answered = true;
+                  c.abort();
+                  await pc.setRemoteDescription({ type: 'answer', sdp: o.sdp });
+                  log('direct: answer received, connecting');
+                }
+              }
+            }
+          } catch { /* the stream dropped or was stopped: look again unless finished */ } finally { clearTimeout(timer); }
+          if (!stopped && !answered) await new Promise((r2) => setTimeout(r2, 1000));
+        }
+      } catch (e) { log('direct: ' + ((e && e.message) || 'failed')); }
+    })();
+    return stop;
+  }
+  // ==DIRECT-END==
   // A channel that looks like the one relayChannel gives. It finds the relay through the sync key (the relay announces its current
   // address, encrypted, in the key's mailbox) and connects straight to it: no direct device-to-device attempt first.
   // While no relay has announced itself yet (for example it was just started from the app) it keeps looking for up to waitMs.
@@ -5885,23 +6019,25 @@
     ch.readyState = 'connecting'; ch.binaryType = 'arraybuffer'; ch.bufferedAmountLowThreshold = 0; ch.why = '';
     const fire = (type, extra) => { const ev = Object.assign(new Event(type), extra || {}); ch.dispatchEvent(ev); const h = ch['on' + type]; if (typeof h === 'function') h.call(ch, ev); };
     let target = null, poll = null, findTimer = null, ended = false, userClosed = false, opened = false, liveAbort = null;
+    let dstop = null, dpc = null, committed = false; // direct connection: stop-function of our offer, its connection, and "the direct channel won"
     const phase = (p) => { if (hooks && hooks.onPhase) hooks.onPhase(p); };
     const log = (m) => { if (hooks && hooks.log) hooks.log(m); };
     Object.defineProperty(ch, 'bufferedAmount', { get: () => (target ? target.bufferedAmount : 0) });
     ch.send = (d) => target.send(d);
-    const finish = () => { if (ended) return; ended = true; clearTimeout(findTimer); clearInterval(poll); try { if (liveAbort) liveAbort.abort(); } catch { /* ignore */ } ch.readyState = 'closed'; fire('close'); };
+    const finish = () => { if (ended) return; ended = true; clearTimeout(findTimer); clearInterval(poll); try { if (liveAbort) liveAbort.abort(); } catch { /* ignore */ } try { if (dstop) dstop(); } catch { /* ignore */ } try { if (dpc) dpc.close(); } catch { /* ignore */ } ch.readyState = 'closed'; fire('close'); };
     ch.close = () => { userClosed = true; clearTimeout(findTimer); try { if (liveAbort) liveAbort.abort(); } catch { /* ignore */ } try { if (target) target.close(); } catch { /* ignore */ } if (!opened) finish(); };
     const wire = (t) => {
       target = t;
       const up = () => {
         if (opened || ended) return;
         opened = true;
+        try { if (dstop && !committed) dstop(); } catch { /* ignore */ } // the relay paired first: withdraw the direct offer
         ch.readyState = 'open'; fire('open');
         poll = setInterval(() => { if (t.bufferedAmount <= ch.bufferedAmountLowThreshold) fire('bufferedamountlow'); }, 40);
       };
-      t.addEventListener('message', (e) => { if (opened) fire('message', { data: e.data }); });
-      t.addEventListener('close', () => { if (!opened) ch.why = t.why || ch.why; finish(); });
-      t.addEventListener('open', up);
+      t.addEventListener('message', (e) => { if (t === target && opened) fire('message', { data: e.data }); });
+      t.addEventListener('close', () => { if (t !== target) return; if (!opened) ch.why = t.why || ch.why; finish(); });
+      t.addEventListener('open', () => { if (t === target) up(); });
       if (t.readyState === 'open') up();
     };
     (async () => {
@@ -5909,7 +6045,20 @@
       try { km = await keyMaterial(key); } catch { ch.why = 'This browser cannot do the secure pairing here (it needs https).'; return finish(); }
       const t0 = Date.now();
       let tries = 0;
+      // a direct channel opened while we were still waiting for the relay: use it and drop the relay attempt
+      const directWin = (dc, pc) => {
+        if (opened || ended || userClosed || committed) { try { pc.close(); } catch { /* ignore */ } return; }
+        committed = true; dpc = pc;
+        log('direct connection established');
+        const old = target;
+        clearTimeout(findTimer);
+        try { if (liveAbort) liveAbort.abort(); } catch { /* ignore */ }
+        wire(dc);
+        try { if (old) old.close(); } catch { /* ignore */ }
+        try { if (dstop) dstop(true); } catch { /* ignore */ }
+      };
       const look = async () => {
+        if (committed) return;
         if (ended || userClosed) return finish();
         tries++;
         if (hooks && hooks.localPort) {
@@ -5918,6 +6067,7 @@
           phase('find');
           for (;;) {
             if (await localRelayUp(km, hooks.localPort)) {
+              if (committed) return;
               if (ended || userClosed) return finish();
               log('relay found on this PC, connecting directly');
               phase('relay');
@@ -5931,6 +6081,7 @@
         }
         let link = null;
         try { link = await discoverRelay(km); } catch { /* ignore */ }
+        if (committed) return;
         if (ended || userClosed) return finish();
         if (link) {
           log('relay address found through the sync key');
@@ -5944,6 +6095,7 @@
         if (left > 0) {
           // keep a stream open so the announcement reaches us the instant the relay sends it; if the stream drops, look again shortly
           const live = await discoverRelayLive(km, Math.min(left, 40000), (c) => { liveAbort = c; });
+          if (committed) return;
           if (ended || userClosed) return finish();
           if (live) { log('relay announced itself'); phase('relay'); wire(relayChannel(live, AUTO_ROOM, hooks && hooks.onWait, hooks && hooks.onRetry, true, 40)); return; }
           findTimer = setTimeout(look, 300);
@@ -5952,6 +6104,22 @@
         ch.why = 'No relay found. Start it on your PC.';
         finish();
       };
+      if (directOn()) {
+        // 1) someone is already waiting (their offer is in the mailbox): this device answers and tries the direct way FIRST
+        // 2) nobody is waiting: this device leaves an offer and, meanwhile, goes on looking for / starting the relay as before
+        let found = null;
+        try { found = await directFind(km); } catch { /* ignore */ }
+        if (ended || userClosed) return finish();
+        if (found) {
+          phase('direct');
+          const got = await directAnswer(km, found, 9000, log);
+          if (ended || userClosed) { if (got) { try { got.pc.close(); } catch { /* ignore */ } } return finish(); }
+          if (got) { committed = true; dpc = got.pc; log('direct connection established'); wire(got.dc); return; }
+          log('direct connection did not work, using the relay');
+        } else if (!(hooks && hooks.quiet)) {
+          dstop = directOffer(km, directWin, log);
+        }
+      }
       look();
     })();
     return ch;
@@ -6552,6 +6720,7 @@
     if (s.statusEl && s.statusEl.isConnected) s.statusEl.textContent = text;
   }
   const waitText = (s) => {
+    if (s.phase === 'direct') return 'Connecting directly\u2026';
     if (s.phase === 'find') return s.starting ? 'Starting relay\u2026' : 'Looking for relay\u2026';
     if (s.busy) return 'Relay busy. Retrying\u2026';
     if (!s.relayOk) return 'Connecting\u2026';
@@ -6666,7 +6835,7 @@
     };
     const ch = key
       ? keyRelayChannel(key, { onPhase: (p) => { s.phase = p; setStatus(s, waitText(s)); }, onWait, onRetry, log: slog,
-          starting: !!opts.starting, localPort: (window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches) ? relayPort() : 0 }, opts.quiet ? 0 : (opts.starting ? 4 : 2) * 60 * 1000)
+          starting: !!opts.starting, quiet: !!opts.quiet, localPort: (window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches) ? relayPort() : 0 }, opts.quiet ? 0 : (opts.starting ? 4 : 2) * 60 * 1000)
       : relayChannel(base, code, onWait, onRetry, auto);
     s.ch = ch;
     armConnect(s, (opts.quiet ? 10 : 15) * 60 * 1000);
@@ -6726,6 +6895,7 @@
         box.readOnly = true;
         syncBtn(panel, 'Copy key', async () => { try { await navigator.clipboard.writeText(showKey(k)); toast('Key copied'); } catch { toast('Could not copy. Select the key and copy it by hand.'); } });
         syncBtn(panel, 'Sync automatically when the app opens: ' + (autoSyncOn() ? 'ON' : 'OFF'), () => { try { localStorage.setItem(AUTO_KEY, autoSyncOn() ? '0' : '1'); } catch { /* ignore */ } openKeyMenu(); });
+        syncBtn(panel, 'Direct connection between devices: ' + (directOn() ? 'ON' : 'OFF'), () => { try { localStorage.setItem(DIRECT_KEY, localStorage.getItem(DIRECT_KEY) === '0' ? '1' : '0'); } catch { /* ignore */ } openKeyMenu(); });
         syncBtn(panel, 'Remove key', () => { try { localStorage.removeItem(KEY_KEY); } catch { /* ignore */ } slog('sync key removed'); toast('Sync key removed'); openSyncMenu(); });
       } else {
         syncNote(panel, 'No account needed. Create a key here, then enter the same key once on your other device. The two devices then find each other by themselves (the key is only used to scramble their messages and to name a private mailbox).');
