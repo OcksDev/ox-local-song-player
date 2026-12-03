@@ -930,7 +930,7 @@
   .homesync { align-self: center; display: inline-flex; align-items: center; gap: 8px; margin-top: 6px; padding: 9px 18px; border: 0; border-radius: 999px; background: var(--panel); color: var(--accent); font: inherit; font-size: 14px; font-weight: 600; }
   .homesync svg { width: 18px; height: 18px; fill: currentColor; }
   .homesync:active { background: rgba(var(--accent-rgb), .18); }
-  .homesync.busy { pointer-events: none; opacity: .75; }
+  .homesync.busy { opacity: .75; } /* still tappable: opens the sync status */
   .homesync.busy svg { animation: ytspinrev .9s linear infinite; }
   .homebtns { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
   .homebtns .homesync { margin-top: 0; }
@@ -3149,7 +3149,7 @@
     sb.type = 'button';
     sb.className = 'homesync' + (syncSess ? ' busy' : '');
     sb.setAttribute('aria-label', 'Sync now with your other device');
-    sb.innerHTML = homeSvg(HOME_ICON.sync) + '<span>' + (syncSess ? 'Syncing\u2026' : 'Sync') + '</span>';
+    sb.innerHTML = homeSvg(HOME_ICON.sync) + '<span>' + (syncSess ? (syncSess.open ? 'Syncing\u2026' : 'Searching\u2026') : 'Sync') + '</span>';
     // on a desktop (mouse and trackpad) this runs the PC variant: start the relay on this PC, then sync
     sb.addEventListener('click', () => {
       const desktop = window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches;
@@ -7061,9 +7061,18 @@
   // ----- pairing: both devices connect to the PC relay with the same 6-digit code, and the relay joins them -----
   let syncSess = null; // { ch, status, statusEl, open, wake, timer, code, relayOk, since } while a sync is being set up or running
   const slog = (m) => logMsg('[sync] ' + m);
+  // keeps the Home page's Sync button in step with the real state: Sync (idle) / Searching… (looking for the other device) / Syncing… (connected)
+  function homeSyncPaint() {
+    const b = document.querySelector('.homesync:not(.homeupd)');
+    if (!b) return;
+    b.classList.toggle('busy', !!syncSess);
+    const sp = b.querySelector('span');
+    if (sp) sp.textContent = syncSess ? (syncSess.open ? 'Syncing\u2026' : 'Searching\u2026') : 'Sync';
+  }
   function syncTeardown() {
     const s = syncSess;
     syncSess = null;
+    homeSyncPaint();
     if (!s) return;
     clearTimeout(s.timer);
     try { if (s.ch) s.ch.close(); } catch { /* ignore */ }
@@ -7216,6 +7225,7 @@
           if (ioBusy || normBusy) throw new Error('Another task is running');
           clearTimeout(s.timer);
           s.open = true;
+          homeSyncPaint();
           ioBusy = true; took = true;
           s.status = 'Syncing\u2026';
           closeSheet();
@@ -7247,6 +7257,7 @@
     const auto = code === AUTO_ROOM;
     const s = { ch: null, status: '', statusEl: null, open: false, wake: null, timer: null, dir: opts.dir || 'merge', code, relayOk: false, since: Date.now(), auto, busy: false, quiet: !!opts.quiet, starting: !!opts.starting, phase: '' };
     syncSess = s;
+    homeSyncPaint();
     slog('sync started (' + (opts.quiet ? 'automatic' : hosting ? 'start' : 'join') + ', ' + (key ? 'sync key' : 'relay ' + base.replace(/^wss?:\/\//, '').split('/')[0]) + ')');
     const onWait = () => { s.relayOk = true; s.busy = false; s.retry = 0; slog('connected to the relay, waiting for the other device'); setStatus(s, waitText(s)); };
     const onRetry = (n, kind) => {
