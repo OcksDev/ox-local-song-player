@@ -3869,13 +3869,14 @@
       if (seen && seen !== appVersion) toast('Updated to ' + versionOf(appVersion), { onShow: updateBurst, big: true });
     } catch { /* ignore */ }
   }
-  fetch('./sw.js', { cache: 'no-cache' })
+  // Reads the version from the live sw.js (from the network whenever online); '' if it can't be read.
+  const readSwVersion = () => fetch('./sw.js', { cache: 'no-cache' })
     .then((r) => r.text())
-    .then((t) => {
-      const m = t.match(/const\s+CACHE\s*=\s*(['"])(.*?)\1/);
-      if (m) { appVersion = m[2]; updateStorage(); announceVersion(); }
-    })
-    .catch(() => { /* leave the footer blank if sw.js can't be read */ });
+    .then((t) => { const m = t.match(/const\s+CACHE\s*=\s*(['"])(.*?)\1/); return m ? m[2] : ''; })
+    .catch(() => ''); // leave the footer blank if sw.js can't be read
+  // appVersion is the version this page was opened on (the files are fetched fresh from the network at the same time),
+  // which is what the update code below compares against to know whether the running page is already current.
+  const versionReady = readSwVersion().then((v) => { if (v) { appVersion = v; updateStorage(); announceVersion(); } });
 
   // ---------- playlist cover images ----------
   let coverTarget = null;
@@ -11432,15 +11433,32 @@
       document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
     }).catch(() => {});
     let hadController = !!navigator.serviceWorker.controller;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
+    let updateHeld = false;     // a newer version is installed, but this page still runs the old one (a song was playing)
+    let wantUpdateNow = false;  // the person tapped "Check for updates" and a new version is on its way: apply it as soon as it is in
+    // Reload into the new version. Only ever used when the running page really is older than the installed version.
+    function applyUpdateNow() {
+      updateHeld = false; wantUpdateNow = false;
+      try { flushTime(); } catch { /* ignore */ }
+      toast('Updating...', { progress: true });
+      setTimeout(() => location.reload(), 350);
+    }
+    navigator.serviceWorker.addEventListener('controllerchange', async () => {
       if (!hadController) { hadController = true; return; }
-      if (curId === null || userPaused || audio.paused) location.reload();
-      else toast('Update installed. It will apply next time you open the app.');
+      // The app opens on freshly fetched files, so a new service worker that installs right after launch is usually the
+      // very version this page already runs. Reloading then only flashes the screen black and cuts off the "Updated to" animation.
+      await versionReady;
+      const live = await readSwVersion();
+      if (live && appVersion && live === appVersion) { updateHeld = false; return; }
+      if (wantUpdateNow) { applyUpdateNow(); return; }
+      if (curId === null || userPaused || audio.paused) { location.reload(); return; }
+      updateHeld = true; // keep the music going; "Check for updates" applies it on request
+      toast('Update installed. Tap Check for updates to apply it (this stops the music).');
     });
   }
   let updChecking = false;
   async function checkForUpdates() {
     if (!swReg) { toast('Updates are not available here'); return; }
+    if (updateHeld) { applyUpdateNow(); return; } // an update that was held back while music played
     if (updChecking) return;
     updChecking = true;
     document.querySelectorAll('.homeupd').forEach((b) => b.classList.add('checking'));
@@ -11448,8 +11466,11 @@
     try {
       await swReg.update();
       await new Promise((res) => setTimeout(res, 1500));
-      // if a newer version was found it installs and the app refreshes itself; otherwise we are current
-      if (swReg.installing || swReg.waiting) toast('Updating...', { progress: true });
+      await versionReady;
+      const live = await readSwVersion();
+      const newer = !!(live && appVersion && live !== appVersion); // the files on the server are newer than this page
+      if (newer && !(swReg.installing || swReg.waiting)) applyUpdateNow(); // already installed in the background: just load it
+      else if (swReg.installing || swReg.waiting || newer) { wantUpdateNow = true; toast('Updating...', { progress: true }); } // applies itself when it finishes installing
       else toast('Up to date!');
     } catch { toast('Could not check. Are you offline?'); } finally { updChecking = false; document.querySelectorAll('.homeupd').forEach((b) => b.classList.remove('checking')); }
   }
