@@ -763,7 +763,12 @@
   .hbp { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform, opacity; }
   .hbp svg { display: block; fill: currentColor; }
   html[data-theme="newyear"] .homebrand b i { color: #f2c94c; text-shadow: 0 0 14px rgba(242, 201, 76, .35); }
-  html[data-theme="valentine"] .homebrand b i { color: #ff5c95; text-shadow: 0 0 16px rgba(255, 92, 149, .45); }
+  html[data-theme="valentine"] .homebrand b i { position: relative; color: #ff5c95; text-shadow: 0 0 16px rgba(255, 92, 149, .45); }
+  html[data-theme="valentine"] .homebrand b i:nth-child(even) { color: #ff8fb6; }
+  html[data-theme="valentine"] .homebrand b i:nth-child(3) { color: #ffc2d8; text-shadow: 0 0 18px rgba(255, 143, 182, .7); }
+  /* a little heart floats above the last letter, like the dot on an i */
+  html[data-theme="valentine"] .homebrand b i:nth-child(5)::after { content: ''; position: absolute; right: -6px; top: -8px; width: 16px; height: 16px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23ff5c95' d='M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z'/%3E%3C/svg%3E") center / contain no-repeat; pointer-events: none; animation: vDot 1.8s ease-in-out infinite; }
+  @keyframes vDot { 0%, 100% { transform: translateY(0) rotate(12deg) scale(1); } 50% { transform: translateY(-5px) rotate(-8deg) scale(1.2); } }
   html[data-theme="stpatrick"] .homebrand b i { color: #34d870; text-shadow: 0 0 14px rgba(52, 216, 112, .35); }
   html[data-theme="stpatrick"] .homebrand b i:nth-child(1) { color: #f2c94c; text-shadow: 0 0 16px rgba(242, 201, 76, .6); }
   html[data-theme="easter"] .homebrand b i:nth-child(1) { color: #ffa3d1; }
@@ -783,6 +788,10 @@
   html[data-theme="christmas"] .homebrand b i { color: #f0414f; text-shadow: 0 0 12px currentColor; }
   html[data-theme="christmas"] .homebrand b i:nth-child(even) { color: #3ccf7a; }
   html[data-theme="christmas"] .homebrand b i:nth-child(3) { color: #f2c94c; }
+  /* the O wears a Santa hat */
+  html[data-theme="christmas"] .homebrand b i:nth-child(1) { position: relative; }
+  html[data-theme="christmas"] .homebrand b i:nth-child(1)::before { content: ''; position: absolute; left: -10px; top: -14px; width: 38px; height: 30px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 32'%3E%3Cpath fill='%23e0303e' d='M5 27Q9 6 27 5Q31 14 35 27Z'/%3E%3Crect x='3' y='24' width='34' height='7' rx='3.5' fill='%23fff'/%3E%3Ccircle cx='28' cy='5' r='4.5' fill='%23fff'/%3E%3C/svg%3E") center / contain no-repeat; transform: rotate(-14deg); transform-origin: 50% 100%; pointer-events: none; animation: xHat 3.2s ease-in-out infinite; }
+  @keyframes xHat { 0%, 100% { transform: rotate(-14deg); } 50% { transform: rotate(-8deg) translateY(-1px); } }
   html[data-theme="cny"] .homebrand b i { color: #ffc928; text-shadow: 0 0 12px rgba(232, 33, 47, .75), 0 2px 0 #a50f1b; }
   html[data-theme="hanukkah"] .homebrand b i { position: relative; color: #dbe8ff; text-shadow: 0 0 14px rgba(91, 157, 255, .65); }
   html[data-theme="hanukkah"] .homebrand b i::after { content: ''; position: absolute; left: 50%; top: -7px; width: 9px; height: 15px; margin-left: -4.5px; pointer-events: none; transform-origin: 50% 100%;
@@ -12095,16 +12104,19 @@
       } };
     },
 
-    // Valentine's: hearts wander around the screen; tap or hold anywhere and they fly over and circle your finger.
-    // Now and then one bursts into tiny hearts and a new one appears somewhere else.
+    // Valentine's: glowing hearts beat and wander around the screen with twinkles; tap or hold anywhere and they fly over and circle
+    // your finger (a tap also bursts tiny hearts). Little hearts float up from the player bar like bubbles. Now and then one
+    // bursts into tiny hearts and a new one appears somewhere else.
     valentine() {
-      const cols = ['#ff5c95', '#ff8fb6', '#e8336f'];
+      const cols = ['#ff5c95', '#ff8fb6', '#e8336f', '#ffc2d8'];
       const spot = (h = {}) => Object.assign(h, { x: rand(0.07, 0.93) * S.W, y: rand(0.06, 0.94) * S.foot, vx: 0, vy: 0, th: rand(0, 6.3),
         sp: rand(28, 48), s: rand(14, 26), col: pick(cols), st: 'in', k: 0, orb: rand(34, 78), spin: Math.random() < 0.5 ? 1 : -1 });
-      const hearts = Array.from({ length: 9 }, () => spot());
+      const hearts = Array.from({ length: 10 }, () => spot());
       hearts.forEach((h) => { h.st = 'live'; h.k = 1; });
-      const minis = [];
-      let nextPop = 3;
+      const minis = [], risers = [], gl = glinter('#ffd9e7');
+      let nextPop = 3, nextRise = 0.4, nextGl = 0.2, wasDown = false;
+      // a heartbeat: a strong beat, a softer one right after it, then a rest (p in seconds, repeats every 1.6 s)
+      const beat = (x) => { const p = x % 1.6, a = Math.min(1, p / 0.16), b = Math.min(1, Math.max(0, (p - 0.22) / 0.16)); return (p < 0.16 ? Math.sin(Math.PI * a) : 0) + (p >= 0.22 && p < 0.38 ? 0.6 * Math.sin(Math.PI * b) : 0); };
       return { frame(c, dt, t) {
         if ((nextPop -= dt) <= 0) {
           const live = hearts.filter((h) => h.st === 'live');
@@ -12143,10 +12155,36 @@
           else if (h.st === 'gone') { h.k += dt; a = 0; if (h.k > 1.8) spot(h); }
           else if (h.st === 'in') { h.k = Math.min(1, h.k + dt / 0.9); a *= h.k; sc = 0.6 + 0.4 * h.k; if (h.k >= 1) h.st = 'live'; }
           if (a <= 0) continue;
+          // a soft glow, and every heart beats (each on its own time)
+          const hs = h.s * sc * (1 + 0.16 * beat(t + h.orb)), gr = hs * 1.35;
+          c.globalCompositeOperation = 'lighter';
+          const g = c.createRadialGradient(h.x, h.y, 0, h.x, h.y, gr);
+          g.addColorStop(0, h.col); g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          c.globalAlpha = a * 0.55; c.fillStyle = g;
+          c.beginPath(); c.arc(h.x, h.y, gr, 0, 7); c.fill();
+          c.globalCompositeOperation = 'source-over';
           c.globalAlpha = a;
           c.fillStyle = h.col;
-          icon(c, P_HEART, h.x, h.y, h.s * sc, Math.max(-0.35, Math.min(0.35, h.vx / 400))); // leans into the way it is flying
+          icon(c, P_HEART, h.x, h.y, hs, Math.max(-0.35, Math.min(0.35, h.vx / 400))); // leans into the way it is flying
         }
+        // little hearts float up from the player bar like bubbles, swaying as they go
+        if ((nextRise -= dt) <= 0) { risers.push({ x: rand(0.04, 0.96) * S.W, y: S.foot + 6, vy: rand(34, 62), ph: rand(0, 6.3), s: rand(8, 15), col: pick(cols), life: rand(0.5, 0.85) }); nextRise = rand(0.45, 1.1); }
+        for (let i = risers.length - 1; i >= 0; i--) {
+          const r = risers[i];
+          r.y -= r.vy * dt; r.x += Math.sin(t * 1.4 + r.ph) * 16 * dt;
+          const k = (S.foot - r.y) / (S.foot * r.life);
+          if (k >= 1) { risers.splice(i, 1); continue; }
+          c.globalAlpha = 0.34 * Math.min(1, k * 6) * (1 - k); c.fillStyle = r.col;
+          icon(c, P_HEART, r.x, r.y, r.s * (0.8 + 0.3 * k), Math.sin(t * 1.4 + r.ph) * 0.25);
+        }
+        // a touch sends a burst of tiny hearts from the finger
+        if (fxTouch.down && !wasDown) {
+          for (let i = 0; i < 12; i++) { const a2 = rand(0, 6.283), v = rand(50, 130); minis.push({ x: fxTouch.x, y: fxTouch.y, vx: Math.cos(a2) * v, vy: Math.sin(a2) * v - 30, age: 0, s: rand(6, 11), col: pick(cols), rot: rand(-0.5, 0.5) }); }
+          for (let i = 0; i < 4; i++) gl.add(fxTouch.x + rand(-30, 30), fxTouch.y + rand(-30, 30), rand(4, 8));
+        }
+        wasDown = fxTouch.down;
+        // twinkles follow the wandering hearts
+        if ((nextGl -= dt) <= 0) { const lv = hearts.filter((h) => h.st === 'live'); if (lv.length) { const h = pick(lv); gl.add(h.x + rand(-14, 14), h.y + rand(-14, 14), rand(3, 6)); } nextGl = rand(0.12, 0.32); }
         for (let i = minis.length - 1; i >= 0; i--) {
           const m = minis[i];
           m.age += dt;
@@ -12157,6 +12195,7 @@
           c.fillStyle = m.col;
           icon(c, P_HEART, m.x, m.y, m.s, m.rot);
         }
+        gl.frame(c, dt);
         c.globalAlpha = 1;
       } };
     },
@@ -12563,19 +12602,64 @@
       } };
     },
 
-    // Christmas: a string of lights along the top that chase and twinkle, snow falling, and a drift of snow
-    // building up on top of the player bar
+    // Christmas: a string of lights along the top with baubles hanging from it, two layers of snow blown by gusts of wind, a drift
+    // building up on the player bar with a lit tree and presents standing on it, and now and then a shooting star.
+    // Touch the screen for a puff of snow and a few gold twinkles.
     christmas() {
       const bulbCols = ['#f0414f', '#3ccf7a', '#f2c94c', '#4a9dff', '#ff8ad8'];
-      let flakes = null, drift = null, driftW = 0;
+      const balCols = ['#f0414f', '#f2c94c', '#4a9dff', '#e8f4ff', '#3ccf7a'];
+      let flakes = null, far = null, drift = null, driftW = 0, star = null, nextStar = 5, wasDown = false;
+      const puffs = [], gl = glinter('#fff4c7');
       const newFlake = (top) => ({ x: rand(0, S.W), y: top ? -10 : rand(-10, S.foot), r: rand(1, 2.4), vy: rand(16, 42), ph: rand(0, 6.3), rot: rand(0, 6.3), big: Math.random() < 0.14 });
+      const newFar = (top) => ({ x: rand(0, S.W), y: top ? -6 : rand(-6, S.foot), r: rand(0.6, 1.3), vy: rand(9, 20), ph: rand(0, 6.3) });
+      // the tree: three tiers of green, a glowing star, twinkling lights, and two presents beside it
+      const tree = (c, x, base, h, t) => {
+        const w = h * 0.7, greens = ['#1b8f4e', '#22a85c', '#2fc06b'];
+        c.globalAlpha = 0.92;
+        [[-w * 0.66, 12, 9, '#f0414f', '#f2c94c'], [-w * 0.44, 9, 7, '#4a9dff', '#ffffff']].forEach(([dx, bw, bh, col, rib]) => {
+          c.fillStyle = col; c.fillRect(x + dx - bw / 2, base - bh, bw, bh);
+          c.fillStyle = rib; c.fillRect(x + dx - 1, base - bh, 2, bh); c.fillRect(x + dx - bw / 2, base - bh / 2 - 1, bw, 2);
+        });
+        c.fillStyle = '#7a5230'; c.fillRect(x - 3, base - 7, 6, 7);
+        const tiers = [];
+        for (let k = 0; k < 3; k++) {
+          const bottom = base - 6 - k * h * 0.26, hw = w / 2 * (1 - k * 0.26), th = h * 0.4;
+          tiers.push({ bottom, hw, th });
+          c.fillStyle = greens[k];
+          c.beginPath(); c.moveTo(x - hw, bottom); c.lineTo(x + hw, bottom); c.lineTo(x, bottom - th); c.closePath(); c.fill();
+        }
+        tiers.forEach((tr, k) => {
+          for (let j = 0; j < 3; j++) {
+            const lx = x + (j - 1) * tr.hw * 0.55, ly = tr.bottom - tr.th * (j === 1 ? 0.55 : 0.2);
+            const bright = 0.5 + 0.5 * Math.sin(t * 2.2 + k * 1.7 + j * 2.3), col = bulbCols[(k * 3 + j) % bulbCols.length];
+            c.fillStyle = col;
+            c.globalAlpha = 0.25 * bright; c.beginPath(); c.arc(lx, ly, 5, 0, 7); c.fill();
+            c.globalAlpha = 0.5 + 0.5 * bright; c.beginPath(); c.arc(lx, ly, 1.8, 0, 7); c.fill();
+          }
+        });
+        const topY = tiers[2].bottom - tiers[2].th, sr = 6 + 1.5 * Math.sin(t * 3);
+        c.fillStyle = '#f2c94c';
+        c.globalAlpha = 0.2; c.beginPath(); c.arc(x, topY, sr * 1.8, 0, 7); c.fill();
+        c.globalAlpha = 0.95; sparkle(c, x, topY - 1, sr);
+      };
       return { frame(c, dt, t) {
         if (!flakes) flakes = Array.from({ length: 46 }, () => newFlake(false));
+        if (!far) far = Array.from({ length: 34 }, () => newFar(false));
         if (!drift || driftW !== S.W) { driftW = S.W; drift = new Float32Array(Math.ceil(S.W / 6) + 2); }
+        const wind = Math.sin(t * 0.21) * Math.sin(t * 0.09 + 1) * 16; // gusts that push all the snow sideways for a while
+        // far snow: tiny and slow, behind everything
+        c.fillStyle = '#e8f4ff'; c.globalAlpha = 0.3;
+        for (const f of far) {
+          f.y += f.vy * dt; f.x += (Math.sin(t * 0.6 + f.ph) * 6 + wind * 0.5) * dt;
+          if (f.y > S.foot) Object.assign(f, newFar(true));
+          if (f.x < -8) f.x = S.W + 8; else if (f.x > S.W + 8) f.x = -8;
+          c.beginPath(); c.arc(f.x, f.y, f.r, 0, 7); c.fill();
+        }
         // snow
         c.fillStyle = '#f2fbf5';
         for (const f of flakes) {
-          f.y += f.vy * dt; f.x += Math.sin(t * 0.8 + f.ph) * 12 * dt; f.rot += 0.4 * dt;
+          f.y += f.vy * dt; f.x += (Math.sin(t * 0.8 + f.ph) * 12 + wind) * dt; f.rot += 0.4 * dt;
+          if (f.x < -8) f.x = S.W + 8; else if (f.x > S.W + 8) f.x = -8;
           const bin = Math.max(0, Math.min(drift.length - 1, Math.round(f.x / 6)));
           if (f.y >= S.foot - drift[bin]) {
             drift[bin] = Math.min(7, drift[bin] + (f.big ? 2 : 1.4));
@@ -12589,13 +12673,46 @@
         }
         // the drift settles very slowly, so it never piles up forever
         for (let i = 0; i < drift.length; i++) drift[i] = Math.max(0, drift[i] - 0.004 * dt);
-        c.globalAlpha = 0.6;
+        c.fillStyle = '#f2fbf5'; c.globalAlpha = 0.6;
         c.beginPath(); c.moveTo(16, S.foot + 3);
         for (let i = 3; i < drift.length - 3; i++) {
           const x = Math.min(S.W - 16, i * 6), h = (drift[i - 1] + drift[i] * 2 + drift[i + 1]) / 4;
           c.lineTo(x, S.foot + 2 - h * Math.min(1, (x - 16) / 24, (S.W - 16 - x) / 24)); // tapers off at the ends
         }
         c.lineTo(S.W - 16, S.foot + 3); c.closePath(); c.fill();
+        // the tree stands in the snow at the right end of the player bar
+        tree(c, S.W - 38, S.foot + 1, Math.min(72, Math.max(52, S.foot * 0.1)), t);
+        // a shooting star every now and then
+        if (!star && (nextStar -= dt) <= 0) { star = { x: rand(0.45, 1) * S.W, y: S.top + rand(40, 150), vx: -rand(300, 420), vy: rand(110, 170), age: 0 }; nextStar = rand(9, 16); }
+        if (star) {
+          star.age += dt; star.x += star.vx * dt; star.y += star.vy * dt;
+          const k = star.age / 1.1;
+          if (k >= 1 || star.x < -40) star = null;
+          else {
+            const tx = star.x - star.vx * 0.16, ty = star.y - star.vy * 0.16, g = c.createLinearGradient(star.x, star.y, tx, ty);
+            g.addColorStop(0, 'rgba(255, 244, 199, .9)'); g.addColorStop(1, 'rgba(255, 244, 199, 0)');
+            c.globalAlpha = Math.sin(Math.PI * k); c.strokeStyle = g; c.lineWidth = 2; c.lineCap = 'round';
+            c.beginPath(); c.moveTo(star.x, star.y); c.lineTo(tx, ty); c.stroke();
+            c.fillStyle = '#fff4c7'; sparkle(c, star.x, star.y, 5);
+            if (Math.random() < dt * 30) gl.add(star.x + rand(-4, 4), star.y + rand(-4, 4), rand(2, 4), 0.5);
+          }
+        }
+        // a touch puffs up some snow and a few gold twinkles
+        if (fxTouch.down && !wasDown) {
+          for (let i = 0; i < 18; i++) { const a = rand(0, 6.283), v = rand(30, 110); puffs.push({ x: fxTouch.x, y: fxTouch.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 25, age: 0, life: rand(0.8, 1.3), r: rand(1.2, 2.8) }); }
+          for (let i = 0; i < 5; i++) gl.add(fxTouch.x + rand(-26, 26), fxTouch.y + rand(-26, 26), rand(4, 8));
+        }
+        wasDown = fxTouch.down;
+        c.fillStyle = '#f2fbf5';
+        for (let i = puffs.length - 1; i >= 0; i--) {
+          const q = puffs[i];
+          q.age += dt;
+          if (q.age >= q.life) { puffs.splice(i, 1); continue; }
+          q.vx *= 1 - Math.min(1, 1.8 * dt); q.vy += 40 * dt; q.x += q.vx * dt; q.y += q.vy * dt;
+          c.globalAlpha = 0.7 * (1 - q.age / q.life);
+          c.beginPath(); c.arc(q.x, q.y, q.r, 0, 7); c.fill();
+        }
+        gl.frame(c, dt);
         // the lights: a sagging wire with bulbs; every 9 s they switch between a chase and a random twinkle
         const y0 = S.top + 1, spans = Math.max(2, Math.round(S.W / 120)), span = S.W / spans;
         const wire = (x) => y0 + 9 * Math.sin(Math.PI * ((x % span) / span));
@@ -12618,6 +12735,17 @@
           c.beginPath(); c.ellipse(x, y + 6.5, 2.7, 4, 0, 0, 7); c.fill();
           c.globalAlpha = 0.6; c.fillStyle = '#5c6e64';
           c.fillRect(x - 1.7, y + 0.6, 3.4, 2.4);
+        }
+        // shiny baubles hang from the wire between every third pair of bulbs and swing gently
+        for (let i = 0; 26 + i * 26 < S.W - 10; i += 3) {
+          const x = 26 + i * 26, y = wire(x), len = 15 + ((i * 5) % 3) * 6, sw = Math.sin(t * 1.1 + i * 1.3) * 0.18;
+          const ex = x + Math.sin(sw) * len, ey = y + 2 + Math.cos(sw) * len, col = balCols[(i / 3) % balCols.length | 0], r = 6.5;
+          c.globalAlpha = 0.4; c.strokeStyle = '#c9e6d4'; c.lineWidth = 1;
+          c.beginPath(); c.moveTo(x, y + 2); c.lineTo(ex, ey); c.stroke();
+          c.globalAlpha = 0.9; c.fillStyle = '#d9b45a'; c.fillRect(ex - 2, ey - 1.5, 4, 3);
+          c.fillStyle = col; c.beginPath(); c.arc(ex, ey + r, r, 0, 7); c.fill();
+          c.globalAlpha = 0.65; c.fillStyle = '#ffffff';
+          c.beginPath(); c.arc(ex - 2.2, ey + r - 2.4, 1.8, 0, 7); c.fill();
         }
         c.globalAlpha = 1;
       } };
