@@ -262,6 +262,7 @@
   .sortbtn.ytsync.busy { pointer-events: none; opacity: .75; }
   .sortbtn.ytsync.busy .spin { animation: ytspin .9s linear infinite; }
   @keyframes ytspin { to { transform: rotate(360deg); } }
+  @keyframes ytspinrev { to { transform: rotate(-360deg); } } /* the Home sync icon spins the opposite way */
   /* videos of a linked playlist that are not in your library */
   li.ytsep { display: flex; align-items: center; gap: 6px; padding: 16px 10px 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
   li.ytsep .ytbadge { font-size: 15px; margin: 0; }
@@ -930,7 +931,7 @@
   .homesync svg { width: 18px; height: 18px; fill: currentColor; }
   .homesync:active { background: rgba(var(--accent-rgb), .18); }
   .homesync.busy { pointer-events: none; opacity: .75; }
-  .homesync.busy svg { animation: ytspin .9s linear infinite; }
+  .homesync.busy svg { animation: ytspinrev .9s linear infinite; }
   .homebtns { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
   .homebtns .homesync { margin-top: 0; }
   .homesync.checking { pointer-events: none; opacity: .75; }
