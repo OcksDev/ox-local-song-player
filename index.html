@@ -907,12 +907,12 @@
   .hlist .hicon svg { width: 24px; height: 24px; }
   .hlist .htext b { font-size: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hlist .hcard:not(.hempty) .hsub { display: none; }
-  .hlist .hcard .hdice { width: 38px; height: 38px; margin-right: 8px; }
-  .hlist .hcard .hdice svg { width: 24px; height: 24px; }
+  .hlist .hcard .hdice { width: 42px; height: 42px; margin-right: 12px; }
+  .hlist .hcard .hdice svg { width: 26px; height: 26px; }
   .hlist .hcard .hplay { width: 42px; height: 42px; margin-right: 12px; }
   .hlist .hcard .hplay svg { width: 22px; height: 22px; }
-  .hcard .hdice { flex: none; align-self: center; width: 44px; height: 44px; margin-right: 10px; border: 0; border-radius: 50%; background: rgba(var(--accent-rgb), .18); color: var(--accent); display: grid; place-items: center; }
-  .hcard .hdice svg { width: 28px; height: 28px; }
+  .hcard .hdice { flex: none; align-self: center; width: 54px; height: 54px; margin-right: 16px; border: 0; border-radius: 50%; background: rgba(var(--accent-rgb), .18); color: var(--accent); display: grid; place-items: center; }
+  .hcard .hdice svg { width: 34px; height: 34px; }
   .hcard .hdice:active { transform: scale(.93); }
   @keyframes diceSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
   .hcard .hdice + .hplay { margin-left: 0; }
@@ -3051,15 +3051,6 @@
       db.addEventListener('click', (e) => { e.stopPropagation(); spinDice(db, 'home:' + title); onRandom(); });
       resumeDiceSpin(db, 'home:' + title);
       card.appendChild(db);
-    }
-    if (onPlay) {
-      const pb = document.createElement('button');
-      pb.type = 'button';
-      pb.className = 'hplay';
-      pb.setAttribute('aria-label', playLabel);
-      pb.innerHTML = homeSvg(HOME_ICON.play);
-      pb.addEventListener('click', (e) => { e.stopPropagation(); onPlay(); });
-      card.appendChild(pb);
     }
     return card;
   }
@@ -11984,14 +11975,15 @@
           }
           nextPop = rand(3.5, 6.5);
         }
-        for (const h of hearts) {
+        for (const [hi, h] of hearts.entries()) {
           let tx, ty;
           if (fxTouch.down && h.st !== 'gone') {
-            // fly to the finger, then circle it at this heart's own distance and direction
-            const dx = h.x - fxTouch.x, dy = h.y - fxTouch.y, d = Math.hypot(dx, dy) || 1;
-            const ux = dx / d, uy = dy / d;
-            const pull = Math.max(-260, Math.min(260, (h.orb - d) * 3));
-            tx = ux * pull - uy * 150 * h.spin; ty = uy * pull + ux * 150 * h.spin;
+            // fly to the finger and take a private seat on a ring around it: every heart gets its own evenly spaced
+            // angle (alternating between two lanes), so they circle together without piling up
+            const lane = hi % 2 ? 84 : 52;
+            const ang = (hi / hearts.length) * Math.PI * 2 + t * 1.1;
+            const px = fxTouch.x + Math.cos(ang) * lane, py = fxTouch.y + Math.sin(ang) * lane;
+            tx = (px - h.x) * 5 - Math.sin(ang) * lane * 1.1; ty = (py - h.y) * 5 + Math.cos(ang) * lane * 1.1;
           } else {
             // wander: a slowly turning heading, steered away from the edges
             h.th += rand(-1.6, 1.6) * dt + Math.sin(t * 0.5 + h.orb) * 0.4 * dt;
