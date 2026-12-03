@@ -260,9 +260,8 @@
   .sortbtn.ytsync .yt { width: 18px; height: 18px; }
   .sortbtn.ytsync .spin { width: 15px; height: 15px; fill: var(--accent); }
   .sortbtn.ytsync.busy { pointer-events: none; opacity: .75; }
-  .sortbtn.ytsync.busy .spin { animation: ytspinrev .9s linear infinite; }
+  .sortbtn.ytsync.busy .spin { animation: ytspin .9s linear infinite; }
   @keyframes ytspin { to { transform: rotate(360deg); } }
-  @keyframes ytspinrev { to { transform: rotate(-360deg); } } /* the sync icons spin the opposite way */
   /* videos of a linked playlist that are not in your library */
   li.ytsep { display: flex; align-items: center; gap: 6px; padding: 16px 10px 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
   li.ytsep .ytbadge { font-size: 15px; margin: 0; }
@@ -641,7 +640,7 @@
   main.plcompact li.plitem .art .ytbadge.corner { opacity: 0; transform: scale(0); }
   .plbar { display: flex; gap: 8px; align-items: stretch; }
   .plbar .newpl { flex: 1; width: auto; }
-  .plbar .cmpbtn { border-radius: 12px; padding: 0 16px; }
+  .plbar .cmpbtn { border-radius: 12px; padding: 0; width: 52px; flex: none; box-sizing: border-box; display: grid; place-items: center; }
   .plbar .cmpbtn svg { width: 20px; height: 20px; }
   @media (prefers-reduced-motion: no-preference) {
     li.plitem { transition: margin .3s cubic-bezier(.2, .8, .3, 1); }
@@ -931,7 +930,7 @@
   .homesync svg { width: 18px; height: 18px; fill: currentColor; }
   .homesync:active { background: rgba(var(--accent-rgb), .18); }
   .homesync.busy { pointer-events: none; opacity: .75; }
-  .homesync.busy svg { animation: ytspinrev .9s linear infinite; }
+  .homesync.busy svg { animation: ytspin .9s linear infinite; }
   .homebtns { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
   .homebtns .homesync { margin-top: 0; }
   .homesync.checking { pointer-events: none; opacity: .75; }
@@ -1140,7 +1139,7 @@
     } catch { /* ignore */ }
   }
   function noteRecentPl(id) {
-    recentPls = [id, ...recentPls.filter((x) => x !== id)].slice(0, 10);
+    recentPls = [id, ...recentPls.filter((x) => x !== id)].slice(0, 200);
     recentAt[id] = Date.now();
     for (const k of Object.keys(recentAt)) if (!recentPls.includes(Number(k))) delete recentAt[k];
     saveRecentPls();
@@ -1157,7 +1156,7 @@
       const t = Number(e[1]) || 0;
       if (!times.has(e[0]) || t > times.get(e[0])) times.set(e[0], t);
     }
-    const merged = [...times.entries()].filter(([u]) => byUid.has(u)).sort((a, b) => b[1] - a[1]).slice(0, 10);
+    const merged = [...times.entries()].filter(([u]) => byUid.has(u)).sort((a, b) => b[1] - a[1]).slice(0, 200);
     recentPls = merged.map(([u]) => byUid.get(u));
     recentAt = {};
     merged.forEach(([u, t]) => { recentAt[byUid.get(u)] = t; });
@@ -1192,6 +1191,9 @@
   let recoveredFor = null;
   let recovering = false;
   let listCompact = false; // song lists start expanded; pinching in (or the button left of Sort) compacts them
+  let plListSort = 'az', plListSortAt = 0; // order of the playlist list: az | za | recent | songs. Stored in the 'meta' store (id 'plSort') and synced like the birthday
+  const PL_SORTS = [['az', 'A to Z'], ['za', 'Z to A'], ['recent', 'Recently listened (at top)'], ['songs', 'Most songs (at top)']];
+  const validPlSort = (v) => PL_SORTS.some((o) => o[0] === v);
   let plCompact = false;   // the playlist screen starts expanded too (bigger covers and names)
   let pinchActive = false; // two fingers are on the list, so row swipes and long presses stand down
 
@@ -1305,6 +1307,9 @@
     birthday = bm && BDAY_RE.test(bm.md || '') ? bm.md : '';
     birthYear = birthday && bm && Number.isInteger(bm.y) && bm.y >= 1900 && bm.y <= new Date().getFullYear() ? bm.y : 0;
     birthdayAt = bm && Number.isFinite(bm.mt) ? bm.mt : 0;
+    const psm = metas.find((m) => m.id === 'plSort');
+    plListSort = psm && validPlSort(psm.v) ? psm.v : 'az';
+    plListSortAt = psm && Number.isFinite(psm.mt) ? psm.mt : 0;
     try { applyTheme(false); setTimeout(greetTheme, 800); } catch { /* the theme code is not ready yet; it picks the birthday up when it starts */ }
     songsNow.forEach((s) => {
       const m = metaById.get(s.id);
@@ -1997,6 +2002,50 @@
   function paintCompactBtn(b) {
     b.innerHTML = curCompact() ? ICON_DENSE : ICON_SPACED;
     b.setAttribute('aria-label', curCompact() ? 'Expanded view' : 'Compact view');
+  }
+  const ICON_SORT = '<svg viewBox="0 0 24 24"><path d="M3 18h6v-2H3zM3 6v2h18V6zm0 7h12v-2H3z"/></svg>';
+  function sortPlaylistList(arr) {
+    const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+    const out = arr.slice();
+    if (plListSort === 'za') out.sort((a, b) => byName(b, a));
+    else if (plListSort === 'songs') out.sort((a, b) => validIds(b).length - validIds(a).length || byName(a, b));
+    else if (plListSort === 'recent') out.sort((a, b) => (recentAt[b.id] || 0) - (recentAt[a.id] || 0) || byName(a, b)); // never played ones follow, A to Z
+    else out.sort(byName);
+    return out;
+  }
+  function openPlListSortMenu() {
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = 'Sort playlists';
+    panel.appendChild(h);
+    for (const [key, text] of PL_SORTS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'opt' + (key === plListSort ? ' member' : '');
+      const label = document.createElement('span');
+      label.textContent = text;
+      const tick = document.createElement('span'); tick.className = 'tick'; tick.textContent = key === plListSort ? '\u2713' : '';
+      b.append(label, tick);
+      b.addEventListener('click', async () => {
+        closeSheet();
+        if (key === plListSort) return;
+        await savePlListSort(key);
+        render();
+      });
+      panel.appendChild(b);
+    }
+    sheetCancel(panel, 'Cancel');
+    showSheet();
+  }
+  function mkPlSortBtn() {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'sortbtn reshuf cmpbtn plsortbtn';
+    b.innerHTML = ICON_SORT;
+    b.setAttribute('aria-label', 'Sort playlists');
+    b.addEventListener('click', openPlListSortMenu);
+    return b;
   }
   function mkCompactBtn() {
     const b = document.createElement('button');
@@ -2811,11 +2860,11 @@
     }
 
     if (openPl === null) {
-      const shownPl = playlists.filter((p) => matchesQuery(p.name));
+      const shownPl = sortPlaylistList(playlists.filter((p) => matchesQuery(p.name)));
       count.textContent = playlists.length ? countText(shownPl.length, playlists.length, 'playlist') : '';
       const bar = document.createElement('div');
       bar.className = 'plbar';
-      bar.append(mkCompactBtn(), mkBtn('newpl', '+ New playlist', null, openNewPlaylistMenu)); // above the count
+      bar.append(mkCompactBtn(), mkBtn('newpl', '+ New playlist', null, openNewPlaylistMenu), mkPlSortBtn()); // above the count
       head.appendChild(bar);
       head.classList.remove('hidden');
       if (!playlists.length) {
@@ -4990,6 +5039,12 @@
       await dbRun('meta', 'readwrite', (st) => st.put({ id: 'profile', name: profileName, mt: profileNameAt }));
     } catch { /* ignore */ }
   }
+  // how the list of playlists is ordered; mt: sync passes the other device's time
+  async function savePlListSort(v, mt) {
+    plListSort = validPlSort(v) ? v : 'az';
+    plListSortAt = Number.isFinite(mt) ? mt : Date.now();
+    try { await dbRun('meta', 'readwrite', (st) => st.put({ id: 'plSort', v: plListSort, mt: plListSortAt })); } catch { /* ignore */ }
+  }
   // md: 'MM-DD' or '' to clear. mt: like the name, sync passes the other device's time
   async function saveBirthday(md, mt, y) {
     birthday = BDAY_RE.test(md || '') ? md : '';
@@ -5524,7 +5579,7 @@
         app: 'OXLSP',
         version: 2,
         exported: new Date().toISOString(),
-        profile: (profileName || picBlob || birthday) ? { name: profileName || undefined, birthday: birthday || undefined, birthYear: birthYear || undefined, picType: picBlob ? picBlob.type : undefined, picSize: picBlob ? picBlob.size : undefined } : undefined,
+        profile: (profileName || picBlob || birthday || plListSortAt) ? { plSort: plListSortAt ? plListSort : undefined, name: profileName || undefined, birthday: birthday || undefined, birthYear: birthYear || undefined, picType: picBlob ? picBlob.type : undefined, picSize: picBlob ? picBlob.size : undefined } : undefined,
         songs: good.map((s) => {
           const st = statOf(s.id);
           return {
@@ -5747,6 +5802,7 @@
       if (impName && !profileName) { await saveProfileName(impName); nameAdded = true; }
       const impBday = header.profile && typeof header.profile.birthday === 'string' && BDAY_RE.test(header.profile.birthday) ? header.profile.birthday : '';
       if (impBday && !birthday) await saveBirthday(impBday, undefined, header.profile.birthYear);
+      if (header.profile && validPlSort(header.profile.plSort) && !plListSortAt) await savePlListSort(header.profile.plSort); // an order you already chose here is kept
       // the profile picture sits right after the last playlist cover in the file; an existing picture is kept
       let picAdded = false;
       const ip = header.profile || {};
@@ -6393,7 +6449,7 @@
       const mem = playlists.find((x) => x.id === p.id);
       if (mem) mem.uid = p.uid;
     }
-    const man = { songs: [], playlists: [], tombs: { songs: tombs.songs, pls: tombs.pls }, profile: { n: profileName || '', nt: profileNameAt || 0, pic: profilePic ? 1 : 0, pt: profilePicAt || 0, b: birthday || '', bt: birthdayAt || 0, by: birthYear || 0 } };
+    const man = { songs: [], playlists: [], tombs: { songs: tombs.songs, pls: tombs.pls }, profile: { n: profileName || '', nt: profileNameAt || 0, pic: profilePic ? 1 : 0, pt: profilePicAt || 0, b: birthday || '', bt: birthdayAt || 0, by: birthYear || 0, ps: plListSortAt ? plListSort : '', pst: plListSortAt || 0 } };
     { // the playlists played most recently on this device (by their hidden ids) so the other device can show them too
       const uidOfId = new Map(pls.map((p) => [p.id, p.uid]));
       man.recent = recentPls.filter((id) => uidOfId.get(id)).map((id) => [uidOfId.get(id), recentAt[id] || 0]);
@@ -6823,6 +6879,10 @@
         const rby = Number(rp.by) || 0;
         if ((rb !== birthday || rby !== birthYear) && (role === 'mirror' ? true : rbt > birthdayAt || (rbt === birthdayAt && !birthday))) {
           try { await saveBirthday(rb, rbt, rby); } catch { /* ignore */ }
+        }
+        const rps = validPlSort(rp.ps) ? rp.ps : '', rpst = Number(rp.pst) || 0; // the playlist order follows the same newest-wins rule
+        if (rps && rps !== plListSort && (role === 'mirror' ? true : rpst > plListSortAt)) {
+          try { await savePlListSort(rps, rpst); } catch { /* ignore */ }
         }
         const picNewer = role === 'mirror' ? rpt !== profilePicAt : rpt > profilePicAt;
         let wantPic = false;
