@@ -1312,6 +1312,7 @@
       if (m.title) s.title = m.title;
       if (m.artist) s.artist = m.artist;
       if (m.norm) s.norm = true; // its audio has been volume-normalized
+      if (m.nt) s.nt = m.nt;     // when its audio bytes last changed by normalizing (sync uses it to spot a newer copy)
     });
     const st = await dbRun('stats', 'readonly', (s) => s.getAll());
     const statsNow = new Map(st.map((x) => [x.id, x]));
@@ -4239,12 +4240,14 @@
   }
 
   let normBusy = false;
-  async function normalizeAllSongs() {
+  // again = true: look at every song, also the ones already marked as normalized. A song whose loudness is already right is left
+  // alone; the others get their volume adjusted again, and the other device receives those on the next sync.
+  async function normalizeAllSongs(again) {
     if (normBusy || ioBusy) { toast('Please wait, still working...'); return; }
-    const todo = songs.filter((s) => !s.norm);
+    const todo = again ? songs.slice() : songs.filter((s) => !s.norm);
     if (!songs.length) { toast('No songs to normalize yet'); return; }
     if (!todo.length) { toast('Every song is already normalized'); return; }
-    if (!confirm('Normalize the audio of ' + plural(todo.length, 'song') + '? Each MP3 file gets a permanent, lossless volume adjustment so all songs play at a similar loudness. Other formats are skipped. This can take a while.')) return;
+    if (!confirm((again ? 'Re-normalize the audio of ' : 'Normalize the audio of ') + plural(todo.length, 'song') + '? Each MP3 file gets a permanent, lossless volume adjustment so all songs play at a similar loudness' + (again ? ', even the ones done before; songs already at the right level stay as they are' : '') + '. Other formats are skipped. Changed songs are sent to your other device on the next sync. This can take a while.')) return;
     normBusy = true;
     let changed = 0, fine = 0, skipped = 0, failed = 0;
     try {
@@ -4259,8 +4262,8 @@
           if (r.status === 'done') {
             await dbRun('songs', 'readwrite', (st) => st.put(songRecord(s, r.blob)));
             changed++;
-          } else fine++;
-          await saveSongMeta(s.id, { norm: true });
+            await saveSongMeta(s.id, { norm: true, nt: Date.now() }); // new bytes: sync sends this copy to the other device
+          } else { fine++; if (!s.norm) await saveSongMeta(s.id, { norm: true }); }
         } catch { failed++; }
         await new Promise((res) => setTimeout(res, 0)); // let the screen breathe
       }
@@ -4268,7 +4271,7 @@
       normBusy = false;
       await loadAll();
     }
-    let msg = 'Normalized ' + plural(changed, 'song');
+    let msg = (again ? 'Re-normalized ' : 'Normalized ') + plural(changed, 'song');
     if (fine) msg += ', ' + fine + ' already at the right level';
     if (skipped) msg += ', ' + skipped + ' skipped (not MP3 or too long)';
     if (failed) msg += ', ' + failed + ' failed';
@@ -4340,6 +4343,7 @@
     h.textContent = 'Fix';
     panel.appendChild(h);
     sheetOpt(panel, 'Normalize audio of all songs', () => { closeSheet(); normalizeAllSongs(); });
+    sheetOpt(panel, 'Re-normalize all songs (and sync)', () => { closeSheet(); normalizeAllSongs(true); });
     sheetOpt(panel, 'Measure length of unlistened songs', () => { closeSheet(); measureUnlistened(); });
     sheetOpt(panel, 'Scan for duplicate songs\u2026', () => { closeSheet(); afterSheet(openDuplicateScan); });
     sheetOpt(panel, 'Sync delete records\u2026', () => { closeSheet(); afterSheet(openTombMenu); });
@@ -5533,7 +5537,7 @@
         songs: good.map((s) => {
           const st = statOf(s.id);
           return {
-            id: s.id, name: s.name, title: s.title || null, artist: s.artist || undefined, norm: s.norm ? 1 : undefined, type: s.type || s.blob.type || 'audio/mpeg', size: s.blob.size, added: s.added || null,
+            id: s.id, name: s.name, title: s.title || null, artist: s.artist || undefined, norm: s.norm ? 1 : undefined, nt: s.nt || undefined, type: s.type || s.blob.type || 'audio/mpeg', size: s.blob.size, added: s.added || null,
             plays: st.plays || 0, skips: st.skips || 0, lastPlayed: st.lastPlayed || null, firstPlayed: st.firstPlayed || null, dur: st.dur || null,
             listenTime: Math.round(timeOf(s.id)) || 0,
             hist: st.hist && st.hist.length ? st.hist : undefined, shist: st.shist && st.shist.length ? st.shist : undefined,
@@ -5659,7 +5663,7 @@
           const id = await dbRun('songs', 'readwrite', (st) => st.add({ name: m.name, size: m.size, type, blob, added: m.added || Date.now() }));
           // the backup's artist, or (for backups made before artists existed) the one inside the audio file
           const art = cleanArtist(m.artist) || await readArtistTag(blob, m.name);
-          if (m.title || art || m.norm) await saveSongMeta(id, { title: m.title || undefined, artist: art || undefined, norm: m.norm ? true : undefined });
+          if (m.title || art || m.norm) await saveSongMeta(id, { title: m.title || undefined, artist: art || undefined, norm: m.norm ? true : undefined, nt: m.nt || undefined });
           await mergeStat(id, m);
           idMap.set(m.id, id);
           known.push({ id, name: m.name, size: m.size });
@@ -6355,6 +6359,7 @@
     if (o.title) rec.title = o.title;
     if (o.artist) rec.artist = o.artist;
     if (o.norm) rec.norm = true;
+    if (o.nt) rec.nt = o.nt;
     if (o.mt) rec.mt = o.mt;
     if (Array.isArray(o.rp) && o.rp.length) rec.rp = o.rp.filter((x) => typeof x === 'string' && x.length < 600).slice(0, 8); // old copies this song replaced (see "edited" imports)
     return (rec.title || rec.artist || rec.norm || rec.mt || rec.rp) ? os.put(rec) : os.delete(id);
@@ -6410,6 +6415,7 @@
       if (m.artist) e.r = m.artist;
       if (m.mt) e.mt = m.mt;
       if (m.norm) e.n = 1;
+      if (m.nt) e.nt = m.nt;
       if (Array.isArray(m.rp) && m.rp.length) e.rp = m.rp;
       e.y = s.type || (s.blob && s.blob.type) || 'audio/mpeg';
       if (st) e.st = { p: st.plays || 0, s: st.skips || 0, l: st.lastPlayed || 0, f: st.firstPlayed || 0, d: st.dur || 0, tm: Math.round(st.time || 0), h: st.hist, sh: st.shist, rs: st.rs || 0 };
@@ -6548,7 +6554,8 @@
       };
 
       // ----- receiving songs -----
-      const sum = { added: 0, replaced: 0, sent: 0, deleted: 0, failed: 0, playlists: 0, covers: 0 };
+      const sum = { added: 0, replaced: 0, sent: 0, deleted: 0, failed: 0, playlists: 0, covers: 0, renorm: 0 };
+      const staleKeys = new Set(); // songs both devices have, where the other device's audio was normalized more recently (same name and size, new bytes)
       let cur = null, skipped = 0, phase2Started = false, finished = false, peerDone = false, covWait = null, covTotal = 0, covGot = 0;
       const remSong = new Map();
       const keyToId = new Map();
@@ -6557,9 +6564,26 @@
           const blob = new Blob(c.parts, { type: c.type }); // copied into memory first, so the stored blob owns its bytes (see ownedBlob)
           if (blob.size !== c.size || c.size !== keySize(c.k)) throw new Error('size');
           const r = remSong.get(c.k) || {};
+          if (staleKeys.has(c.k)) { // newer audio for a song we already have: swap the bytes in place, keep everything else (title, stats, playlists)
+            const mine = songs.filter((x) => songKey(x) === c.k);
+            if (!mine.length) throw new Error('song is gone');
+            const playingNow = mine.some((x) => x.id === curId);
+            for (const x of mine) {
+              await dbRun('songs', 'readwrite', (st) => st.put(songRecord(x, blob)));
+              await saveSongMeta(x.id, { norm: true, nt: r.nt });
+              silCache.delete(x.id);
+            }
+            sum.renorm++;
+            if (playingNow) slog('a song that is playing was updated; the new audio is used from the next play');
+            c.parts = null; got++;
+            await send({ t: 'ack', n: got + skipped });
+            paint(true);
+            await maybePhase2();
+            return;
+          }
           const id = await dbRun('songs', 'readwrite', (st) => st.add({ name: keyName(c.k), size: c.size, type: c.type, blob, added: r.a || Date.now() }));
           keyToId.set(c.k, id);
-          await putMetaRaw(id, { title: r.t ? String(r.t).slice(0, 300) : '', artist: cleanArtist(r.r), norm: r.n, mt: r.mt, rp: r.rp });
+          await putMetaRaw(id, { title: r.t ? String(r.t).slice(0, 300) : '', artist: cleanArtist(r.r), norm: r.n, nt: r.nt, mt: r.mt, rp: r.rp });
           if (Array.isArray(r.rp) && r.rp.some((x) => snap.keyToRec.has(x))) sum.replaced++; else sum.added++; // an edited copy of a song we have is an update, not a new song
         } catch (err) { sum.failed++; slog('could not store "' + keyName(c.k) + '": ' + ((err && err.message) || err)); }
         c.parts = null;
@@ -6655,7 +6679,7 @@
             let title = lm.title, artist = lm.artist, mt = lmt;
             if (role === 'mirror' || rmt > lmt) { title = s.t ? String(s.t).slice(0, 300) : ''; artist = cleanArtist(s.r); mt = rmt; }
             else if (rmt === lmt) { if (!title && s.t) title = String(s.t).slice(0, 300); if (!artist && s.r) artist = cleanArtist(s.r); }
-            if (title !== lm.title || artist !== lm.artist || mt !== lmt) { try { await putMetaRaw(id, { title, artist, norm: lm.norm, mt, rp: lm.rp }); } catch { /* ignore */ } }
+            if (title !== lm.title || artist !== lm.artist || mt !== lmt) { try { await putMetaRaw(id, { title, artist, norm: lm.norm, nt: lm.nt, mt, rp: lm.rp }); } catch { /* ignore */ } }
           }
           const st = s.st;
           if (st) {
@@ -6842,6 +6866,7 @@
           const bits = [];
           if (sum.added) bits.push('received ' + plural(sum.added, 'song'));
           if (sum.replaced) bits.push('updated ' + plural(sum.replaced, 'edited song'));
+          if (sum.renorm) bits.push('updated the volume of ' + plural(sum.renorm, 'song'));
           if (role === 'mirror') bits.push('this device now matches the other');
           if (role === 'source') bits.push('the other device now matches this one');
           if (sum.sent) bits.push('sent ' + plural(sum.sent, 'song'));
@@ -6884,6 +6909,11 @@
             need = role === 'source' ? [] : role === 'mirror'
               ? rem.songs.filter((s) => !have.has(s.k)).map((s) => s.k)
               : rem.songs.filter((s) => !have.has(s.k) && !((snap.tombs.songs[s.k] || 0) > (s.a || 0))).map((s) => s.k);
+            if (role !== 'source') { // songs both have, but the other device re-normalized the audio later (same size, so name + size cannot tell)
+              const myNt = new Map(snap.man.songs.map((e) => [e.k, e.nt || 0]));
+              for (const s of rem.songs) if (have.has(s.k) && (s.nt || 0) > (myNt.get(s.k) || 0)) { staleKeys.add(s.k); need.push(s.k); }
+              if (staleKeys.size) slog(staleKeys.size + ' songs have newer normalized audio on the other device');
+            }
             needBytes = need.reduce((a, k) => a + keySize(k), 0);
             slog('other device has ' + rem.songs.length + ' songs and ' + rem.playlists.length + ' playlists; this device has ' + snap.man.songs.length + ' songs; receiving ' + need.length + ' songs (' + fmtBig(needBytes) + ')');
             stageLabel = 'comparing changes';
