@@ -26,6 +26,9 @@
   }
   /* touch-action: manipulation turns off double-tap zoom everywhere (rows that set their own touch-action keep it) */
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  /* nothing can be drag-selected (no blue highlight on desktop); text fields and the copyable boxes stay selectable */
+  * { -webkit-user-select: none; user-select: none; }
+  input, textarea, [contenteditable], .logbox, .synccode { -webkit-user-select: text; user-select: text; }
   /* no scrollbars anywhere (desktop browsers would otherwise show a wide grey bar); wheel, trackpad and touch still scroll */
   * { scrollbar-width: none; }
   *::-webkit-scrollbar { display: none; width: 0; height: 0; }
