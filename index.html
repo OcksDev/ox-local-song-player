@@ -721,20 +721,6 @@
   .fempty { color: var(--muted); font-size: 14px; line-height: 1.5; padding: 10px 6px; }
   /* holiday scenes: one canvas under the player bar; taps go straight through it */
   .fxlayer { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; }
-  /* Easter: collectible eggs that sit on top of the app's buttons and rows; tap one to collect it */
-  #eggLayer { position: fixed; inset: 0; z-index: 12; pointer-events: none; }
-  #eggLayer.off { display: none; }
-  .eggpick { position: absolute; left: 0; top: 0; width: 44px; height: 52px; margin: 0; padding: 0; border: 0; background: none; pointer-events: auto; -webkit-tap-highlight-color: transparent; will-change: transform; }
-  .eggpick .ein { display: grid; place-items: center; width: 100%; height: 100%; transform-origin: 50% 90%; animation: eggPop .45s cubic-bezier(.2, 1.8, .4, 1) backwards, eggWob 2.8s ease-in-out .6s infinite; }
-  .eggpick svg { display: block; width: 30px; height: 38px; filter: drop-shadow(0 2px 4px rgba(0, 0, 0, .5)); }
-  .eggpick.gone { pointer-events: none; }
-  .eggpick.gone .ein { animation: eggGone .5s ease-in forwards; }
-  .eggpick.got { pointer-events: none; }
-  .eggpick.got .ein { animation: eggGot .4s ease-out forwards; }
-  @keyframes eggPop { from { transform: scale(0) rotate(-50deg); opacity: 0; } }
-  @keyframes eggWob { 0%, 58%, 100% { transform: none; } 64% { transform: rotate(-11deg); } 72% { transform: rotate(9deg); } 80% { transform: rotate(-5deg); } 88% { transform: rotate(3deg); } }
-  @keyframes eggGone { to { opacity: 0; transform: scale(.6); } }
-  @keyframes eggGot { to { opacity: 0; transform: translateY(-16px) scale(1.7) rotate(14deg); } }
   /* long lists: rows off screen cost almost nothing; while dragging, everything is laid out exactly */
   /* Rows far from the screen are skipped (hidden) and cost almost nothing; a small script marks the rows within a few
      screens as .near so they are drawn. "hidden" instead of "auto": with "auto" the browser re-checked every row on
@@ -1209,11 +1195,6 @@
   let plListSort = 'az', plListSortAt = 0; // order of the playlist list: az | za | recent | songs. Stored in the 'meta' store (id 'plSort') and synced like the birthday
   const PL_SORTS = [['az', 'A to Z'], ['za', 'Z to A'], ['recent', 'Recently listened (at top)'], ['songs', 'Most songs (at top)']];
   const validPlSort = (v) => PL_SORTS.some((o) => o[0] === v);
-  // Easter eggs collected by tapping the eggs that pop up around the app; the total shows next to the version on Home
-  const EGG_KEY = 'oxlsp-easter-eggs';
-  let eggCount = 0;
-  try { const n = parseInt(localStorage.getItem(EGG_KEY) || '0', 10); if (n > 0) eggCount = n; } catch { /* ignore */ }
-  const homeVerText = () => [versionOf(appVersion), eggCount > 0 ? '\uD83E\uDD5A ' + eggCount : ''].filter(Boolean).join(' \u00b7 ');
   let plCompact = false;   // the playlist screen starts expanded too (bigger covers and names)
   let pinchActive = false; // two fingers are on the list, so row swipes and long presses stand down
 
@@ -3153,7 +3134,7 @@
     const brand = document.createElement('div');
     brand.className = 'homebrand';
     brand.innerHTML = '<b>' + [...brandWord()].map((ch, i) => '<i style="--i:' + i + '">' + ch + '</i>').join('') + '</b><span class="homever"></span><div class="hbfx" aria-hidden="true"></div>';
-    brand.querySelector('.homever').textContent = homeVerText();
+    brand.querySelector('.homever').textContent = versionOf(appVersion);
     brand.setAttribute('role', 'button');
     brand.setAttribute('aria-label', brandWord() + ' ' + versionOf(appVersion));
     if (apr) brand.classList.add('aprgone'); // the physics title is already out roaming: keep the spot empty
@@ -3873,7 +3854,7 @@
 
   function updateStorage() {
     $('#storage').textContent = appVersion;
-    document.querySelectorAll('.homever').forEach((el) => { el.textContent = homeVerText(); });
+    document.querySelectorAll('.homever').forEach((el) => { el.textContent = versionOf(appVersion); });
   }
   // just the version part of the cache name, e.g. "OXLSP - v59" -> "v59"
   const versionOf = (name) => {
@@ -12717,105 +12698,6 @@
     }
   };
 
-  // ---------- Easter: collectible eggs ----------
-  // Now and then an egg appears on top of a random button or row somewhere in the app and stays with it (even while the
-  // list scrolls) for a little while. Tap it to collect it; the total is kept on this device and shown on Home.
-  const eggLayer = document.createElement('div');
-  eggLayer.id = 'eggLayer';
-  eggLayer.setAttribute('aria-hidden', 'true');
-  document.body.appendChild(eggLayer);
-  const EGG_COLS = ['#ffa3d1', '#ffe28a', '#9fe6c6', '#b9a6ff', '#a8d8ff', '#ffc4a3'];
-  const EGG_TARGETS = 'li, .hcard, .homebrand, .homesync, .sortbtn, .newpl, .tabs button, .menu-btn, .search, .pfavatar, .stathero, .seek-row, .act';
-  let eggList = [], eggRaf = 0, eggLast = 0, eggNext = 2, eggOn = false, eggUid = 0;
-  function eggSvg(col) {
-    const id = 'eg' + (++eggUid);
-    const w = 'fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="2.2" stroke-linecap="round"';
-    const kind = pick(['zig', 'dots', 'band']);
-    let deco;
-    if (kind === 'zig') deco = '<path ' + w + ' d="M0 19l4-3 4 3 4-3 4 3 4-3 4 3 4-3 4 3"/>';
-    else if (kind === 'dots') deco = '<g fill="#fff" fill-opacity=".75"><circle cx="10" cy="14" r="2"/><circle cx="21" cy="19" r="2"/><circle cx="14" cy="26" r="2"/><circle cx="22" cy="30" r="1.8"/><circle cx="9" cy="31" r="1.8"/></g>';
-    else deco = '<g fill="#fff" fill-opacity=".75"><rect x="0" y="14" width="30" height="4"/><rect x="0" y="22" width="30" height="2"/></g>';
-    return '<svg viewBox="0 0 30 38"><defs><clipPath id="' + id + '"><path d="M15 37C6.5 37 3 28 3 21C3 11 9 1 15 1C21 1 27 11 27 21C27 28 23.5 37 15 37Z"/></clipPath></defs>'
-      + '<path d="M15 37C6.5 37 3 28 3 21C3 11 9 1 15 1C21 1 27 11 27 21C27 28 23.5 37 15 37Z" fill="' + col + '"/>'
-      + '<g clip-path="url(#' + id + ')">' + deco + '</g></svg>';
-  }
-  function eggDrop(e, cls) {
-    if (e.dead) return;
-    e.dead = true;
-    e.btn.classList.add(cls);
-    setTimeout(() => { e.btn.remove(); }, 520);
-    eggList = eggList.filter((x) => x !== e);
-  }
-  function eggCollect(e) {
-    if (e.dead) return;
-    eggCount++;
-    try { localStorage.setItem(EGG_KEY, String(eggCount)); } catch { /* ignore */ }
-    document.querySelectorAll('.homever').forEach((el) => { el.textContent = homeVerText(); });
-    eggDrop(e, 'got');
-  }
-  function eggSpawn(foot) {
-    const used = new Set(eggList.map((e) => e.el));
-    for (let tries = 0; tries < 14; tries++) {
-      const px = rand(24, S.W - 24), py = rand(S.top + 60, foot - 12);
-      const hit = document.elementFromPoint(px, py);
-      const el = hit && hit.closest ? hit.closest(EGG_TARGETS) : null;
-      if (!el || used.has(el) || eggLayer.contains(el)) continue;
-      const r = el.getBoundingClientRect();
-      if (r.width < 24 || r.height < 18 || r.height > 320 || r.top < S.top + 38 || r.bottom > foot) continue;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'eggpick';
-      btn.setAttribute('aria-label', 'Collect Easter egg');
-      btn.innerHTML = '<span class="ein">' + eggSvg(pick(EGG_COLS)) + '</span>';
-      const e = { el, btn, fx: Math.max(0.1, Math.min(0.9, (px - r.left) / r.width)), life: rand(9, 14), dead: false };
-      btn.addEventListener('click', (ev) => { ev.stopPropagation(); ev.preventDefault(); eggCollect(e); });
-      eggLayer.appendChild(btn);
-      eggList.push(e);
-      eggPlace(e, r);
-      return;
-    }
-  }
-  function eggPlace(e, r) {
-    const x = Math.max(22, Math.min(S.W - 22, r.left + e.fx * r.width));
-    e.btn.style.transform = 'translate(' + Math.round(x - 22) + 'px,' + Math.round(r.top + 5 - 47) + 'px)'; // the egg sits on the top edge, its base just overlapping
-  }
-  function eggTick(now) {
-    eggRaf = 0;
-    if (!eggOn || document.hidden) return; // hidden: the loop stops and restarts when the page returns
-    eggRaf = requestAnimationFrame(eggTick);
-    const dt = Math.min(0.1, (now - eggLast) / 1000);
-    eggLast = now;
-    const blocked = fullOpen || !!document.querySelector('#sheet:not(.hidden)');
-    eggLayer.classList.toggle('off', blocked);
-    if (blocked) return; // the full screen player or a menu covers the app: hold still
-    fxMeasure();
-    const foot = S.foot;
-    if ((eggNext -= dt) <= 0) { eggNext = rand(3, 7); if (eggList.length < 3) eggSpawn(foot); }
-    for (const e of eggList.slice()) {
-      e.life -= dt;
-      const r = e.el.isConnected ? e.el.getBoundingClientRect() : null;
-      // the thing it sits on was removed, scrolled away or went behind the player bar: the egg slips away too
-      if (e.life <= 0 || !r || r.width < 10 || r.top < S.top + 12 || r.bottom > foot + 2) { eggDrop(e, 'gone'); continue; }
-      eggPlace(e, r);
-    }
-  }
-  function eggsSync() {
-    const on = !!(activeTheme && activeTheme.id === 'easter') && !reduceMotion();
-    if (on === eggOn) return;
-    eggOn = on;
-    if (on) {
-      eggNext = 1.5; eggLast = performance.now();
-      if (!eggRaf) eggRaf = requestAnimationFrame(eggTick);
-    } else {
-      eggList.forEach((e) => e.btn.remove());
-      eggList = [];
-      eggLayer.classList.remove('off');
-    }
-  }
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && eggOn && !eggRaf) { eggLast = performance.now(); eggRaf = requestAnimationFrame(eggTick); }
-  });
-
   const fxTouch = { down: false, x: 0, y: 0 };
   const fxPoint = (e) => { fxTouch.x = e.clientX; fxTouch.y = e.clientY; };
   window.addEventListener('pointerdown', (e) => { fxTouch.down = true; fxPoint(e); }, { capture: true, passive: true });
@@ -12842,7 +12724,6 @@
   // media actions (play, pause, skip, song changes...) can poke the scene; only some scenes react
   function fxMedia() { try { if (fx && fx.media && !fullOpen && !document.hidden) fx.media(); } catch { /* ignore */ } }
   function startFx() {
-    try { eggsSync(); } catch { /* the egg code is not ready yet; it starts with the theme */ }
     if (fxRaf) { cancelAnimationFrame(fxRaf); fxRaf = 0; }
     fx = null;
     fxCtx.setTransform(1, 0, 0, 1, 0, 0);
