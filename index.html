@@ -12111,17 +12111,21 @@
     valentine() {
       const cols = ['#ff5c95', '#ff8fb6', '#e8336f', '#ffc2d8'];
       const spot = (h = {}) => Object.assign(h, { x: rand(0.07, 0.93) * S.W, y: rand(0.06, 0.94) * S.foot, vx: 0, vy: 0, th: rand(0, 6.3),
-        sp: rand(28, 48), s: rand(14, 26), col: pick(cols), st: 'in', k: 0, orb: rand(34, 78), spin: Math.random() < 0.5 ? 1 : -1 });
+        sp: rand(16, 28), s: rand(14, 26), col: pick(cols), st: 'in', k: 0, orb: rand(34, 78), spin: Math.random() < 0.5 ? 1 : -1 });
       const hearts = Array.from({ length: 10 }, () => spot());
       hearts.forEach((h) => { h.st = 'live'; h.k = 1; });
       const minis = [], risers = [], gl = glinter('#ffd9e7');
       let nextPop = 3, nextRise = 0.4, nextGl = 0.2, wasDown = false;
+      const HOLD = 1.6; // seconds the hearts keep gathering at the last touch, even after a quick tap
+      let holdLeft = 0;
       // a heartbeat: a strong beat, a softer one right after it, then a rest (p in seconds, repeats every 1.6 s)
       const beat = (x) => { const p = x % 1.6, a = Math.min(1, p / 0.16), b = Math.min(1, Math.max(0, (p - 0.22) / 0.16)); return (p < 0.16 ? Math.sin(Math.PI * a) : 0) + (p >= 0.22 && p < 0.38 ? 0.6 * Math.sin(Math.PI * b) : 0); };
       return { frame(c, dt, t) {
+        if (fxTouch.down) holdLeft = HOLD; else holdLeft = Math.max(0, holdLeft - dt);
+        const gather = fxTouch.down || holdLeft > 0; // a touch counts for at least HOLD seconds, so a tap always draws them in
         if ((nextPop -= dt) <= 0) {
           const live = hearts.filter((h) => h.st === 'live');
-          if (live.length && !fxTouch.down) {
+          if (live.length && !gather) {
             const h = pick(live);
             h.st = 'pop'; h.k = 0;
             for (let i = 0; i < 7; i++) {
@@ -12133,13 +12137,14 @@
         }
         for (const [hi, h] of hearts.entries()) {
           let tx, ty;
-          if (fxTouch.down && h.st !== 'gone') {
+          if (gather && h.st !== 'gone') {
             // fly to the finger and take a private seat on a ring around it: every heart gets its own evenly spaced
             // angle (alternating between two lanes), so they circle together without piling up
             const lane = hi % 2 ? 84 : 52;
-            const ang = (hi / hearts.length) * Math.PI * 2 + t * 1.1;
+            const ang = (hi / hearts.length) * Math.PI * 2 + t * 0.8;
             const px = fxTouch.x + Math.cos(ang) * lane, py = fxTouch.y + Math.sin(ang) * lane;
-            tx = (px - h.x) * 5 - Math.sin(ang) * lane * 1.1; ty = (py - h.y) * 5 + Math.cos(ang) * lane * 1.1;
+            tx = (px - h.x) * 2.6 - Math.sin(ang) * lane * 0.8; ty = (py - h.y) * 2.6 + Math.cos(ang) * lane * 0.8;
+            const spd = Math.hypot(tx, ty); if (spd > 200) { tx *= 200 / spd; ty *= 200 / spd; } // a calmer top speed
           } else {
             // wander: a slowly turning heading, steered away from the edges
             h.th += rand(-1.6, 1.6) * dt + Math.sin(t * 0.5 + h.orb) * 0.4 * dt;
@@ -12148,7 +12153,7 @@
             if (h.x < m) tx += (m - h.x) * 3; else if (h.x > S.W - m) tx -= (h.x - (S.W - m)) * 3;
             if (h.y < m) ty += (m - h.y) * 3; else if (h.y > S.foot - m) ty -= (h.y - (S.foot - m)) * 3;
           }
-          const ease = Math.min(1, (fxTouch.down ? 4 : 1.5) * dt);
+          const ease = Math.min(1, (gather ? 2.5 : 1.2) * dt);
           h.vx += (tx - h.vx) * ease; h.vy += (ty - h.vy) * ease;
           h.x += h.vx * dt; h.y += h.vy * dt;
           // hearts that circle the finger must never leave the screen (the ring can reach past an edge)
