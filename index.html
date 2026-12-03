@@ -12148,6 +12148,10 @@
           const ease = Math.min(1, (fxTouch.down ? 4 : 1.5) * dt);
           h.vx += (tx - h.vx) * ease; h.vy += (ty - h.vy) * ease;
           h.x += h.vx * dt; h.y += h.vy * dt;
+          // hearts that circle the finger must never leave the screen (the ring can reach past an edge)
+          const edge = h.s * 1.1, xMax = Math.max(edge, S.W - edge), yMax = Math.max(edge, S.foot - edge);
+          if (h.x < edge) { h.x = edge; if (h.vx < 0) h.vx = 0; } else if (h.x > xMax) { h.x = xMax; if (h.vx > 0) h.vx = 0; }
+          if (h.y < edge) { h.y = edge; if (h.vy < 0) h.vy = 0; } else if (h.y > yMax) { h.y = yMax; if (h.vy > 0) h.vy = 0; }
           let sc = 1, a = 0.34;
           if (h.st === 'pop') { h.k += dt / 0.3; sc = 1 + 0.6 * h.k; a *= Math.max(0, 1 - h.k); if (h.k >= 1) { h.st = 'gone'; h.k = 0; } }
           else if (h.st === 'gone') { h.k += dt; a = 0; if (h.k > 1.8) spot(h); }
