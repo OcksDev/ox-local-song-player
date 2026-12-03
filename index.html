@@ -9731,6 +9731,7 @@
   let silenceTimer = null;
   let silenceStopped = false;
   let swapping = false;
+  let swapAt = 0;           // when the current swap started, so a swap whose play() never settles cannot hide a real pause forever
   let lastRestart = 0;
   let onSilence = false;     // the element is currently playing the silent loop
   let advanceToken = 0;      // cancels a pending "go to next song" if the user acts first
@@ -9743,7 +9744,7 @@
     if (userPaused || curId === null) return;
     const my = ++advanceToken;
     if (audio.duration && isFinite(audio.duration)) pauseDur = audio.duration;
-    swapping = true;
+    swapping = true; swapAt = Date.now();
     onSilence = true;
     audio.loop = true;
     audio.src = silentUrl;
@@ -9797,7 +9798,7 @@
     userPaused = true;
     pausedAt = Date.now();
     silenceStopped = false;
-    swapping = true;
+    swapping = true; swapAt = Date.now();
     const gen = ++pauseGen;
     const ui = () => { paintPlayIcon(); paintSeek(); setPlaybackState('paused'); clearPosition(); };
     const swap = () => {
@@ -9840,7 +9841,7 @@
     const pos = pausePos;
     userPaused = false;
     silenceStopped = false;
-    swapping = true;
+    swapping = true; swapAt = Date.now();
     const gen = ++pauseGen;
     // Until the song reports its real position, keep showing where it was paused (no flash back to 0:00)
     seekHold = { t: pos, until: performance.now() + 4000 };
@@ -9904,7 +9905,7 @@
     seekTweenGen++; seekTweening = false; clearRewindFx(); // a new song cancels any rewind glide
     resetListen(id);
     clearTimeout(silenceTimer);
-    swapping = true;
+    swapping = true; swapAt = Date.now();
     const my = ++playStartToken;
     const startAudio = () => {
       audio.src = objectUrl;
@@ -10030,7 +10031,7 @@
       const el = audio;
       closeSheet();
       alarmActive = true;
-      swapping = true;
+      swapping = true; swapAt = Date.now();
       onSilence = true; // keeps the normal playback handlers out of the way
       el.loop = true;
       el.src = url;
@@ -10051,7 +10052,7 @@
     if (!restore) return;
     const el = audio;
     if (userPaused && curId !== null) {
-      swapping = true;
+      swapping = true; swapAt = Date.now();
       onSilence = true;
       el.loop = true;
       el.src = silentUrl;
@@ -10215,6 +10216,7 @@
     try {
       if (!volCtx) {
         volCtx = new AC();
+        volCtx.addEventListener('statechange', () => { if (volCtx.state === 'interrupted') outputLost(); }); // the system cut the output
         volNode = volCtx.createGain();
         volNode.connect(volCtx.destination);
         if (sinkId && typeof volCtx.setSinkId === 'function') volCtx.setSinkId(sinkId).catch(() => { /* ignore */ });
@@ -10831,7 +10833,13 @@
       setPlaybackState(userPaused ? 'paused' : 'playing');
     });
     el.addEventListener('pause', () => {
-      if (!mine() || swapping || el.ended) return;
+      if (!mine() || el.ended) return;
+      if (swapping && Date.now() - swapAt < SWAP_GRACE) {
+        // Our own source swap may fire a pause too, but so can a real one (headphones pulled right then).
+        // Look again once the swap has settled instead of ignoring it for good.
+        setTimeout(() => systemPauseCheck(el), 450);
+        return;
+      }
       if (userPaused) {
         // iOS paused our silent loop (for example an interruption): bring it back unless we stopped it on purpose
         if (!silenceStopped && Date.now() - lastRestart > 1000) { lastRestart = Date.now(); el.play().catch(() => {}); }
@@ -10876,6 +10884,48 @@
   }
   bindAudio(audio);
 
+  // ---------- headphones / output disconnect ----------
+  // Pulling headphones, a Bluetooth device dropping out or leaving AirPlay must pause the music, also with the screen locked.
+  // iOS and Android usually pause the element themselves (handled by its 'pause' event above, which is no longer
+  // swallowed while a swap is in flight), desktop browsers just move the sound to another device, so the device list is
+  // watched too, and a slow watchdog catches any pause that slipped through without an event.
+  const SWAP_GRACE = 1500; // a swap whose play() has not settled after this long no longer counts as "swapping"
+  const swapActive = () => swapping && Date.now() - swapAt < SWAP_GRACE;
+  const musicRunning = () => curId !== null && !userPaused && !onSilence && !recovering;
+  // The element is paused although we never asked for that: treat it like a normal pause.
+  function systemPauseCheck(el) {
+    if (el !== audio || !musicRunning() || el.ended) return;
+    if (swapActive()) { setTimeout(() => systemPauseCheck(el), 450); return; }
+    if (el.paused) pauseMusic();
+  }
+  // Pauses the music because an output went away, whatever the element itself reports.
+  function outputLost() {
+    if (!musicRunning()) return;
+    pauseMusic();
+  }
+  // watchdog: playing according to the app, but the element sits paused (two checks in a row, so a swap never trips it)
+  let wdHits = 0;
+  setInterval(() => {
+    if (musicRunning() && !swapActive() && audio.paused && !audio.ended && audio.readyState >= 1) {
+      if (++wdHits >= 2) { wdHits = 0; pauseMusic(); }
+    } else wdHits = 0;
+  }, 1000);
+  // desktop and Android: an audio output disappeared from the device list
+  (() => {
+    const md = navigator.mediaDevices;
+    if (!md || typeof md.enumerateDevices !== 'function' || typeof md.addEventListener !== 'function') return;
+    let outs = [];
+    const read = () => md.enumerateDevices().then((l) => l.filter((d) => d.kind === 'audiooutput')).catch(() => null);
+    read().then((l) => { if (l) outs = l; });
+    md.addEventListener('devicechange', async () => {
+      const now = await read();
+      if (!now) return;
+      const before = outs;
+      outs = now;
+      const idGone = before.some((d) => d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications' && !now.some((n) => n.deviceId === d.deviceId));
+      if (idGone || now.length < before.length) outputLost();
+    });
+  })();
   // ---------- lock screen / control centre ----------
   function setSessionMeta(s) {
     if (!('mediaSession' in navigator)) return;
