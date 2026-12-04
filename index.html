@@ -1209,8 +1209,7 @@
   // subtle thumb of its own. It fades in while the area scrolls and fades out again; on a desktop it can be dragged.
   function attachScrollbar(el) {
     if (!el || el._sbar) return;
-    const bar = document.createElement('div');
-    bar.className = 'sbar hide' + (el.id === 'sheetPanel' ? ' insheet' : '');
+    const bar = mkEl('div', 'sbar hide' + (el.id === 'sheetPanel' ? ' insheet' : ''));
     document.body.appendChild(bar);
     el._sbar = bar;
     let hideT = null, dragging = null;
@@ -1745,11 +1744,7 @@
   }
 
   function openSortMenu(pl) {
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Sort "' + pl.name + '"';
-    panel.appendChild(h);
+    const panel = sheetStart('Sort "' + pl.name + '"');
     const cur = plSort(pl);
     for (const o of SORTS) {
       if (o.sec) {
@@ -1758,9 +1753,7 @@
         sec.textContent = o.sec;
         panel.appendChild(sec);
       }
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'opt' + (o.key === cur ? ' member' : '');
+      const b = mkButton('opt' + (o.key === cur ? ' member' : ''));
       const label = document.createElement('span');
       label.textContent = o.label;
       if (o.sub) { const s = document.createElement('span'); s.className = 'sub'; s.textContent = o.sub; label.appendChild(s); }
@@ -1789,17 +1782,13 @@
 
   // ---------- multi-select ----------
   function mkCheck(on, onTap) {
-    const c = document.createElement('span');
-    c.className = 'chk' + (on ? ' on' : '');
+    const c = mkEl('span', 'chk' + (on ? ' on' : ''));
     if (onTap) c.addEventListener('click', onTap);
     c.innerHTML = '<svg viewBox="0 0 24 24"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>';
     return c;
   }
   function mkSelectBtn() {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'sortbtn';
-    b.textContent = 'Select';
+    const b = mkButton('sortbtn', 'Select');
     b.addEventListener('click', () => enterSelect(null));
     return b;
   }
@@ -1875,11 +1864,7 @@
     const ids = selIds();
     if (!ids.length) return;
     const pl = curPl();
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = plural(ids.length, 'song') + ' selected';
-    panel.appendChild(h);
+    const panel = sheetStart(plural(ids.length, 'song') + ' selected');
     sheetOpt(panel, 'Play', () => { closeSheet(); selMode = false; selected.clear(); startQueue(ids, 'Selection', null, ids[0]); });
     sheetOpt(panel, 'Play next', () => { closeSheet(); addManyToQueue(ids, 'start'); exitSelect(); });
     sheetOpt(panel, 'Add to end of queue', () => { closeSheet(); addManyToQueue(ids, 'end'); exitSelect(); });
@@ -1909,27 +1894,18 @@
   }
 
   function openAddManySheet(ids) {
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Add ' + plural(ids.length, 'song') + ' to\u2026';
-    panel.appendChild(h);
+    const panel = sheetStart('Add ' + plural(ids.length, 'song') + ' to\u2026');
     const here = curPl();
     const go = (pl) => { closeSheet(); addManyToPlaylist(pl, ids); };
     for (const pl of playlists) {
       if (here && pl.id === here.id) continue;
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'opt';
-      const label = document.createElement('span');
-      label.textContent = pl.name;
+      const b = mkButton('opt');
+      const label = mkEl('span', '', pl.name);
       b.appendChild(label);
       b.addEventListener('click', () => go(pl));
       panel.appendChild(b);
     }
-    const nb = document.createElement('button');
-    nb.type = 'button';
-    nb.className = 'opt';
+    const nb = mkButton('opt');
     nb.innerHTML = '<span style="color:var(--accent);font-weight:600">+ New playlist</span>';
     nb.addEventListener('click', async () => { const pl = await newPlaylist(); if (pl) go(pl); });
     panel.appendChild(nb);
@@ -1981,12 +1957,7 @@
     queue = queue.filter((id) => !set.has(id));
     rebuildOrder();
     await tombSongs(ids.map(songById));
-    for (const id of ids) {
-      await dbRun('songs', 'readwrite', (st) => st.delete(id));
-      try { await dbRun('meta', 'readwrite', (st) => st.delete(id)); } catch { /* ignore */ }
-      try { await dbRun('stats', 'readwrite', (st) => st.delete(id)); } catch { /* ignore */ }
-      stats.delete(id);
-    }
+    await deleteSongRecords(ids);
     for (const pl of playlists) {
       if (pl.songIds.some((x) => set.has(x))) {
         pl.songIds = pl.songIds.filter((x) => !set.has(x));
@@ -2020,17 +1991,10 @@
     return out;
   }
   function openPlListSortMenu() {
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Sort playlists';
-    panel.appendChild(h);
+    const panel = sheetStart('Sort playlists');
     for (const [key, text] of PL_SORTS) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'opt' + (key === plListSort ? ' member' : '');
-      const label = document.createElement('span');
-      label.textContent = text;
+      const b = mkButton('opt' + (key === plListSort ? ' member' : ''));
+      const label = mkEl('span', '', text);
       const tick = document.createElement('span'); tick.className = 'tick'; tick.textContent = key === plListSort ? '\u2713' : '';
       b.append(label, tick);
       b.addEventListener('click', async () => {
@@ -2045,18 +2009,14 @@
     showSheet();
   }
   function mkPlSortBtn() {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'sortbtn reshuf cmpbtn plsortbtn';
+    const b = mkButton('sortbtn reshuf cmpbtn plsortbtn');
     b.innerHTML = ICON_SORT;
     b.setAttribute('aria-label', 'Sort playlists');
     b.addEventListener('click', openPlListSortMenu);
     return b;
   }
   function mkCompactBtn() {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'sortbtn reshuf cmpbtn';
+    const b = mkButton('sortbtn reshuf cmpbtn');
     paintCompactBtn(b);
     b.addEventListener('click', () => {
       const r = $('main').getBoundingClientRect();
@@ -2065,9 +2025,7 @@
     return b;
   }
   function mkReshuffleBtn(fn) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'sortbtn reshuf';
+    const b = mkButton('sortbtn reshuf');
     b.setAttribute('aria-label', 'Reshuffle');
     b.innerHTML = '<svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>';
     b.addEventListener('click', fn);
@@ -2096,8 +2054,7 @@
   function openLibSortMenu() {
     const panel = $('#sheetPanel');
     panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Sort songs';
+    const h = mkEl('h3', '', 'Sort songs');
     const note = document.createElement('p');
     note.className = 'sheet-note';
     note.textContent = 'This is not saved. The list goes back to A\u2013Z when the app reloads.';
@@ -2109,9 +2066,7 @@
         sec.textContent = o.sec === 'Added to playlist' ? 'Added' : o.sec;
         panel.appendChild(sec);
       }
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'opt' + (o.key === libSort ? ' member' : '');
+      const b = mkButton('opt' + (o.key === libSort ? ' member' : ''));
       const label = document.createElement('span');
       label.textContent = o.label;
       if (o.sub) { const sub = document.createElement('span'); sub.className = 'sub'; sub.textContent = o.sub; label.appendChild(sub); }
@@ -2129,6 +2084,34 @@
     }
     sheetCancel(panel, 'Cancel');
     showSheet();
+  }
+
+  // ---------- element helpers ----------
+  function mkEl(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function mkButton(cls, text) {
+    const b = mkEl('button', cls, text);
+    b.type = 'button';
+    return b;
+  }
+  // clears the bottom sheet and gives it a heading
+  function sheetStart(title) {
+    const panel = $('#sheetPanel');
+    panel.innerHTML = '';
+    panel.appendChild(mkEl('h3', '', title));
+    return panel;
+  }
+  const sheetNote = (parent, text) => parent.appendChild(mkEl('p', 'sheet-note', text));
+  async function deleteSongRecords(ids) {
+    for (const id of ids) {
+      await dbRun('songs', 'readwrite', (st) => st.delete(id));
+      for (const store of ['meta', 'stats']) { try { await dbRun(store, 'readwrite', (st) => st.delete(id)); } catch { /* ignore */ } }
+      stats.delete(id);
+    }
   }
 
   // ---------- helpers ----------
@@ -2203,9 +2186,7 @@
     pruneLog();
     syncPanel((panel) => {
       syncHead(panel, 'Message log');
-      const box = document.createElement('div');
-      box.className = 'logbox';
-      box.textContent = msgLog.length ? msgLog.map(logLine).join('\n') : 'Nothing logged yet. Messages that pop up at the bottom of the screen are saved here.';
+      const box = mkEl('div', 'logbox', msgLog.length ? msgLog.map(logLine).join('\n') : 'Nothing logged yet. Messages that pop up at the bottom of the screen are saved here.');
       panel.appendChild(box);
       requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
       syncBtn(panel, 'Copy log', async () => {
@@ -2273,8 +2254,7 @@
     setTimeout(() => ring.remove(), 1600);
     // Purple stars burst out of the message and then fall. Each motion is one smooth curve over the star's whole life
     // (a burst that eases out, a fall that speeds up) on nested elements, so nothing stops and restarts.
-    const box = document.createElement('div');
-    box.className = 'upd-stars';
+    const box = mkEl('div', 'upd-stars');
     box.setAttribute('aria-hidden', 'true');
     box.style.setProperty('--cx', cx + 'px');
     box.style.setProperty('--cy', cy + 'px');
@@ -2347,16 +2327,11 @@
 
   function statsPanel(title) {
     flushTime();
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = title;
-    panel.appendChild(h);
+    const panel = sheetStart(title);
     return panel;
   }
   function statHero(panel, items) {
-    const g = document.createElement('div');
-    g.className = 'stathero';
+    const g = mkEl('div', 'stathero');
     for (const [v, k] of items) {
       const d = document.createElement('div');
       const b = document.createElement('b'); b.textContent = v;
@@ -2457,10 +2432,7 @@
     .sort((a, b) => b.plays - a.plays || b.time - a.time || a.name.localeCompare(b.name));
   function backButton(panel, back) {
     if (!back) return sheetCancel(panel, 'Done');
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'pill done';
-    b.textContent = '‹ Back';
+    const b = mkButton('pill done', '‹ Back');
     b.addEventListener('click', back);
     panel.appendChild(b);
   }
@@ -2628,18 +2600,14 @@
 
   // ---------- rendering ----------
   function mkBtn(cls, text, label, fn) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = cls;
-    b.textContent = text;
+    const b = mkButton(cls, text);
     if (label) b.setAttribute('aria-label', label);
     b.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
     return b;
   }
 
   function mkArt(dataUrl, big) {
-    const d = document.createElement('div');
-    d.className = 'art' + (big ? ' big' : '');
+    const d = mkEl('div', 'art' + (big ? ' big' : ''));
     if (dataUrl) {
       const i = document.createElement('img');
       i.src = dataUrl;
@@ -2678,7 +2646,7 @@
     pick.className = 'pick';
     pick.type = 'button';
     const t = document.createElement('span'); t.className = 'title'; t.textContent = title;
-    if (yt) t.prepend(mkYtIcon());
+    if (yt) t.prepend(mkSvcIcon(YT));
     pick.append(t);
     if (meta) { const m = document.createElement('span'); m.className = 'meta'; m.textContent = meta; pick.append(m); }
     pick.addEventListener('click', onPick);
@@ -2820,12 +2788,9 @@
       count.textContent = songs.length ? countText(shown.length, songs.length, 'song') : '';
       if (songs.length) {
         pin.classList.remove('hidden');
-        const sortRow = document.createElement('div');
-        sortRow.className = 'sortrow';
+        const sortRow = mkEl('div', 'sortrow');
         sortRow.appendChild(mkCompactBtn()); // left of Sort
-        const sb = document.createElement('button');
-        sb.type = 'button';
-        sb.className = 'sortbtn';
+        const sb = mkButton('sortbtn');
         sb.setAttribute('aria-label', 'Sort: ' + libSortInfo(libSort).label + '. Change sort');
         sb.innerHTML = 'Sort: <b></b> \u25be';
         sb.querySelector('b').textContent = libSortInfo(libSort).label;
@@ -2868,8 +2833,7 @@
     if (openPl === null) {
       const shownPl = sortPlaylistList(playlists.filter((p) => matchesQuery(p.name)));
       count.textContent = playlists.length ? countText(shownPl.length, playlists.length, 'playlist') : '';
-      const bar = document.createElement('div');
-      bar.className = 'plbar';
+      const bar = mkEl('div', 'plbar');
       bar.append(mkCompactBtn(), mkBtn('newpl', '+ New playlist', null, openNewPlaylistMenu), mkPlSortBtn()); // above the count
       head.appendChild(bar);
       head.classList.remove('hidden');
@@ -2892,21 +2856,12 @@
         row.classList.add('plitem');
         if (pl.youtube) {
           // two marks: beside the name in compact view, on the cover's lower-right corner in expanded view
-          row.querySelector('.title').prepend(mkYtIcon());
-          const corner = mkYtIcon();
-          corner.classList.add('corner');
-          corner.removeAttribute('role');
-          corner.setAttribute('aria-hidden', 'true');
-          row.querySelector('.art').appendChild(corner);
+          row.querySelector('.title').prepend(mkSvcIcon(YT));
+          row.querySelector('.art').appendChild(mkCornerIcon(YT));
         }
         if (pl.spotify) {
-          row.querySelector('.title').prepend(mkSpIcon());
-          const corner = mkSpIcon();
-          corner.classList.add('corner');
-          if (pl.youtube) corner.classList.add('left'); // both links: YouTube keeps the right corner
-          corner.removeAttribute('role');
-          corner.setAttribute('aria-hidden', 'true');
-          row.querySelector('.art').appendChild(corner);
+          row.querySelector('.title').prepend(mkSvcIcon(SP));
+          row.querySelector('.art').appendChild(mkCornerIcon(SP, !!pl.youtube)); // both links: YouTube keeps the right corner
         }
         list.appendChild(row);
       }
@@ -2919,10 +2874,8 @@
     count.textContent = countText(shownIds.length, ids.length, 'song');
     pin.classList.remove('hidden');
     const back = mkBtn('back', '\u2039 Playlists', null, () => { openPl = null; render(); });
-    const h = document.createElement('h2');
-    h.textContent = pl.name;
-    const nameRow = document.createElement('div');
-    nameRow.className = 'plnamerow' + (pl.youtube || pl.spotify ? ' hasyt' : '');
+    const h = mkEl('h2', '', pl.name);
+    const nameRow = mkEl('div', 'plnamerow' + (pl.youtube || pl.spotify ? ' hasyt' : ''));
     back.setAttribute('aria-label', 'Back to playlists');
     nameRow.append(
       back,
@@ -2930,24 +2883,13 @@
       mkBtn('act more', '\u22ef', 'Playlist options', () => openPlaylistMenu(pl))
     );
     pin.appendChild(nameRow);
-    if (pl.youtube) {
-      const sub = document.createElement('button');
-      sub.type = 'button';
-      sub.className = 'ytsub';
-      sub.innerHTML = 'Connected To: <b>YouTube</b>';
-      sub.setAttribute('aria-label', 'Connected to YouTube. Open the YouTube playlist');
-      sub.addEventListener('click', () => window.open(pl.youtube.url, '_blank', 'noopener'));
+    linkedServices(pl).forEach((svc, i) => {
+      const sub = mkButton('ytsub' + (i ? ' second' : ''));
+      sub.innerHTML = 'Connected To: <b>' + svc.name + '</b>';
+      sub.setAttribute('aria-label', 'Connected to ' + svc.name + '. Open the ' + svc.name + ' playlist');
+      sub.addEventListener('click', () => window.open(pl[svc.key].url, '_blank', 'noopener'));
       pin.appendChild(sub);
-    }
-    if (pl.spotify) {
-      const sub = document.createElement('button');
-      sub.type = 'button';
-      sub.className = 'ytsub' + (pl.youtube ? ' second' : '');
-      sub.innerHTML = 'Connected To: <b>Spotify</b>';
-      sub.setAttribute('aria-label', 'Connected to Spotify. Open the Spotify playlist');
-      sub.addEventListener('click', () => window.open(pl.spotify.url, '_blank', 'noopener'));
-      pin.appendChild(sub);
-    }
+    });
     if (covers.has(pl.id)) {
       // the cover scrolls away with the list; title, sort and select stay pinned above it
       head.classList.remove('hidden');
@@ -2959,84 +2901,62 @@
     if (ids.length && !selMode) {
       // Random: shuffle on, plays a random song from this playlist (sits below the cover art)
       head.classList.remove('hidden');
-      const rb = document.createElement('button');
-      rb.type = 'button';
-      rb.className = 'randbtn';
+      const rb = mkButton('randbtn');
       rb.setAttribute('aria-label', 'Random: play a random song from ' + pl.name + ' with shuffle on');
       rb.innerHTML = diceSvg();
       rb.addEventListener('click', () => { spinDice(rb, 'pl:' + pl.id); playRandom(pl); });
       resumeDiceSpin(rb, 'pl:' + pl.id);
       head.appendChild(rb);
     }
-    const sortRow = document.createElement('div');
-    sortRow.className = 'sortrow';
-    const sb = document.createElement('button');
-    sb.type = 'button';
-    sb.className = 'sortbtn';
+    const sortRow = mkEl('div', 'sortrow');
+    const sb = mkButton('sortbtn');
     sb.setAttribute('aria-label', 'Sort: ' + sortInfo(plSort(pl)).label + '. Change sort');
     sb.innerHTML = 'Sort: <b></b> ▾';
     sb.querySelector('b').textContent = sortInfo(plSort(pl)).label;
     sb.addEventListener('click', () => openSortMenu(pl));
     sortRow.appendChild(mkCompactBtn()); // left of Sort
-    if (pl.youtube && !selMode) sortRow.appendChild(mkYtRefreshBtn(pl)); // left of Sort
-    if (pl.spotify && !selMode) sortRow.appendChild(mkSpRefreshBtn(pl)); // left of Sort
-    if (pl.youtube && !selMode && ytMissing(pl).length) sortRow.appendChild(mkYtDownloadAllBtn(pl)); // only while some songs are YouTube-only
-    if (pl.spotify && !selMode && spMissing(pl).length) sortRow.appendChild(mkSpDownloadAllBtn(pl)); // only while some songs are Spotify-only
+    const linked = linkedServices(pl);
+    if (!selMode) {
+      linked.forEach((svc) => sortRow.appendChild(mkSvcRefreshBtn(pl, svc))); // left of Sort
+      linked.forEach((svc) => { if (svc.missing(pl).length) sortRow.appendChild(mkSvcDownloadAllBtn(pl, svc)); }); // only while something is not in the library
+    }
     sortRow.appendChild(sb);
     if (plSort(pl) === 'random') sortRow.appendChild(mkReshuffleBtn(() => reshufflePlaylist(pl)));
     if (!selMode && ids.length) sortRow.appendChild(mkSelectBtn());
     pin.appendChild(sortRow);
-    const missing = ytMissing(pl);
-    const shownMissing = selMode ? [] : missing.filter((v) => matchesQuery(v.title));
-    if (missing.length) count.textContent += ' · ' + missing.length + ' only on YouTube';
-    const spAll = spMissing(pl);
-    const spShown = selMode ? [] : spAll.filter((t) => matchesQuery(t.title + ' ' + t.artist));
-    if (spAll.length) count.textContent += ' · ' + spAll.length + ' only on Spotify';
-    if (!ids.length && !missing.length && !spAll.length) {
-      empty.innerHTML = pl.youtube
-        ? (ytSyncing.has(pl.id) ? '<strong>Getting the videos from YouTube…</strong>' : '<strong>This playlist is empty.</strong><br>Tap the YouTube button next to <strong>Sort</strong> to get its videos.')
-        : pl.spotify
-          ? (spSyncing.has(pl.id) ? '<strong>Getting the songs from Spotify…</strong>' : '<strong>This playlist is empty.</strong><br>Tap the Spotify button next to <strong>Sort</strong> to get its songs.')
-          : '<strong>This playlist is empty.</strong><br>Go to <strong>Songs</strong> and tap the <strong>+</strong> next to a song to add it here.';
+    // what each linked service has that the library does not
+    const ext = linked.map((svc) => { const all = svc.missing(pl); return { svc, all, shown: selMode ? [] : all.filter(svc.matches) }; });
+    for (const { svc, all } of ext) if (all.length) count.textContent += ' · ' + all.length + ' only on ' + svc.name;
+    const extShown = ext.some((e) => e.shown.length);
+    if (!ids.length && !ext.some((e) => e.all.length)) {
+      const svc = linked[0];
+      empty.innerHTML = !svc ? '<strong>This playlist is empty.</strong><br>Go to <strong>Songs</strong> and tap the <strong>+</strong> next to a song to add it here.'
+        : svc.syncing().has(pl.id) ? '<strong>' + svc.getting + '</strong>'
+          : '<strong>This playlist is empty.</strong><br>Tap the ' + svc.name + ' button next to <strong>Sort</strong> to get ' + svc.toGet + '.';
       empty.classList.remove('hidden');
-    } else if (!shownIds.length && !shownMissing.length && !spShown.length) {
+    } else if (!shownIds.length && !extShown) {
       empty.innerHTML = '<strong>No songs match.</strong><br>Try a different search.';
       empty.classList.remove('hidden');
     }
     const pos = new Map(ids.map((x, i) => [x, i + 1]));
     const numCh = String(ids.length).length + 1;
-    if (shownMissing.length || spShown.length) {
-      if (shownMissing.length) {
-        const sep = document.createElement('li');
-        sep.className = 'ytsep';
-        sep.textContent = 'Only on YouTube (' + shownMissing.length + ')';
-        sep.prepend(mkYtIcon(''));
+    if (extShown) {
+      for (const { svc, shown } of ext) {
+        if (!shown.length) continue;
+        const sep = mkEl('li', 'ytsep', 'Only on ' + svc.name + ' (' + shown.length + ')');
+        sep.prepend(mkSvcIcon(svc, ''));
         list.appendChild(sep);
-        shownMissing.forEach((v) => list.appendChild(mkYtVideoRow(pl, v)));
-      }
-      if (spShown.length) {
-        const sepS = document.createElement('li');
-        sepS.className = 'ytsep';
-        sepS.textContent = 'Only on Spotify (' + spShown.length + ')';
-        sepS.prepend(mkSpIcon(''));
-        list.appendChild(sepS);
-        const spLim = spShowAll.has(pl.id) ? spShown.length : 200;
-        spShown.slice(0, spLim).forEach((t) => list.appendChild(mkSpTrackRow(pl, t)));
-        if (spShown.length > spLim) {
-          const more = document.createElement('li');
-          more.className = 'ytsep';
+        const key = svc.key + ':' + pl.id;
+        const limit = svc === SP && !showAll.has(key) ? 200 : shown.length; // long Spotify lists show the first 200
+        shown.slice(0, limit).forEach((x) => list.appendChild(svc === SP ? mkSpTrackRow(pl, x) : mkYtVideoRow(pl, x)));
+        if (shown.length > limit) {
+          const more = mkEl('li', 'ytsep', 'Show all ' + shown.length + '\u2026');
           more.style.cursor = 'pointer';
-          more.textContent = 'Show all ' + spShown.length + '\u2026';
-          more.addEventListener('click', () => { spShowAll.add(pl.id); render(); });
+          more.addEventListener('click', () => { showAll.add(key); render(); });
           list.appendChild(more);
         }
       }
-      if (shownIds.length) {
-        const sep2 = document.createElement('li');
-        sep2.className = 'ytsep';
-        sep2.textContent = 'In your library (' + shownIds.length + ')';
-        list.appendChild(sep2);
-      }
+      if (shownIds.length) list.appendChild(mkEl('li', 'ytsep', 'In your library (' + shownIds.length + ')'));
     }
     buildRows(list, shownIds.length, (i) => mkPlaylistRow(pl, shownIds[i], shownIds, pos.get(shownIds[i]), numCh), firstRows);
     restoreScroll();
@@ -3075,32 +2995,22 @@
   }
   const homeSvg = (path, cls) => '<svg' + (cls ? ' class="' + cls + '"' : '') + ' viewBox="0 0 24 24" aria-hidden="true"><path d="' + path + '"/></svg>';
   function mkHomeCard(iconPath, title, sub, onOpen, onPlay, playLabel, cover, onRandom) {
-    const card = document.createElement('div');
-    card.className = 'hcard';
-    const main = document.createElement('button');
-    main.type = 'button';
-    main.className = 'hmain';
+    const card = mkEl('div', 'hcard');
+    const main = mkButton('hmain');
     main.setAttribute('aria-label', title + '. ' + sub);
-    const ic = document.createElement('span');
-    ic.className = 'hicon';
+    const ic = mkEl('span', 'hicon');
     ic.innerHTML = homeSvg(iconPath);
     if (cover) { ic.classList.add('cover'); ic.innerHTML = ''; const im = document.createElement('img'); im.src = cover; im.alt = ''; im.draggable = false; ic.appendChild(im); }
-    const tx = document.createElement('span');
-    tx.className = 'htext';
-    const b = document.createElement('b');
-    b.textContent = title;
-    const sb = document.createElement('span');
-    sb.className = 'hsub';
-    sb.textContent = sub;
+    const tx = mkEl('span', 'htext');
+    const b = mkEl('b', '', title);
+    const sb = mkEl('span', 'hsub', sub);
     tx.append(b, sb);
     main.append(ic, tx);
     if (!onPlay) main.insertAdjacentHTML('beforeend', homeSvg(HOME_ICON.chev, 'hchev'));
     main.addEventListener('click', onOpen);
     card.appendChild(main);
     if (onPlay && onRandom) {
-      const db = document.createElement('button');
-      db.type = 'button';
-      db.className = 'hdice';
+      const db = mkButton('hdice');
       db.setAttribute('aria-label', 'Play a random song from ' + title);
       db.innerHTML = diceSvg();
       db.addEventListener('click', (e) => { e.stopPropagation(); spinDice(db, 'home:' + title); onRandom(); });
@@ -3120,8 +3030,7 @@
     // the order is kept while you stay on Home, so pressing a card's buttons does not move it (it re-sorts next time you come back)
     if (!homeRecentSnap) homeRecentSnap = recentPls.slice(0, 3);
     const recent = homeRecentSnap.map((id) => playlists.find((x) => x.id === id)).filter(Boolean);
-    const jump = document.createElement('div');
-    jump.className = 'hlist';
+    const jump = mkEl('div', 'hlist');
     if (recent.length) {
       recent.forEach((lp, i) => {
         const n = validIds(lp).length;
@@ -3136,23 +3045,19 @@
       emptyCard.classList.add('hempty'); // keep its hint visible
       jump.appendChild(emptyCard);
     }
-    const brand = document.createElement('div');
-    brand.className = 'homebrand';
+    const brand = mkEl('div', 'homebrand');
     brand.innerHTML = '<b>' + [...brandWord()].map((ch, i) => '<i style="--i:' + i + '">' + ch + '</i>').join('') + '</b><span class="homever"></span><div class="hbfx" aria-hidden="true"></div>';
     brand.querySelector('.homever').textContent = versionOf(appVersion);
     brand.setAttribute('role', 'button');
     brand.setAttribute('aria-label', brandWord() + ' ' + versionOf(appVersion));
     if (apr) brand.classList.add('aprgone'); // the physics title is already out roaming: keep the spot empty
     brand.addEventListener('click', () => { try { titleTap(brand); } catch { /* ignore */ } });
-    const row = document.createElement('div');
-    row.className = 'hrow';
+    const row = mkEl('div', 'hrow');
     row.append(
       mkHomeCard(HOME_ICON.songs, 'Songs', songs.length ? plural(songs.length, 'song') : 'No songs yet', () => { tab = 'songs'; openArtist = null; render(); }),
       mkHomeCard(HOME_ICON.artists, 'Artists', nArtists ? plural(nArtists, 'artist') : 'No artists yet', () => { tab = 'artists'; openArtist = null; render(); })
     );
-    const sb = document.createElement('button');
-    sb.type = 'button';
-    sb.className = 'homesync' + (syncSess ? ' busy' : '');
+    const sb = mkButton('homesync' + (syncSess ? ' busy' : ''));
     sb.setAttribute('aria-label', 'Sync now with your other device');
     sb.innerHTML = homeSvg(HOME_ICON.sync) + '<span>' + (syncSess ? (syncSess.open ? 'Syncing\u2026' : 'Searching\u2026') : 'Sync') + '</span>';
     // on a desktop (mouse and trackpad) this runs the PC variant: start the relay on this PC, then sync
@@ -3160,24 +3065,19 @@
       const desktop = window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches;
       if (desktop && !syncSess && !ioBusy && !normBusy) startRelayHere(); else syncNow();
     });
-    const ub = document.createElement('button');
-    ub.type = 'button';
-    ub.className = 'homesync homeupd' + (updChecking ? ' checking' : '');
+    const ub = mkButton('homesync homeupd' + (updChecking ? ' checking' : ''));
     ub.setAttribute('aria-label', 'Check for updates');
     ub.innerHTML = homeSvg(HOME_ICON.update) + '<span>Check for updates</span>';
     ub.addEventListener('click', () => { checkForUpdates(); });
-    const btns = document.createElement('div');
-    btns.className = 'homebtns';
+    const btns = mkEl('div', 'homebtns');
     btns.append(sb, ub);
     box.append(brand, jump, row, btns);
   }
 
   // the pinned row at the top of Songs and Artists: a back button on the left and the title in the middle
   function pinTitleRow(backText, backLabel, backFn, titleText) {
-    const row = document.createElement('div');
-    row.className = 'plnamerow';
-    const h = document.createElement('h2');
-    h.textContent = titleText;
+    const row = mkEl('div', 'plnamerow');
+    const h = mkEl('h2', '', titleText);
     const back = mkBtn('back', backText, backLabel, backFn);
     row.append(back, h, document.createElement('span'));
     return row;
@@ -3218,9 +3118,7 @@
         const open = () => { openArtist = g.key; render(); };
         const row = mkRow({ title: g.name, meta: plural(g.ids.length, 'song'), current: curKeys.includes(g.key), onPick: open });
         row.classList.add('aritem');
-        const av = document.createElement('div');
-        av.className = 'art';
-        av.textContent = (Array.from(g.name.trim())[0] || '?').toUpperCase();
+        const av = mkEl('div', 'art', (Array.from(g.name.trim())[0] || '?').toUpperCase());
         av.addEventListener('click', open);
         row.insertBefore(av, row.querySelector('.pick'));
         row.insertAdjacentHTML('beforeend', homeSvg(HOME_ICON.chev, 'chev'));
@@ -3233,8 +3131,7 @@
     const shownIds = ids.filter((id) => matchesQuery(songSearchText(songById(id))));
     count.textContent = (filtering() ? shownIds.length + ' of ' : '') + plural(ids.length, 'song');
     pin.appendChild(pinTitleRow('\u2039 Artists', 'Back to artists', () => { openArtist = null; render(); }, g.name));
-    const acts = document.createElement('div');
-    acts.className = 'sortrow';
+    const acts = mkEl('div', 'sortrow');
     acts.append(
       mkBtn('pill primary', '\u25b6 Play all', 'Play all songs by ' + g.name, () => {
         if (!shownIds.length) return;
@@ -3254,25 +3151,20 @@
 
   function mkPlaylistRow(pl, id, queueIds, num, numCh) {
     const s = songById(id);
-    const li = document.createElement('li');
-    li.className = 'plrow' + (id === curId ? ' current' : '');
+    const li = mkEl('li', 'plrow' + (id === curId ? ' current' : ''));
     li.dataset.sid = String(id);
     const bg = document.createElement('div');
     bg.className = 'swipe-bg';
     bg.textContent = 'Remove';
     const slide = document.createElement('div');
     slide.className = 'slide';
-    const handle = document.createElement('button');
-    handle.type = 'button';
+    const handle = mkButton();
     handle.className = 'handle';
     handle.setAttribute('aria-label', 'Drag to reorder');
     handle.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 7h16v2H4V7zm0 4h16v2H4v-2zm0 4h16v2H4v-2z"/></svg>';
-    const pick = document.createElement('button');
-    pick.type = 'button';
+    const pick = mkButton();
     pick.className = 'pick';
-    const t = document.createElement('span');
-    t.className = 'title';
-    t.textContent = songTitle(s);
+    const t = mkEl('span', 'title', songTitle(s));
     pick.appendChild(t);
     const metaText = [songArtist(s), sortMeta(pl, id)].filter(Boolean).join(' \u00b7 ');
     if (metaText) { const m = document.createElement('span'); m.className = 'meta'; m.textContent = metaText; pick.appendChild(m); }
@@ -3558,17 +3450,10 @@
   function openSongMenu(songId) {
     const s = songById(songId);
     if (!s) return;
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = songTitle(s);
-    panel.appendChild(h);
+    const panel = sheetStart(songTitle(s));
     const opt = (text, fn, danger) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'opt';
-      const label = document.createElement('span');
-      label.textContent = text;
+      const b = mkButton('opt');
+      const label = mkEl('span', '', text);
       if (danger) label.style.color = '#ff7a9c';
       b.appendChild(label);
       b.addEventListener('click', () => { closeSheet(); fn(); });
@@ -3606,18 +3491,11 @@
     if (!s) return;
     const inPl = playlists.filter((p) => p.songIds.includes(songId));
     if (!inPl.length) { toast('Not in any playlist'); return; }
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = (mode === 'jump' ? 'Jump to "' : 'Remove "') + songTitle(s) + (mode === 'jump' ? '" in\u2026' : '" from\u2026');
-    panel.appendChild(h);
+    const panel = sheetStart((mode === 'jump' ? 'Jump to "' : 'Remove "') + songTitle(s) + (mode === 'jump' ? '" in\u2026' : '" from\u2026'));
     for (const pl of inPl) {
       const ids = plIds(pl);
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'opt';
-      const label = document.createElement('span');
-      label.textContent = pl.name;
+      const b = mkButton('opt');
+      const label = mkEl('span', '', pl.name);
       const sub = document.createElement('span');
       sub.className = 'sub';
       sub.textContent = 'Position ' + (ids.indexOf(songId) + 1) + ' of ' + ids.length;
@@ -3739,11 +3617,7 @@
   function openSongStatsMenu(songId) {
     const s = songById(songId);
     if (!s) return;
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Song Stats';
-    panel.appendChild(h);
+    const panel = sheetStart('Song Stats');
     sheetOpt(panel, 'Stats', () => { closeSheet(); afterSheet(() => openSongStats(songId)); });
     sheetOpt(panel, 'Reset stats', () => { closeSheet(); afterSheet(() => resetStats([songId])); }, true);
     sheetOpt(panel, 'Back', () => { closeSheet(); afterSheet(() => openSongMenu(songId)); });
@@ -3950,14 +3824,9 @@
   }
 
   function openCoverMenu(pl) {
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Cover for "' + pl.name + '"';
-    panel.appendChild(h);
+    const panel = sheetStart('Cover for "' + pl.name + '"');
     if (covers.has(pl.id)) {
-      const img = document.createElement('img');
-      img.className = 'cover-preview';
+      const img = mkEl('img', 'cover-preview');
       img.alt = '';
       img.src = covers.get(pl.id);
       panel.appendChild(img);
@@ -3973,33 +3842,18 @@
   }
 
   function openPlaylistMenu(pl) {
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = pl.name;
-    panel.appendChild(h);
+    const panel = sheetStart(pl.name);
     sheetOpt(panel, 'Play', () => { closeSheet(); playPlaylist(pl); });
     sheetOpt(panel, 'Stats', () => { closeSheet(); afterSheet(() => openPlaylistStats(pl)); });
     sheetOpt(panel, 'Add all songs to another playlist\u2026', () => { closeSheet(); afterSheet(() => openCopyAllSheet(pl)); });
     sheetOpt(panel, 'Rename', () => { closeSheet(); renamePlaylist(pl); });
     sheetOpt(panel, 'Cover image\u2026', () => { closeSheet(); openCoverMenu(pl); });
-    if (pl.youtube) {
-      const ob = sheetOpt(panel, 'Open on YouTube', () => { closeSheet(); window.open(pl.youtube.url, '_blank', 'noopener'); });
-      ob.prepend(mkYtIcon(''));
-      sheetOpt(panel, 'Full refresh from YouTube', () => { closeSheet(); syncYoutube(pl, { full: true }); });
-      sheetOpt(panel, 'Edit YouTube link\u2026', () => { closeSheet(); editYoutubeLink(pl); });
-      const nIgn = (pl.youtube.ignored || []).length;
-      if (nIgn) sheetOpt(panel, 'Ignored videos (' + nIgn + ')\u2026', () => { closeSheet(); afterSheet(() => openIgnoredSheet(pl)); });
-      sheetOpt(panel, 'Unlink from YouTube', () => { closeSheet(); unlinkYoutube(pl); });
-    }
-    if (pl.spotify) {
-      const sob = sheetOpt(panel, 'Open on Spotify', () => { closeSheet(); window.open(pl.spotify.url, '_blank', 'noopener'); });
-      sob.prepend(mkSpIcon(''));
-      sheetOpt(panel, 'Refresh songs from Spotify', () => { closeSheet(); syncSpotifySongs(pl); });
-      sheetOpt(panel, 'Refresh cover from Spotify', () => { closeSheet(); refreshSpotify(pl); });
-      const nSpIgn = (pl.spotify.ignored || []).length;
-      if (nSpIgn) sheetOpt(panel, 'Ignored songs (' + nSpIgn + ')\u2026', () => { closeSheet(); afterSheet(() => openSpIgnoredSheet(pl)); });
-      sheetOpt(panel, 'Unlink from Spotify', () => { closeSheet(); unlinkSpotify(pl); });
+    for (const svc of linkedServices(pl)) {
+      sheetSvcOpt(panel, svc, 'Open on ' + svc.name, () => window.open(pl[svc.key].url, '_blank', 'noopener'));
+      for (const [text, fn] of svc.menu(pl)) sheetOpt(panel, text, () => { closeSheet(); fn(); });
+      const n = (pl[svc.key].ignored || []).length;
+      if (n) sheetOpt(panel, 'Ignored ' + svc.noun + 's (' + n + ')\u2026', () => { closeSheet(); afterSheet(() => openIgnoredSheet(pl, svc)); });
+      sheetOpt(panel, 'Unlink from ' + svc.name, () => { closeSheet(); unlinkPlaylist(pl, svc); });
     }
     if (!pl.youtube || !pl.spotify) sheetOpt(panel, 'Link\u2026', () => { closeSheet(); afterSheet(() => openLinkMenu(pl)); });
     sheetOpt(panel, 'Delete playlist', () => { closeSheet(); deletePlaylist(pl); }, true);
@@ -4010,26 +3864,17 @@
   // copy every song of one playlist into another (songs it already has are skipped)
   function openCopyAllSheet(src) {
     if (!plIds(src).length) { toast('This playlist is empty'); return; }
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Add all songs from "' + src.name + '" to\u2026';
-    panel.appendChild(h);
+    const panel = sheetStart('Add all songs from "' + src.name + '" to\u2026');
     const go = (dest) => { closeSheet(); copyAllToPlaylist(src, dest); };
     for (const pl of playlists) {
       if (pl.id === src.id) continue;
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'opt';
-      const label = document.createElement('span');
-      label.textContent = pl.name;
+      const b = mkButton('opt');
+      const label = mkEl('span', '', pl.name);
       b.appendChild(label);
       b.addEventListener('click', () => go(pl));
       panel.appendChild(b);
     }
-    const nb = document.createElement('button');
-    nb.type = 'button';
-    nb.className = 'opt';
+    const nb = mkButton('opt');
     nb.innerHTML = '<span style="color:var(--accent);font-weight:600">+ New playlist</span>';
     nb.addEventListener('click', async () => {
       const pl = await newPlaylist();
@@ -4326,11 +4171,8 @@
   }
 
   function sheetOpt(panel, text, fn, danger) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'opt';
-    const label = document.createElement('span');
-    label.textContent = text;
+    const b = mkButton('opt');
+    const label = mkEl('span', '', text);
     if (danger) label.style.color = '#ff7a9c';
     b.appendChild(label);
     b.addEventListener('click', fn);
@@ -4338,8 +4180,7 @@
     return b;
   }
   function sheetCancel(panel, text) {
-    const done = document.createElement('button');
-    done.type = 'button';
+    const done = mkButton();
     done.className = 'pill done';
     done.textContent = text || 'Cancel';
     done.addEventListener('click', closeSheet);
@@ -4384,11 +4225,7 @@
 
   // ---------- Fix submenu ----------
   function openFixMenu() {
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Fix';
-    panel.appendChild(h);
+    const panel = sheetStart('Fix');
     sheetOpt(panel, 'Normalize audio of all songs', () => { closeSheet(); normalizeAllSongs(); });
     sheetOpt(panel, 'Re-normalize all songs (and sync)', () => { closeSheet(); normalizeAllSongs(true); });
     sheetOpt(panel, 'Measure length of unlistened songs', () => { closeSheet(); measureUnlistened(); });
@@ -4414,11 +4251,7 @@
       ...Object.entries(t.songs).map(([k, ts]) => ({ kind: 's', k, ts, label: nameOf(k), kept: have.has(k) })),
       ...Object.entries(t.pls).map(([u, o]) => ({ kind: 'p', k: u, ts: (o && o.t) || 0, label: 'Playlist: ' + ((o && o.name) || ''), kept: false }))
     ].sort((a, b) => b.ts - a.ts);
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Sync delete records';
-    panel.appendChild(h);
+    const panel = sheetStart('Sync delete records');
     const kept = all.filter((e) => e.kept);
     syncNote(panel, all.length
       ? plural(all.length, 'delete record') + ' on this device' + (kept.length ? ', ' + kept.length + ' of them for songs you still have (those are wrong).' : '.') + '\nSync tells the other device to delete these songs. Forgetting a record never deletes anything from your library.'
@@ -4474,22 +4307,12 @@
     const groups = findDuplicateGroups();
     if (!groups.length) { toast('No duplicate songs found'); return; }
     const total = groups.reduce((n, g) => n + g.drop.length, 0);
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Duplicate songs';
-    panel.appendChild(h);
-    const note = document.createElement('p');
-    note.className = 'sheet-note';
-    note.textContent = 'Found ' + plural(total, 'duplicate') + ' in ' + plural(groups.length, 'song') + ' (same title and artist). One copy of each is kept: the one playing now, otherwise the most played, then the biggest file. Playlists that had a removed copy get the kept one instead.';
-    panel.appendChild(note);
+    const panel = sheetStart('Duplicate songs');
+    sheetNote(panel, 'Found ' + plural(total, 'duplicate') + ' in ' + plural(groups.length, 'song') + ' (same title and artist). One copy of each is kept: the one playing now, otherwise the most played, then the biggest file. Playlists that had a removed copy get the kept one instead.');
     groups.slice(0, 40).forEach((g) => {
-      const row = document.createElement('div');
-      row.className = 'opt';
+      const row = mkEl('div', 'opt');
       row.style.cursor = 'default';
-      const wrap = document.createElement('span');
-      wrap.className = 'lbl';
-      wrap.textContent = songTitle(g.keep);
+      const wrap = mkEl('span', 'lbl', songTitle(g.keep));
       const sub = document.createElement('span');
       sub.className = 'sub';
       sub.textContent = [songArtist(g.keep), (g.drop.length === 1 ? '1 copy' : g.drop.length + ' copies') + ' to remove'].filter(Boolean).join(' \u00b7 ');
@@ -4498,10 +4321,7 @@
       panel.appendChild(row);
     });
     if (groups.length > 40) {
-      const more = document.createElement('p');
-      more.className = 'sheet-note';
-      more.textContent = '...and ' + (groups.length - 40) + ' more';
-      panel.appendChild(more);
+      sheetNote(panel, '...and ' + (groups.length - 40) + ' more');
     }
     sheetOpt(panel, 'Remove ' + plural(total, 'duplicate'), () => { closeSheet(); removeDuplicates(groups); }, true);
     sheetCancel(panel, 'Cancel');
@@ -4528,12 +4348,7 @@
       queue = queue.filter((id) => !set.has(id));
       rebuildOrder();
       await tombSongs(ids.map(songById));
-      for (const id of ids) {
-        await dbRun('songs', 'readwrite', (st) => st.delete(id));
-        try { await dbRun('meta', 'readwrite', (st) => st.delete(id)); } catch { /* ignore */ }
-        try { await dbRun('stats', 'readwrite', (st) => st.delete(id)); } catch { /* ignore */ }
-        stats.delete(id);
-      }
+      await deleteSongRecords(ids);
       for (const pl of playlists) {
         const touchesSongs = pl.songIds.some((x) => set.has(x));
         const vids = pl.youtube && Array.isArray(pl.youtube.videos) ? pl.youtube.videos : [];
@@ -4565,19 +4380,13 @@
   }
 
   function openMainMenu() {
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Library';
-    panel.appendChild(h);
+    const panel = sheetStart('Library');
     sheetOpt(panel, 'Wrapped: your last year', () => { closeSheet(); afterSheet(openWrapped); });
     sheetOpt(panel, sleep ? 'Sleep timer (on)\u2026' : 'Sleep timer\u2026', () => { closeSheet(); afterSheet(openSleepMenu); });
     sheetOpt(panel, 'Fix\u2026', () => { closeSheet(); afterSheet(openFixMenu); });
     sheetOpt(panel, 'File Management\u2026', () => { closeSheet(); afterSheet(openFileMenu); });
     const tb = sheetOpt(panel, 'Theme', () => openThemeMenu());
-    const tsub = document.createElement('span');
-    tsub.className = 'sub';
-    tsub.textContent = themeLabel();
+    const tsub = mkEl('span', 'sub', themeLabel());
     tb.firstChild.appendChild(tsub);
     sheetOpt(panel, 'Settings\u2026', () => { closeSheet(); afterSheet(openSettingsMenu); });
     sheetCancel(panel, 'Cancel');
@@ -4585,11 +4394,7 @@
   }
 
   function openFileMenu() {
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'File Management';
-    panel.appendChild(h);
+    const panel = sheetStart('File Management');
     sheetOpt(panel, 'Export library & playlists', () => { closeSheet(); exportLibrary(); });
     sheetOpt(panel, 'Import library & playlists', () => {
       closeSheet();
@@ -5096,14 +4901,9 @@
     toast('Profile picture removed');
   }
   function openPicMenu() {
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Profile picture';
-    panel.appendChild(h);
+    const panel = sheetStart('Profile picture');
     if (profilePic) {
-      const img = document.createElement('img');
-      img.className = 'cover-preview';
+      const img = mkEl('img', 'cover-preview');
       img.style.borderRadius = '50%';
       img.alt = '';
       img.src = profilePic;
@@ -5396,16 +5196,9 @@
   }
 
   function openSettingsMenu(redraw) {
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Settings';
-    panel.appendChild(h);
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'opt' + (skipSilence ? ' member' : '');
-    const label = document.createElement('span');
-    label.textContent = 'Skip Start/End Silence';
+    const panel = sheetStart('Settings');
+    const b = mkButton('opt' + (skipSilence ? ' member' : ''));
+    const label = mkEl('span', '', 'Skip Start/End Silence');
     const sub = document.createElement('span');
     sub.className = 'sub';
     sub.textContent = skipSilence ? 'On: silence at the start and end of songs is skipped' : 'Off: songs play from start to end';
@@ -5619,15 +5412,9 @@
   function showExportReady(file, info) {
     const panel = $('#sheetPanel');
     panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Backup ready';
-    const p = document.createElement('p');
-    p.className = 'sheet-note';
-    p.textContent = info + ' Choose where to save it, for example a flash drive in the Files app.';
-    const save = document.createElement('button');
-    save.type = 'button';
-    save.className = 'pill primary done';
-    save.textContent = 'Save backup\u2026';
+    const h = mkEl('h3', '', 'Backup ready');
+    const p = mkEl('p', 'sheet-note', info + ' Choose where to save it, for example a flash drive in the Files app.');
+    const save = mkButton('pill primary done', 'Save backup\u2026');
     save.addEventListener('click', () => { closeSheet(); saveBackup(file); });
     panel.append(h, p, save);
     sheetCancel(panel, 'Cancel');
@@ -5749,30 +5536,8 @@
         if (existing) {
           plId = existing.id;
           const fresh = ids.filter((id) => !existing.songIds.includes(id));
-          // an unlinked playlist picks up the link from the backup; a linked one takes the backup's
-          // video list when that list is newer than its own
-          const ytNewer = impYt && existing.youtube && existing.youtube.id === impYt.id && impYt.videos
-            && (!existing.youtube.videos || (impYt.synced || 0) > (existing.youtube.synced || 0));
-          if (impYt && (!existing.youtube || ytNewer)) {
-            existing.youtube = impYt;
-            if (!fresh.length) await savePlaylist(existing); // otherwise it is saved with the new songs below
-          }
-          if (impYt && existing.youtube && existing.youtube.id === impYt.id && (impYt.ignored || []).length) {
-            // videos ignored on either side stay ignored
-            const union = [...new Set([...(existing.youtube.ignored || []), ...impYt.ignored])];
-            if (union.length !== (existing.youtube.ignored || []).length) {
-              existing.youtube.ignored = union;
-              if (!fresh.length) await savePlaylist(existing);
-            }
-          }
-          if (impSp && (!existing.spotify || (existing.spotify.id === impSp.id && impSp.tracks && (impSp.synced || 0) > (existing.spotify.synced || 0)))) {
-            const oldSp = existing.spotify;
-            existing.spotify = impSp;
-            spKeepExtras(existing.spotify, oldSp); // songs ignored or linked on either side stay that way
-            if (!fresh.length) await savePlaylist(existing);
-          } else if (impSp && existing.spotify && spKeepExtras(existing.spotify, impSp)) {
-            if (!fresh.length) await savePlaylist(existing);
-          }
+          const ytChanged = mergeLinked(existing, YT, impYt), spChanged = mergeLinked(existing, SP, impSp);
+          if ((ytChanged || spChanged) && !fresh.length) await savePlaylist(existing); // otherwise it is saved with the new songs below
           if (fresh.length) {
             existing.songIds = [...existing.songIds, ...fresh];
             const am = addedMap(existing);
@@ -6828,20 +6593,8 @@
             const have = new Set(L.songIds || []), add = m.ids.filter((id) => !have.has(id));
             const am = addedMap(L);
             if (add.length) { L.songIds = [...(L.songIds || []), ...add]; const now = Date.now(); add.forEach((id, k) => { am[id] = m.at[id] || now + k; }); }
-            const spC = mapSp(R);
-            if (spC && (!L.spotify || (L.spotify.id === spC.id && spC.tracks && (spC.synced || 0) > (L.spotify.synced || 0)))) {
-              const oldSp = L.spotify;
-              L.spotify = spC;
-              spKeepExtras(L.spotify, oldSp);
-            } else if (spC && L.spotify) spKeepExtras(L.spotify, spC);
-            if (yt) {
-              if (!L.youtube) L.youtube = yt;
-              else if (L.youtube.id === yt.id) {
-                if (yt.videos && (!L.youtube.videos || (yt.synced || 0) > (L.youtube.synced || 0))) L.youtube = yt;
-                const un = [...new Set([...(L.youtube.ignored || []), ...(yt.ignored || [])])];
-                if (un.length) L.youtube.ignored = un;
-              }
-            }
+            mergeLinked(L, YT, yt);
+            mergeLinked(L, SP, mapSp(R));
             L.mod = Date.now();
             dirty.add(L);
             if (add.length) sum.playlists++;
@@ -7411,14 +7164,222 @@
   // A playlist can remember the YouTube playlist it came from: pl.youtube = { id, url }.
   // Only the link is kept (nothing is downloaded); it is shown with a YouTube icon and travels with backups.
   const YT_ICON = '<svg class="yt" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="4.5" width="22" height="15" rx="4.5" fill="#ff0033"/><path d="M10 8.6v6.8l5.8-3.4z" fill="#fff"/></svg>';
-  function mkYtIcon(label) {
-    const s = document.createElement('span');
-    s.className = 'ytbadge';
-    s.innerHTML = YT_ICON;
+  const SP_ICON = '<svg class="yt" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#1db954"/><path d="M5.9 9c4.1-1.2 8.7-.9 12.3 1.3M6.7 12.3c3.5-1 7.1-.7 10 1M7.5 15.4c2.8-.8 5.4-.5 7.7.8" fill="none" stroke="#000" stroke-width="1.7" stroke-linecap="round"/></svg>';
+
+  // ---------- linked services ----------
+  // YouTube and Spotify share all the linking code: each entry below only says what differs between them.
+  // pl[key] is the saved record. list = its array of items, noun = what an item is called.
+  const SERVICES = [
+    {
+      key: 'youtube', name: 'YouTube', icon: YT_ICON, list: 'videos', noun: 'video',
+      parse: (text) => parseYtPlaylist(text),
+      syncing: () => ytSyncing,
+      sync: (pl, o) => syncYoutube(pl, o),
+      missing: (pl) => ytMissing(pl),
+      matches: (v) => matchesQuery(v.title),
+      refreshLabel: 'Refresh from YouTube',
+      getting: 'Getting the videos from YouTube…', toGet: 'its videos',
+      unlinkNote: 'Its songs stay in the playlist, but it will no longer refresh from YouTube and the list of videos only on YouTube is removed.',
+      lookup: async (rec) => ({ name: await ytPlaylistTitle(rec) }),
+      attached: async () => '',
+      firstSync: (pl, isNew) => setTimeout(() => syncYoutube(pl, { quiet: true }), isNew ? 1200 : 800),
+      itemLabel: (v) => v.title,
+      itemSub: (v) => v.channel,
+      itemUrl: (pl, v) => 'https://www.youtube.com/watch?v=' + v.id + '&list=' + pl.youtube.id,
+      rankText: (v) => v.title,
+      ignore: (pl, v) => ignoreYtVideo(pl, v),
+      link: (pl, v, songId) => linkYtVideo(pl, v, songId),
+      download: (pl, items) => downloadYtVideos(pl, items),
+      menu: (pl) => [['Full refresh from YouTube', () => syncYoutube(pl, { full: true })], ['Edit YouTube link…', () => editYoutubeLink(pl)]]
+    },
+    {
+      key: 'spotify', name: 'Spotify', icon: SP_ICON, list: 'tracks', noun: 'song',
+      parse: (text) => parseSpPlaylist(text),
+      syncing: () => spSyncing,
+      sync: (pl) => syncSpotifySongs(pl),
+      missing: (pl) => spMissing(pl),
+      matches: (t) => matchesQuery(t.title + ' ' + t.artist),
+      refreshLabel: 'Refresh songs from Spotify',
+      getting: 'Getting the songs from Spotify…', toGet: 'its songs',
+      unlinkNote: 'The playlist and its cover stay.',
+      // name + cover; the embed page is the fallback for the name
+      lookup: async (rec, needName) => {
+        const info = await spLookup(rec);
+        if (!info.name && needName) { const emb = await fetchSpEmbed(rec.id); if (emb) info.name = emb.name || ''; }
+        if (info.name) rec.name = info.name;
+        return info;
+      },
+      // a playlist without a cover gets Spotify's; returns what to add to the toast
+      attached: async (pl, info, isNew) => {
+        const got = !covers.has(pl.id) && await setSpCover(pl, info.image);
+        if (isNew) return got || !info.image ? '' : ' (no cover image)';
+        return got ? ' and got its cover' : '';
+      },
+      firstSync: (pl) => setTimeout(() => syncSpotifySongs(pl), 600),
+      itemLabel: (t) => (t.artist ? t.artist + ' - ' : '') + t.title,
+      itemSub: (t) => t.artist,
+      itemUrl: (pl, t) => 'https://open.spotify.com/track/' + t.id,
+      rankText: (t) => (t.artist ? t.artist + ' ' : '') + t.title,
+      ignore: (pl, t) => ignoreSpTrack(pl, t),
+      link: (pl, t, songId) => linkSpTrack(pl, t, songId),
+      download: (pl, items) => downloadSpTracks(pl, items),
+      menu: (pl) => [['Refresh songs from Spotify', () => syncSpotifySongs(pl)], ['Refresh cover from Spotify', () => refreshSpotify(pl)]]
+    }
+  ];
+  const [YT, SP] = SERVICES;
+  const linkedServices = (pl) => SERVICES.filter((v) => pl[v.key]);
+  const livePl = (pl) => playlists.find((p) => p.id === pl.id) || pl; // the list may have reloaded meanwhile
+  const otherLinked = (svc, id, exceptPlId) => playlists.find((p) => p.id !== exceptPlId && p[svc.key] && p[svc.key].id === id);
+
+  function mkSvcIcon(svc, label) {
+    const s = mkEl('span', 'ytbadge');
+    s.innerHTML = svc.icon;
     s.setAttribute('role', 'img');
-    s.setAttribute('aria-label', label || 'Linked to a YouTube playlist');
+    s.setAttribute('aria-label', label || 'Linked to a ' + svc.name + ' playlist');
     return s;
   }
+  // the small badge on a linked playlist's cover in the playlist list
+  function mkCornerIcon(svc, left) {
+    const c = mkSvcIcon(svc);
+    c.classList.add('corner');
+    if (left) c.classList.add('left');
+    c.removeAttribute('role');
+    c.setAttribute('aria-hidden', 'true');
+    return c;
+  }
+  function sheetSvcOpt(panel, svc, text, fn) {
+    const b = sheetOpt(panel, text, () => { closeSheet(); fn(); });
+    b.prepend(mkSvcIcon(svc, ''));
+    return b;
+  }
+
+  async function newLinkedPlaylist(svc) {
+    const rec = svc.parse(prompt('Paste a link to a ' + svc.name + ' playlist'));
+    if (!rec) { toast('That does not look like a ' + svc.name + ' playlist link'); return null; }
+    const already = otherLinked(svc, rec.id);
+    if (already) { toast('Already linked to "' + already.name + '"'); return already; }
+    toast('Looking up the playlist...', { progress: true });
+    const info = await svc.lookup(rec, true);
+    // offline, private playlist, or the lookup was blocked: ask for the name instead
+    const name = info.name || (prompt('Could not get the name from ' + svc.name + '. Name this playlist:') || '').trim();
+    if (!name) return null;
+    if (svc === SP) rec.name = name;
+    const id = await dbRun('playlists', 'readwrite', (s) => s.add({ name, songIds: [], addedAt: {}, createdAt: Date.now(), [svc.key]: rec }));
+    await loadAll();
+    const pl = playlists.find((p) => p.id === id) || null;
+    const extra = pl ? await svc.attached(pl, info, true) : '';
+    await loadAll();
+    toast('Created "' + name + '"' + extra);
+    if (pl) svc.firstSync(livePl(pl), true); // then read what is in it
+    return pl && livePl(pl);
+  }
+  // turns a normal playlist into a linked one; the songs it already has stay
+  async function linkPlaylist(pl, svc) {
+    if (!pl || pl[svc.key]) return;
+    const raw = prompt('Paste a link to a ' + svc.name + ' playlist');
+    if (raw === null || !raw.trim()) return;
+    const rec = svc.parse(raw);
+    if (!rec) { toast('That does not look like a ' + svc.name + ' playlist link'); return; }
+    const other = otherLinked(svc, rec.id, pl.id);
+    if (other) { toast('Already linked to "' + other.name + '"'); return; }
+    if (svc === SP) toast('Looking up the playlist...', { progress: true });
+    const info = svc === SP ? await svc.lookup(rec) : {};
+    pl[svc.key] = rec;
+    await savePlaylist(pl);
+    const extra = await svc.attached(pl, info);
+    await loadAll();
+    render();
+    toast('Linked to ' + svc.name + extra);
+    svc.firstSync(livePl(pl));
+  }
+  // the playlist becomes a normal one again; every song in it stays
+  async function unlinkPlaylist(pl, svc) {
+    if (!pl || !pl[svc.key]) return;
+    if (!confirm('Unlink "' + pl.name + '" from ' + svc.name + '? ' + svc.unlinkNote)) return;
+    delete pl[svc.key];
+    await savePlaylist(pl);
+    await loadAll();
+    toast('Unlinked from ' + svc.name);
+    render();
+  }
+
+  // ----- linked records arriving from a backup or the other device -----
+  // brings the ignored items and hand-made links of record `src` into `dst` (same playlist); true when dst changed
+  function keepExtras(dst, src) {
+    if (!dst || !src || dst.id !== src.id) return false;
+    let changed = false;
+    const ig = new Set(dst.ignored || []);
+    const n0 = ig.size;
+    (src.ignored || []).forEach((id) => ig.add(id));
+    if (ig.size !== n0) { dst.ignored = [...ig]; changed = true; }
+    for (const [tid, sid] of Object.entries(src.links || {})) { // Spotify only
+      if (!dst.links) dst.links = {};
+      if (dst.links[tid] == null) { dst.links[tid] = sid; changed = true; }
+    }
+    return changed;
+  }
+  // An unlinked playlist picks up the incoming link; a linked one takes the incoming list when it is newer than its own.
+  // Whatever was ignored or linked on either side stays that way. True when pl changed.
+  function mergeLinked(pl, svc, inc) {
+    if (!inc) return false;
+    const cur = pl[svc.key];
+    if (!cur) { pl[svc.key] = inc; return true; }
+    if (cur.id === inc.id && inc[svc.list] && (!cur[svc.list] || (inc.synced || 0) > (cur.synced || 0))) {
+      pl[svc.key] = inc;
+      keepExtras(inc, cur);
+      return true;
+    }
+    return keepExtras(cur, inc);
+  }
+
+  // ----- shared pieces of a linked playlist's screen -----
+  function mkSvcRefreshBtn(pl, svc) {
+    const b = mkButton('sortbtn reshuf ytsync' + (svc.syncing().has(pl.id) ? ' busy' : ''));
+    b.setAttribute('aria-label', svc.refreshLabel);
+    b.innerHTML = svc.icon + '<svg class="spin" viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>';
+    b.addEventListener('click', () => svc.sync(pl));
+    return b;
+  }
+  function mkSvcDownloadAllBtn(pl, svc) {
+    const b = mkButton('sortbtn reshuf ytdl');
+    b.setAttribute('aria-label', 'Download all ' + svc.missing(pl).length + ' songs that are only on ' + svc.name);
+    b.innerHTML = DL_ICON;
+    b.addEventListener('click', () => svc.download(pl, svc.missing(pl)));
+    return b;
+  }
+  function mkIconBtn(cls, icon, label, fn) {
+    const b = mkBtn('act more ytopen' + cls, '', label, fn);
+    b.innerHTML = icon;
+    return b;
+  }
+  // an item that has no song in the library: tap opens it on its service. extra = more buttons, before Download.
+  function mkExtRow(pl, svc, item, { thumb, extra = [] } = {}) {
+    const li = mkEl('li', 'ytrow');
+    li.dataset.yt = item.id; // the row styles (compact rows, pinch) key on data-yt, for both services
+    const art = mkEl('div', 'art ytart');
+    if (thumb) {
+      const img = mkEl('img');
+      img.alt = '';
+      img.loading = 'lazy';
+      img.draggable = false;
+      img.src = thumb;
+      img.addEventListener('error', () => { art.innerHTML = svc.icon; });
+      art.appendChild(img);
+    } else art.innerHTML = svc.icon;
+    const pick = mkButton('pick');
+    const meta = mkEl('span', 'meta', (svc.itemSub(item) ? svc.itemSub(item) + ' · ' : '') + 'Not in your library');
+    pick.append(mkEl('span', 'title', item.title), meta);
+    const open = () => window.open(svc.itemUrl(pl, item), '_blank', 'noopener');
+    pick.addEventListener('click', open);
+    art.addEventListener('click', open);
+    li.append(art, pick,
+      mkIconBtn(' ytignore', BAN_ICON, 'Ignore ' + item.title + ' in this playlist', () => svc.ignore(pl, item)),
+      mkIconBtn(' ytlink', LINK_ICON, 'Link ' + item.title + ' to a song in your library', () => openLinkSheet(pl, svc, item)),
+      ...extra,
+      mkIconBtn('', DL_ICON, 'Download ' + item.title, () => svc.download(pl, [item])));
+    return li;
+  }
+
   // accepts any YouTube / YouTube Music link that carries a playlist (list=...), or a bare playlist ID
   function parseYtPlaylist(text) {
     const raw = String(text || '').trim();
@@ -7459,16 +7420,15 @@
     }
     return out;
   }
-  async function fetchJson(url, ms, sig) {
+  // fetch with a time limit (and an optional outer signal); read(response) runs inside the same limit
+  async function timedFetch(url, ms, read, { signal, ...opts } = {}) {
     const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), ms);
-    if (sig) { if (sig.aborted) ctl.abort(); else sig.addEventListener('abort', () => ctl.abort(), { once: true }); }
-    try {
-      const r = await fetch(url, { signal: ctl.signal });
-      if (!r.ok) return null;
-      return await r.json();
-    } catch { return null; } finally { clearTimeout(t); }
+    const stop = () => ctl.abort();
+    const t = setTimeout(stop, ms);
+    if (signal) { if (signal.aborted) stop(); else signal.addEventListener('abort', stop, { once: true }); }
+    try { return await read(await fetch(url, { ...opts, signal: ctl.signal })); } finally { clearTimeout(t); }
   }
+  const fetchJson = (url, ms, signal) => timedFetch(url, ms, (r) => (r.ok ? r.json() : null), { signal }).catch(() => null);
   // YouTube's oEmbed gives a playlist's title; noembed.com is a backup if YouTube refuses the request
   async function ytPlaylistTitle(yt) {
     const q = encodeURIComponent(yt.url);
@@ -7479,37 +7439,9 @@
     }
     return '';
   }
-  async function newYoutubePlaylist() {
-    const yt = parseYtPlaylist(prompt('Paste a link to a YouTube playlist'));
-    if (!yt) { toast('That does not look like a YouTube playlist link'); return null; }
-    const already = playlists.find((p) => p.youtube && p.youtube.id === yt.id);
-    if (already) { toast('Already linked to "' + already.name + '"'); return already; }
-    toast('Looking up the playlist...', { progress: true });
-    let name = await ytPlaylistTitle(yt);
-    if (!name) {
-      // offline, private playlist, or YouTube blocked the lookup: ask for the name instead
-      name = (prompt('Could not get the name from YouTube. Name this playlist:') || '').trim();
-      if (!name) return null;
-    }
-    const id = await dbRun('playlists', 'readwrite', (s) => s.add({ name, songIds: [], addedAt: {}, createdAt: Date.now(), youtube: yt }));
-    await loadAll();
-    toast('Created "' + name + '"');
-    const pl = playlists.find((p) => p.id === id) || null;
-    if (pl) setTimeout(() => syncYoutube(pl, { quiet: true }), 1200); // then fetch its videos
-    return pl;
-  }
   // ---------- Spotify-linked playlists ----------
   // pl.spotify = { id, url, name } : just the link, the playlist's name and its cover image (the songs are not read yet).
   // The cover is stored like any other playlist cover; the name is from Spotify's public oEmbed (no login or key needed).
-  const SP_ICON = '<svg class="yt" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#1db954"/><path d="M5.9 9c4.1-1.2 8.7-.9 12.3 1.3M6.7 12.3c3.5-1 7.1-.7 10 1M7.5 15.4c2.8-.8 5.4-.5 7.7.8" fill="none" stroke="#000" stroke-width="1.7" stroke-linecap="round"/></svg>';
-  function mkSpIcon(label) {
-    const s = document.createElement('span');
-    s.className = 'ytbadge';
-    s.innerHTML = SP_ICON;
-    s.setAttribute('role', 'img');
-    s.setAttribute('aria-label', label || 'Linked to a Spotify playlist');
-    return s;
-  }
   // accepts open.spotify.com/playlist/... links (with or without /intl-xx/ or ?si=...), spotify:playlist:... and a bare playlist ID
   function parseSpPlaylist(text) {
     const raw = String(text || '').trim();
@@ -7565,22 +7497,6 @@
     }
     return out;
   }
-  // brings the ignored songs and links of record `src` into `dst` (same Spotify playlist); true when dst changed
-  function spKeepExtras(dst, srcRec) {
-    if (!dst || !srcRec || dst.id !== srcRec.id) return false;
-    let changed = false;
-    const ig = new Set(dst.ignored || []);
-    const n0 = ig.size;
-    (srcRec.ignored || []).forEach((id) => ig.add(id));
-    if (ig.size !== n0) { dst.ignored = [...ig]; changed = true; }
-    if (srcRec.links) {
-      for (const [tid, sid] of Object.entries(srcRec.links)) {
-        if (!dst.links) dst.links = {};
-        if (dst.links[tid] == null) { dst.links[tid] = sid; changed = true; }
-      }
-    }
-    return changed;
-  }
   // name + cover image address of a public Spotify playlist; empty strings when it could not be read
   async function spLookup(sp) {
     const q = encodeURIComponent(sp.url);
@@ -7597,14 +7513,8 @@
   async function spImageBlob(url) {
     const tries = [url, 'https://images.weserv.nl/?fit=cover&w=512&h=512&url=' + encodeURIComponent(url.replace(/^https?:\/\//i, ''))];
     for (const u of tries) {
-      const ctl = new AbortController();
-      const t = setTimeout(() => ctl.abort(), 10000);
-      try {
-        const r = await fetch(u, { signal: ctl.signal });
-        if (!r.ok) continue;
-        const b = await r.blob();
-        if (b.type.startsWith('image/')) return b;
-      } catch { /* try the next one */ } finally { clearTimeout(t); }
+      const b = await timedFetch(u, 10000, (r) => (r.ok ? r.blob() : null)).catch(() => null);
+      if (b && b.type.startsWith('image/')) return b;
     }
     return null;
   }
@@ -7641,14 +7551,6 @@
     { n: 'corsproxy', f: (u) => 'https://corsproxy.io/?url=' + encodeURIComponent(u) },
     { n: 'codetabs', f: (u) => 'https://api.codetabs.com/v1/proxy/?quest=' + encodeURIComponent(u) }
   ];
-  async function fetchText(url, ms) {
-    const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), ms);
-    try {
-      const r = await fetch(url, { signal: ctl.signal });
-      return r.ok ? await r.text() : null;
-    } catch { return null; } finally { clearTimeout(t); }
-  }
   const spClean = (x) => String(x == null ? '' : x).replace(/\u00a0/g, ' ').trim();
   function spFindEntity(o, depth) {
     if (!o || typeof o !== 'object' || depth > 9) return null;
@@ -7751,31 +7653,28 @@
     }
     if (!bases.length) { whys.push('relay: not found'); return null; }
     for (const base of bases) {
-      const ctl = new AbortController();
-      const t = setTimeout(() => ctl.abort(), 120000); // a long playlist is read page by page
       try {
-        const r = await fetch(base.replace(/\/+$/, '') + '/spotify?id=' + encodeURIComponent(id), { signal: ctl.signal, cache: 'no-store' });
-        const txt = await r.text();
+        // 2 minutes: a long playlist is read page by page
+        const [status, txt] = await timedFetch(base.replace(/\/+$/, '') + '/spotify?id=' + encodeURIComponent(id), 120000, async (r) => [r.status, await r.text()], { cache: 'no-store' });
         let j = null;
         try { j = JSON.parse(txt); } catch { /* an older relay.js answers with plain text */ }
         if (!j) { whys.push('relay: old relay.js? replace it and restart it'); continue; }
         const c = Array.isArray(j.tracks) ? cleanSp({ id, tracks: j.tracks }) : null;
         if (c && c.tracks && c.tracks.length) return { name: String(j.name || '').trim(), tracks: c.tracks, image: typeof j.image === 'string' && /^https:\/\//i.test(j.image) ? j.image : '', full: !!j.full, why: String(j.why || '').slice(0, 200) };
-        whys.push('relay: ' + (j.error || ('HTTP ' + r.status)));
-      } catch (e) { whys.push('relay: ' + (e && e.name === 'AbortError' ? 'timed out' : 'could not connect')); } finally { clearTimeout(t); }
+        whys.push('relay: ' + (j.error || ('HTTP ' + status)));
+      } catch (e) { whys.push('relay: ' + (e && e.name === 'AbortError' ? 'timed out' : 'could not connect')); }
     }
     return null;
   }
   async function spTry(p, target) {
-    const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), 12000);
     try {
-      const r = await fetch(p.f(target), { signal: ctl.signal });
-      if (!r.ok) return { why: p.n + ': HTTP ' + r.status };
-      const h = await r.text();
-      const o = spParseEmbed(h);
-      return o ? { o } : { why: p.n + ': ' + spExplain(h) };
-    } catch (e) { return { why: p.n + ': ' + (e && e.name === 'AbortError' ? 'timed out' : 'blocked or offline') }; } finally { clearTimeout(t); }
+      return await timedFetch(p.f(target), 12000, async (r) => {
+        if (!r.ok) return { why: p.n + ': HTTP ' + r.status };
+        const h = await r.text();
+        const o = spParseEmbed(h);
+        return o ? { o } : { why: p.n + ': ' + spExplain(h) };
+      });
+    } catch (e) { return { why: p.n + ': ' + (e && e.name === 'AbortError' ? 'timed out' : 'blocked or offline') }; }
   }
   const spEmbedMem = new Map(); // playlist id -> { t, r }, so a lookup right after another one does not ask again
   async function fetchSpEmbed(id) {
@@ -7835,7 +7734,7 @@
     return list;
   }
   const spSyncing = new Set();
-  const spShowAll = new Set(); // playlists whose whole "Only on Spotify" list is shown (long lists show the first 200)
+  const showAll = new Set(); // "Only on ..." lists that were expanded in full
   // Reads the playlist's songs from Spotify, adds the ones already in the library to this playlist, and lists the rest
   // as "Only on Spotify". Songs are only added, never removed, so nothing you took out comes back as a library song.
   async function syncSpotifySongs(pl, { quiet = false } = {}) {
@@ -7879,120 +7778,15 @@
       render();
     }
   }
-  function mkSpRefreshBtn(pl) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'sortbtn reshuf ytsync' + (spSyncing.has(pl.id) ? ' busy' : '');
-    b.setAttribute('aria-label', 'Refresh songs from Spotify');
-    b.innerHTML = SP_ICON + '<svg class="spin" viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>';
-    b.addEventListener('click', () => syncSpotifySongs(pl));
-    return b;
-  }
   const SEARCH_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>';
-  // a Spotify song that is not in the library: tap opens it on Spotify, the button searches YouTube for it
-  function mkSpTrackRow(pl, t) {
-    const li = document.createElement('li');
-    li.className = 'ytrow';
-    li.dataset.sp = t.id;
-    const art = document.createElement('div');
-    art.className = 'art ytart';
-    art.innerHTML = SP_ICON;
-    const pick = document.createElement('button');
-    pick.type = 'button';
-    pick.className = 'pick';
-    const ti = document.createElement('span');
-    ti.className = 'title';
-    ti.textContent = t.title;
-    const m = document.createElement('span');
-    m.className = 'meta';
-    m.textContent = (t.artist ? t.artist + ' · ' : '') + 'Not in your library';
-    pick.append(ti, m);
-    const open = () => window.open('https://open.spotify.com/track/' + t.id, '_blank', 'noopener');
-    pick.addEventListener('click', open);
-    art.addEventListener('click', open);
-    const ib = mkBtn('act more ytopen ytignore', '', 'Ignore ' + t.title + ' in this playlist', () => ignoreSpTrack(pl, t));
-    ib.innerHTML = BAN_ICON;
-    const lb = mkBtn('act more ytopen ytlink', '', 'Link ' + t.title + ' to a song in your library', () => openSpLinkSheet(pl, t));
-    lb.innerHTML = LINK_ICON;
-    const sb = mkBtn('act more ytopen', '', 'Search YouTube for ' + t.title, () => window.open('https://www.youtube.com/results?search_query=' + encodeURIComponent((t.artist + ' ' + t.title).trim()), '_blank', 'noopener'));
-    sb.innerHTML = SEARCH_ICON;
-    const db = mkBtn('act more ytopen', '', 'Download ' + t.title, () => downloadSpTracks(pl, [t]));
-    db.innerHTML = DL_ICON;
-    li.append(art, pick, ib, lb, sb, db);
-    return li;
-  }
-  async function newSpotifyPlaylist() {
-    const sp = parseSpPlaylist(prompt('Paste a link to a Spotify playlist'));
-    if (!sp) { toast('That does not look like a Spotify playlist link'); return null; }
-    const already = playlists.find((p) => p.spotify && p.spotify.id === sp.id);
-    if (already) { toast('Already linked to "' + already.name + '"'); return already; }
-    toast('Looking up the playlist...', { progress: true });
-    const info = await spLookup(sp);
-    let name = info.name;
-    if (!name) { const emb = await fetchSpEmbed(sp.id); if (emb && emb.name) name = emb.name; }
-    if (!name) {
-      // offline, private playlist, or the lookup was blocked: ask for the name instead
-      name = (prompt('Could not get the name from Spotify. Name this playlist:') || '').trim();
-      if (!name) return null;
-    }
-    sp.name = name;
-    const id = await dbRun('playlists', 'readwrite', (s) => s.add({ name, songIds: [], addedAt: {}, createdAt: Date.now(), spotify: sp }));
-    await loadAll();
-    const pl = playlists.find((p) => p.id === id) || null;
-    let gotCover = false;
-    if (pl) gotCover = await setSpCover(pl, info.image);
-    await loadAll();
-    toast('Created "' + name + '"' + (gotCover || !info.image ? '' : ' (no cover image)'));
-    if (pl) setTimeout(() => syncSpotifySongs(playlists.find((p) => p.id === id) || pl), 600); // then read its songs
-    return playlists.find((p) => p.id === id) || pl;
-  }
-  // turns a normal playlist into one linked to Spotify; its songs stay, and it gets Spotify's cover if it has none
-  async function linkToSpotify(pl) {
-    if (!pl || pl.spotify) return;
-    const raw = prompt('Paste a link to a Spotify playlist');
-    if (raw === null || !raw.trim()) return;
-    const sp = parseSpPlaylist(raw);
-    if (!sp) { toast('That does not look like a Spotify playlist link'); return; }
-    const other = playlists.find((p) => p.id !== pl.id && p.spotify && p.spotify.id === sp.id);
-    if (other) { toast('Already linked to "' + other.name + '"'); return; }
-    toast('Looking up the playlist...', { progress: true });
-    const info = await spLookup(sp);
-    if (info.name) sp.name = info.name;
-    pl.spotify = sp;
-    await savePlaylist(pl);
-    let gotCover = false;
-    if (!covers.has(pl.id)) gotCover = await setSpCover(pl, info.image);
-    await loadAll();
-    render();
-    toast('Linked to Spotify' + (gotCover ? ' and got its cover' : ''));
-    setTimeout(() => syncSpotifySongs(playlists.find((p) => p.id === pl.id) || pl), 600); // then read its songs
-  }
-  async function unlinkSpotify(pl) {
-    if (!pl || !pl.spotify) return;
-    if (!confirm('Unlink "' + pl.name + '" from Spotify? The playlist and its cover stay.')) return;
-    delete pl.spotify;
-    await savePlaylist(pl);
-    await loadAll();
-    toast('Unlinked from Spotify');
-    render();
-  }
+  // a Spotify song that is not in the library also gets a "search YouTube" button
+  const mkSpTrackRow = (pl, t) => mkExtRow(pl, SP, t, { extra: [mkIconBtn('', SEARCH_ICON, 'Search YouTube for ' + t.title, () => window.open('https://www.youtube.com/results?search_query=' + encodeURIComponent((t.artist + ' ' + t.title).trim()), '_blank', 'noopener'))] });
   function openNewPlaylistMenu() {
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'New playlist';
-    panel.appendChild(h);
-    const go = (pl) => { if (pl) { openPl = pl.id; render(); } };
+    const panel = sheetStart('New playlist');
     sheetOpt(panel, 'Empty playlist', () => { closeSheet(); newPlaylist(); });
-    const yb = sheetOpt(panel, 'From a YouTube playlist link…', () => { closeSheet(); newYoutubePlaylist().then(go); });
-    if (yb) yb.prepend(mkYtIcon(''));
-    const sb = sheetOpt(panel, 'From a Spotify playlist link…', () => { closeSheet(); newSpotifyPlaylist().then(go); });
-    if (sb) sb.prepend(mkSpIcon(''));
+    for (const svc of SERVICES) sheetSvcOpt(panel, svc, 'From a ' + svc.name + ' playlist link…', () => newLinkedPlaylist(svc).then((pl) => { if (pl) { openPl = pl.id; render(); } }));
     sheetCancel(panel, 'Cancel');
     showSheet();
-  }
-  async function copyText(text) {
-    try { await navigator.clipboard.writeText(text); toast('Link copied'); } catch { prompt('Copy this link:', text); }
   }
 
   // ----- reading a YouTube playlist (name + videos) -----
@@ -8554,11 +8348,7 @@
   // Everything is sent in ONE oxytdl:// link, so the program opens once and gets the whole list. There is no batching,
   // no queue and no cap in the app.
   async function downloadYtVideos(pl, videos) {
-    let list = [];
-    const seen = new Set();
-    for (const v of videos || []) {
-      if (v && typeof v.id === 'string' && /^[A-Za-z0-9_-]{11}$/.test(v.id) && !seen.has(v.id)) { seen.add(v.id); list.push(v); }
-    }
+    let list = uniqueById(videos, /^[A-Za-z0-9_-]{11}$/);
     if (!list.length) { toast('Nothing to download'); return; }
     // songs that are already in the library are linked instead of being downloaded again
     const known = await ytSplitKnown(pl, list);
@@ -8567,20 +8357,31 @@
     if (known.flagged.length) note.push(plural(known.flagged.length, 'video') + ' match a song another video already has, not downloaded (resolve them by hand)');
     list = known.todo;
     if (!list.length) { toast(note.join('. ')); return; }
-    if (!/Windows/i.test(navigator.userAgent)) { toast('Downloading only works on the Windows PC that has the downloader'); return; }
+    if (!onWindows()) return;
+    await sendToDownloader(pl, list.map((v) => ({ id: v.id, title: v.title || '', channel: v.channel || '' })), ['ids=' + list.map((v) => v.id).join(',')], note);
+  }
+  const onWindows = () => /Windows/i.test(navigator.userAgent) || (toast('Downloading only works on the Windows PC that has the downloader'), false);
+  // keeps only items with a valid id, each once
+  const uniqueById = (items, re) => [...new Map((items || []).filter((x) => x && typeof x.id === 'string' && re.test(x.id)).map((x) => [x.id, x])).values()];
+  // Shared by both services. entries = what to remember until the files arrive; queries = one oxytdl:// link each; note = extra toast text.
+  async function sendToDownloader(pl, entries, queries, note = []) {
     // first time only: connect the folder the downloader saves into. Picking it uses up the tap, so start again after.
     if (window.showDirectoryPicker && !(await inboxGet())) { await inboxPick(); return; }
-    // remember which playlist each video was asked for, so its song lands there once it arrives
-    const pend = pendingRead().filter((p) => !seen.has(p.id));
-    list.forEach((v) => pend.push({ id: v.id, title: v.title || '', channel: v.channel || '', pl: pl ? pl.id : null, t: Date.now() }));
+    // remember which playlist each item was asked for, so its song lands there once it arrives
+    const keys = new Set(entries.map((e) => e.id));
+    const pend = pendingRead().filter((p) => !keys.has(p.id));
+    entries.forEach((e) => pend.push({ ...e, pl: pl ? pl.id : null, t: Date.now() }));
     pendingWrite(pend);
-    const a = document.createElement('a');
-    a.href = 'oxytdl://download?mp3=1&ids=' + list.map((v) => v.id).join(',');
-    a.style.display = 'none';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    toast('Sent ' + plural(list.length, 'song') + ' to the downloader' + (note.length ? '. ' + note.join('. ') : ''));
+    for (let i = 0; i < queries.length; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 1500));
+      const a = mkEl('a');
+      a.href = 'oxytdl://download?mp3=1&' + queries[i];
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+    toast('Sent ' + plural(entries.length, 'song') + ' to the downloader' + (note.length ? '. ' + note.join('. ') : ''));
     inboxPollUntil = Date.now() + 20 * 60 * 1000;
     inboxReconnect().then(() => inboxKick());
   }
@@ -8590,31 +8391,12 @@
   // apart) so no single link gets too long for Windows to pass on. The files come back through the same OXLSP-Inbox folder; each
   // is matched to its song by title + artist (the same way as YouTube downloads) and lands in the playlist it was asked from.
   async function downloadSpTracks(pl, tracks) {
-    const list = [], seen = new Set();
-    for (const t of tracks || []) {
-      if (t && typeof t.id === 'string' && /^[A-Za-z0-9]{10,40}$/.test(t.id) && !seen.has(t.id)) { seen.add(t.id); list.push(t); }
-    }
+    const list = uniqueById(tracks, /^[A-Za-z0-9]{10,40}$/);
     if (!list.length) { toast('Nothing to download'); return; }
-    if (!/Windows/i.test(navigator.userAgent)) { toast('Downloading only works on the Windows PC that has the downloader'); return; }
-    if (window.showDirectoryPicker && !(await inboxGet())) { await inboxPick(); return; }
-    // remember which playlist each song was asked for, so it lands there once it arrives (the title and artist are what it is matched by)
-    const keys = new Set(list.map((t) => 'sp:' + t.id));
-    const pend = pendingRead().filter((p) => !keys.has(p.id));
-    list.forEach((t) => pend.push({ id: 'sp:' + t.id, title: t.title || '', channel: t.artist || '', pl: pl ? pl.id : null, t: Date.now() }));
-    pendingWrite(pend);
-    const CHUNK = 150;
-    for (let i = 0; i < list.length; i += CHUNK) {
-      const a = document.createElement('a');
-      a.href = 'oxytdl://download?mp3=1&urls=' + list.slice(i, i + CHUNK).map((t) => 'https://open.spotify.com/track/' + t.id).join(',');
-      a.style.display = 'none';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      if (i + CHUNK < list.length) await new Promise((r) => setTimeout(r, 1500));
-    }
-    toast('Sent ' + plural(list.length, 'song') + ' to the downloader');
-    inboxPollUntil = Date.now() + 20 * 60 * 1000;
-    inboxReconnect().then(() => inboxKick());
+    if (!onWindows()) return;
+    const queries = [];
+    for (let i = 0; i < list.length; i += 150) queries.push('urls=' + list.slice(i, i + 150).map((t) => SP.itemUrl(pl, t)).join(','));
+    await sendToDownloader(pl, list.map((t) => ({ id: 'sp:' + t.id, title: t.title || '', channel: t.artist || '' })), queries);
   }
 
   // ----- automatic import of the downloaded songs -----
@@ -8762,83 +8544,21 @@
       try { const dir = await inboxGet(); if (dir && (await dir.requestPermission(RW)) === 'granted') inboxScan(); } catch { /* ignore */ }
     }, true);
   }
-  function mkYtDownloadAllBtn(pl) {
-    const n = ytMissing(pl).length;
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'sortbtn reshuf ytdl';
-    b.setAttribute('aria-label', 'Download all ' + n + ' songs that are only on YouTube');
-    b.innerHTML = DL_ICON;
-    b.addEventListener('click', () => downloadYtVideos(pl, ytMissing(pl)));
-    return b;
-  }
-  function mkSpDownloadAllBtn(pl) {
-    const n = spMissing(pl).length;
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'sortbtn reshuf ytdl';
-    b.setAttribute('aria-label', 'Download all ' + n + ' songs that are only on Spotify');
-    b.innerHTML = DL_ICON;
-    b.addEventListener('click', () => downloadSpTracks(pl, spMissing(pl)));
-    return b;
-  }
-  function mkYtRefreshBtn(pl) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'sortbtn reshuf ytsync' + (ytSyncing.has(pl.id) ? ' busy' : '');
-    b.setAttribute('aria-label', 'Refresh from YouTube');
-    b.innerHTML = YT_ICON + '<svg class="spin" viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>';
-    b.addEventListener('click', () => syncYoutube(pl));
-    return b;
-  }
-  // a video that matched no song: shown as its own row, opens on YouTube
+  // a video that matched no song
   function mkYtVideoRow(pl, v) {
-    const li = document.createElement('li');
-    li.className = 'ytrow';
-    li.dataset.yt = v.id;
-    const art = document.createElement('div');
-    art.className = 'art ytart';
-    const img = document.createElement('img');
-    img.alt = '';
-    img.loading = 'lazy';
-    img.draggable = false;
-    img.src = 'https://i.ytimg.com/vi/' + v.id + '/mqdefault.jpg';
-    img.addEventListener('error', () => { art.innerHTML = YT_ICON; });
-    art.appendChild(img);
-    const pick = document.createElement('button');
-    pick.type = 'button';
-    pick.className = 'pick';
-    const t = document.createElement('span');
-    t.className = 'title';
-    t.textContent = v.title;
-    const m = document.createElement('span');
-    m.className = 'meta';
-    m.textContent = (v.channel ? v.channel + ' · ' : '') + 'Not in your library';
+    const li = mkExtRow(pl, YT, v, { thumb: 'https://i.ytimg.com/vi/' + v.id + '/mqdefault.jpg' });
     const dup = ytDup(pl, v);
     if (dup) {
       // two videos point at the same mp3: both are flagged here for you to sort out
       li.classList.add('ytdup');
       const all = pl.youtube.videos || [];
       const names = dup.others.map((id) => { const o = all.find((x) => x.id === id); return o ? o.title : id; });
-      const flag = document.createElement('span');
-      flag.className = 'ytflag';
+      const flag = mkEl('span', 'ytflag');
       flag.innerHTML = FLAG_ICON;
-      const txt = document.createElement('span');
-      txt.textContent = 'Duplicate: same song (' + songTitle(songById(dup.sid)) + ') as ' + names.join(', ');
+      const m = li.querySelector('.meta');
       m.textContent = '';
-      m.append(flag, txt);
+      m.append(flag, mkEl('span', '', 'Duplicate: same song (' + songTitle(songById(dup.sid)) + ') as ' + names.join(', ')));
     }
-    pick.append(t, m);
-    const open = () => window.open('https://www.youtube.com/watch?v=' + v.id + '&list=' + pl.youtube.id, '_blank', 'noopener');
-    pick.addEventListener('click', open);
-    art.addEventListener('click', open);
-    const ob = mkBtn('act more ytopen', '', 'Download ' + v.title, () => downloadYtVideos(pl, [v]));
-    ob.innerHTML = DL_ICON;
-    const mb = mkBtn('act more ytopen ytlink', '', 'Link ' + v.title + ' to a song in your library', () => openYtLinkSheet(pl, v));
-    mb.innerHTML = LINK_ICON;
-    const ib = mkBtn('act more ytopen ytignore', '', 'Ignore ' + v.title + ' in this playlist', () => ignoreYtVideo(pl, v));
-    ib.innerHTML = BAN_ICON;
-    li.append(art, pick, ib, mb, ob);
     return li;
   }
   const FLAG_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.4 6 14 4H5v17h2v-7h5.6l.4 2h7V6z"/></svg>';
@@ -8861,27 +8581,24 @@
     render();
     toast('Ignored. This playlist will skip it from now on. Undo it from the playlist menu under "Ignored videos".');
   }
-  async function unignoreYtVideos(pl, ids) {
-    const cur = playlists.find((p) => p.id === pl.id) || pl;
-    if (!cur.youtube) return;
-    const left = (cur.youtube.ignored || []).filter((x) => !ids.includes(x));
-    if (left.length) cur.youtube.ignored = left; else delete cur.youtube.ignored;
+  async function unignore(pl, svc, ids) {
+    const cur = livePl(pl);
+    const rec = cur[svc.key];
+    if (!rec) return;
+    const left = (rec.ignored || []).filter((x) => !ids.includes(x));
+    if (left.length) rec.ignored = left; else delete rec.ignored;
+    spMissCache.delete(cur.id);
     await savePlaylist(cur);
     render();
-    toast('Not ignored anymore. Refresh from YouTube to match it again.');
+    toast('Not ignored anymore. Refresh from ' + svc.name + ' to match it again.');
   }
-  function openIgnoredSheet(pl) {
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Ignored videos';
-    panel.appendChild(h);
-    const all = (pl.youtube && pl.youtube.ignored) || [];
-    const titles = new Map(((pl.youtube && pl.youtube.videos) || []).map((v) => [v.id, v.title]));
-    all.slice(0, 60).forEach((id) => {
-      sheetOpt(panel, 'Stop ignoring: ' + (titles.get(id) || id), () => { closeSheet(); unignoreYtVideos(pl, [id]); });
-    });
-    if (all.length) sheetOpt(panel, 'Stop ignoring all (' + all.length + ')', () => { closeSheet(); unignoreYtVideos(pl, all.slice()); });
+  function openIgnoredSheet(pl, svc) {
+    const panel = sheetStart('Ignored ' + svc.noun + 's');
+    const rec = pl[svc.key] || {};
+    const all = rec.ignored || [];
+    const titles = new Map((rec[svc.list] || []).map((x) => [x.id, svc.itemLabel(x)]));
+    all.slice(0, 60).forEach((id) => sheetOpt(panel, 'Stop ignoring: ' + (titles.get(id) || id), () => { closeSheet(); unignore(pl, svc, [id]); }));
+    if (all.length) sheetOpt(panel, 'Stop ignoring all (' + all.length + ')', () => { closeSheet(); unignore(pl, svc, all.slice()); });
     sheetCancel(panel, 'Done');
     showSheet();
   }
@@ -8951,21 +8668,11 @@
       return 0.4 * dice + 0.3 * inTitle + 0.3 * covered;
     };
   }
-  function openYtLinkSheet(pl, v) {
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Link to a song';
-    panel.appendChild(h);
-    const note = document.createElement('p');
-    note.className = 'sheet-note';
-    note.textContent = v.title + (v.channel ? ' \u00b7 ' + v.channel : '');
-    panel.appendChild(note);
+  function openLinkSheet(pl, svc, item) {
+    const panel = sheetStart('Link to a song');
+    sheetNote(panel, item.title + (svc.itemSub(item) ? ' \u00b7 ' + svc.itemSub(item) : ''));
     if (!songs.length) {
-      const none = document.createElement('p');
-      none.className = 'sheet-note';
-      none.textContent = 'Your library has no songs yet.';
-      panel.appendChild(none);
+      sheetNote(panel, 'Your library has no songs yet.');
       sheetCancel(panel, 'Cancel');
       showSheet();
       return;
@@ -8986,15 +8693,13 @@
     panel.appendChild(wrap);
     const list = document.createElement('div');
     panel.appendChild(list);
-    // closest songs to the video first: score once, keep the best few
-    const rankV = makeSongRanker(v.title);
+    // closest songs to the item first: score once, keep the best few
+    const rankV = makeSongRanker(svc.rankText(item));
     const scored = songs.map((s) => ({ s, sc: rankV(s) })).sort((a, b) => b.sc - a.sc);
     const closest = scored.filter((x) => x.sc >= 0.2).slice(0, 6);
-    const pick = (s) => { closeSheet(); linkYtVideo(pl, v, s.id); };
+    const pick = (s) => { closeSheet(); svc.link(pl, item, s.id); };
     const addRow = (s) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'opt';
+      const b = mkButton('opt');
       const lbl = document.createElement('span');
       lbl.className = 'lbl';
       lbl.textContent = songTitle(s);
@@ -9017,14 +8722,14 @@
         const rest = songs.filter((s) => !closeIds.has(s.id));
         addSec('All songs');
         rest.slice(0, LIMIT).forEach(addRow);
-        if (rest.length > LIMIT) { const m = document.createElement('p'); m.className = 'sheet-note'; m.textContent = 'Search to find the other ' + (rest.length - LIMIT) + ' songs'; list.appendChild(m); }
+        if (rest.length > LIMIT) { sheetNote(list, 'Search to find the other ' + (rest.length - LIMIT) + ' songs'); }
         return;
       }
       const hits = songs.filter((s) => { const t = norm(songTitle(s) + ' ' + songArtist(s)); return terms.every((x) => t.includes(x)); });
-      if (!hits.length) { const m = document.createElement('p'); m.className = 'sheet-note'; m.textContent = 'No songs match.'; list.appendChild(m); return; }
+      if (!hits.length) { sheetNote(list, 'No songs match.'); return; }
       const rankQ = makeSongRanker(input.value);
       hits.map((s) => ({ s, sc: rankQ(s) })).sort((a, b) => b.sc - a.sc).slice(0, LIMIT).forEach((x) => addRow(x.s));
-      if (hits.length > LIMIT) { const m = document.createElement('p'); m.className = 'sheet-note'; m.textContent = 'Showing the best ' + LIMIT + ' of ' + hits.length + '. Type more to narrow it down.'; list.appendChild(m); }
+      if (hits.length > LIMIT) sheetNote(list, 'Showing the best ' + LIMIT + ' of ' + hits.length + '. Type more to narrow it down.');
     };
     input.addEventListener('input', paint);
     paint();
@@ -9101,31 +8806,6 @@
     render();
     toast('Ignored. This playlist will skip it from now on. Undo it from the playlist menu under \"Ignored songs\".');
   }
-  async function unignoreSpTracks(pl, ids) {
-    const cur = playlists.find((p) => p.id === pl.id) || pl;
-    if (!cur.spotify) return;
-    const left = (cur.spotify.ignored || []).filter((x) => !ids.includes(x));
-    if (left.length) cur.spotify.ignored = left; else delete cur.spotify.ignored;
-    spMissCache.delete(cur.id);
-    await savePlaylist(cur);
-    render();
-    toast('Not ignored anymore. Refresh from Spotify to match it again.');
-  }
-  function openSpIgnoredSheet(pl) {
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Ignored songs';
-    panel.appendChild(h);
-    const all = (pl.spotify && pl.spotify.ignored) || [];
-    const titles = new Map(((pl.spotify && pl.spotify.tracks) || []).map((t) => [t.id, (t.artist ? t.artist + ' - ' : '') + t.title]));
-    all.slice(0, 60).forEach((id) => {
-      sheetOpt(panel, 'Stop ignoring: ' + (titles.get(id) || id), () => { closeSheet(); unignoreSpTracks(pl, [id]); });
-    });
-    if (all.length) sheetOpt(panel, 'Stop ignoring all (' + all.length + ')', () => { closeSheet(); unignoreSpTracks(pl, all.slice()); });
-    sheetCancel(panel, 'Done');
-    showSheet();
-  }
   async function linkSpTrack(pl, t, songId) {
     const s = songById(songId);
     if (!s) { toast('Could not link that song'); return; }
@@ -9150,85 +8830,6 @@
     render();
     toast('Linked to ' + songTitle(s) + (n > 1 ? ' in ' + n + ' playlists' : ''));
   }
-  function openSpLinkSheet(pl, t) {
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Link to a song';
-    panel.appendChild(h);
-    const note = document.createElement('p');
-    note.className = 'sheet-note';
-    note.textContent = t.title + (t.artist ? ' \u00b7 ' + t.artist : '');
-    panel.appendChild(note);
-    if (!songs.length) {
-      const none = document.createElement('p');
-      none.className = 'sheet-note';
-      none.textContent = 'Your library has no songs yet.';
-      panel.appendChild(none);
-      sheetCancel(panel, 'Cancel');
-      showSheet();
-      return;
-    }
-    const wrap = document.createElement('div');
-    wrap.className = 'sheetsearch-wrap';
-    const input = document.createElement('input');
-    input.type = 'search';
-    input.className = 'sheetsearch';
-    input.placeholder = 'Search your library';
-    input.setAttribute('enterkeyhint', 'search');
-    input.setAttribute('autocomplete', 'off');
-    input.setAttribute('autocapitalize', 'off');
-    input.setAttribute('autocorrect', 'off');
-    input.spellcheck = false;
-    input.setAttribute('aria-label', 'Search your library for a song to link');
-    wrap.appendChild(input);
-    panel.appendChild(wrap);
-    const list = document.createElement('div');
-    panel.appendChild(list);
-    const rankV = makeSongRanker((t.artist ? t.artist + ' ' : '') + t.title);
-    const scored = songs.map((s) => ({ s, sc: rankV(s) })).sort((a, b) => b.sc - a.sc);
-    const closest = scored.filter((x) => x.sc >= 0.2).slice(0, 6);
-    const pick = (s) => { closeSheet(); linkSpTrack(pl, t, s.id); };
-    const addRow = (s) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'opt';
-      const lbl = document.createElement('span');
-      lbl.className = 'lbl';
-      lbl.textContent = songTitle(s);
-      const sub = document.createElement('span');
-      sub.className = 'sub';
-      sub.textContent = [songArtist(s), pl.songIds.includes(s.id) ? 'Already in this playlist' : ''].filter(Boolean).join(' \u00b7 ');
-      if (sub.textContent) lbl.appendChild(sub);
-      b.appendChild(lbl);
-      b.addEventListener('click', () => pick(s));
-      list.appendChild(b);
-    };
-    const addSec = (x) => { const d = document.createElement('div'); d.className = 'sheet-sec'; d.textContent = x; list.appendChild(d); };
-    const LIMIT = 80;
-    const paint = () => {
-      list.innerHTML = '';
-      const terms = norm(input.value).split(/\s+/).filter(Boolean);
-      if (!terms.length) {
-        if (closest.length) { addSec('Closest matches'); closest.forEach((x) => addRow(x.s)); }
-        const closeIds = new Set(closest.map((x) => x.s.id));
-        const rest = songs.filter((s) => !closeIds.has(s.id));
-        addSec('All songs');
-        rest.slice(0, LIMIT).forEach(addRow);
-        if (rest.length > LIMIT) { const m = document.createElement('p'); m.className = 'sheet-note'; m.textContent = 'Search to find the other ' + (rest.length - LIMIT) + ' songs'; list.appendChild(m); }
-        return;
-      }
-      const hits = songs.filter((s) => { const x = norm(songTitle(s) + ' ' + songArtist(s)); return terms.every((w) => x.includes(w)); });
-      if (!hits.length) { const m = document.createElement('p'); m.className = 'sheet-note'; m.textContent = 'No songs match.'; list.appendChild(m); return; }
-      const rankQ = makeSongRanker(input.value);
-      hits.map((s) => ({ s, sc: rankQ(s) })).sort((a, b) => b.sc - a.sc).slice(0, LIMIT).forEach((x) => addRow(x.s));
-      if (hits.length > LIMIT) { const m = document.createElement('p'); m.className = 'sheet-note'; m.textContent = 'Showing the best ' + LIMIT + ' of ' + hits.length + '. Type more to narrow it down.'; list.appendChild(m); }
-    };
-    input.addEventListener('input', paint);
-    paint();
-    sheetCancel(panel, 'Cancel');
-    showSheet();
-  }
   // the Spotify song (not ignored) that a library song stands for in this playlist: its hand-made link, else the title/artist match
   function spTrackForSong(pl, songId) {
     if (!pl || !pl.spotify || !Array.isArray(pl.spotify.tracks)) return null;
@@ -9249,51 +8850,13 @@
     return playlists.find((p) => p.id === id) || null;
   }
 
-  // Link...: the services a playlist can be linked to (only YouTube for now)
+  // Link...: the services this playlist is not linked to yet
   function openLinkMenu(pl) {
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Link "' + pl.name + '" to\u2026';
-    panel.appendChild(h);
-    if (!pl.youtube) {
-      const yb = sheetOpt(panel, 'YouTube playlist\u2026', () => { closeSheet(); linkToYoutube(pl); });
-      if (yb) yb.prepend(mkYtIcon(''));
-    }
-    if (!pl.spotify) {
-      const sb = sheetOpt(panel, 'Spotify playlist\u2026', () => { closeSheet(); linkToSpotify(pl); });
-      if (sb) sb.prepend(mkSpIcon(''));
-    }
+    const panel = sheetStart('Link "' + pl.name + '" to\u2026');
+    for (const svc of SERVICES) if (!pl[svc.key]) sheetSvcOpt(panel, svc, svc.name + ' playlist\u2026', () => linkPlaylist(pl, svc));
     sheetCancel(panel, 'Cancel');
     showSheet();
   }
-  // turns a normal playlist into one linked to a YouTube playlist; the songs it already has stay
-  async function linkToYoutube(pl) {
-    if (!pl || pl.youtube) return;
-    const raw = prompt('Paste a link to a YouTube playlist');
-    if (raw === null || !raw.trim()) return;
-    const yt = parseYtPlaylist(raw);
-    if (!yt) { toast('That does not look like a YouTube playlist link'); return; }
-    const other = playlists.find((p) => p.id !== pl.id && p.youtube && p.youtube.id === yt.id);
-    if (other) { toast('Already linked to "' + other.name + '"'); return; }
-    pl.youtube = yt;
-    await savePlaylist(pl);
-    await loadAll();
-    toast('Linked to YouTube');
-    const fresh = playlists.find((p) => p.id === pl.id) || pl;
-    setTimeout(() => syncYoutube(fresh, { quiet: true }), 800); // then fetch its videos
-  }
-  // the playlist becomes a normal one again; every song in it stays
-  async function unlinkYoutube(pl) {
-    if (!pl || !pl.youtube) return;
-    if (!confirm('Unlink "' + pl.name + '" from YouTube? Its songs stay in the playlist, but it will no longer refresh from YouTube and the list of videos only on YouTube is removed.')) return;
-    delete pl.youtube;
-    await savePlaylist(pl);
-    await loadAll();
-    toast('Unlinked from YouTube');
-    render();
-  }
-
   async function editYoutubeLink(pl) {
     if (!pl || !pl.youtube) return;
     const raw = prompt('YouTube playlist link', pl.youtube.url);
@@ -9305,7 +8868,7 @@
       toast('That is already the linked playlist');
       return;
     }
-    const other = playlists.find((p) => p.id !== pl.id && p.youtube && p.youtube.id === yt.id);
+    const other = otherLinked(YT, yt.id, pl.id);
     if (other) { toast('Already linked to "' + other.name + '"'); return; }
     // a different YouTube playlist: the old playlist's video list no longer applies, so start fresh (your songs stay)
     pl.youtube = yt;
@@ -9354,17 +8917,6 @@
     if (has) delete addedMap(pl)[songId]; else markAdded(pl, [songId]);
     await savePlaylist(pl);
     refreshQueue(pl);
-  }
-
-  async function moveInPlaylist(pl, i, dir) {
-    const ids = validIds(pl);
-    const j = i + dir;
-    if (j < 0 || j >= ids.length) return;
-    [ids[i], ids[j]] = [ids[j], ids[i]];
-    pl.songIds = ids;
-    await savePlaylist(pl);
-    refreshQueue(pl);
-    render();
   }
 
   function playPlaylist(pl) {
@@ -9494,24 +9046,18 @@
   function addQArtist(titleEl, s) {
     const a = songArtist(s);
     if (!a) return;
-    const sp = document.createElement('span');
-    sp.className = 'qartist';
-    sp.textContent = '\u00b7 ' + a;
+    const sp = mkEl('span', 'qartist', '\u00b7 ' + a);
     titleEl.appendChild(sp);
   }
   function mkHistRow(id) {
     const s = songById(id);
-    const li = document.createElement('li');
-    li.className = 'plrow';
+    const li = mkEl('li', 'plrow');
     li._id = id;
     const slide = document.createElement('div');
     slide.className = 'slide';
-    const pick = document.createElement('button');
-    pick.type = 'button';
+    const pick = mkButton();
     pick.className = 'pick';
-    const t = document.createElement('span');
-    t.className = 'title';
-    t.textContent = songTitle(s);
+    const t = mkEl('span', 'title', songTitle(s));
     addQArtist(t, s);
     pick.appendChild(t);
     slide.appendChild(pick);
@@ -9569,22 +9115,17 @@
   // no listeners on every row: the Up next list handles taps and drags for all of its rows
   function mkQueueRow(id) {
     const s = songById(id);
-    const li = document.createElement('li');
-    li.className = 'plrow';
+    const li = mkEl('li', 'plrow');
     li._id = id;
     const slide = document.createElement('div');
     slide.className = 'slide';
-    const handle = document.createElement('button');
-    handle.type = 'button';
+    const handle = mkButton();
     handle.className = 'handle';
     handle.setAttribute('aria-label', 'Drag to reorder');
     handle.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 7h16v2H4V7zm0 4h16v2H4v-2zm0 4h16v2H4v-2z"/></svg>';
-    const pick = document.createElement('button');
-    pick.type = 'button';
+    const pick = mkButton();
     pick.className = 'pick';
-    const t = document.createElement('span');
-    t.className = 'title';
-    t.textContent = songTitle(s);
+    const t = mkEl('span', 'title', songTitle(s));
     addQArtist(t, s);
     pick.appendChild(t);
     slide.append(handle, pick);
@@ -9651,33 +9192,24 @@
 
   function renderSheet(songId) {
     const s = songById(songId);
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Add "' + (s ? songTitle(s) : 'song') + '" to a playlist';
-    panel.appendChild(h);
+    const panel = sheetStart('Add "' + (s ? songTitle(s) : 'song') + '" to a playlist');
     for (const pl of playlists) {
       const member = pl.songIds.includes(songId);
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'opt' + (member ? ' member' : '');
+      const b = mkButton('opt' + (member ? ' member' : ''));
       const label = document.createElement('span'); label.textContent = pl.name;
       const tick = document.createElement('span'); tick.className = 'tick'; tick.textContent = member ? '\u2713' : '';
       b.append(label, tick);
       b.addEventListener('click', async () => { await toggleMember(pl, songId); renderSheet(songId); render(); });
       panel.appendChild(b);
     }
-    const nb = document.createElement('button');
-    nb.type = 'button';
-    nb.className = 'opt';
+    const nb = mkButton('opt');
     nb.innerHTML = '<span style="color:var(--accent);font-weight:600">+ New playlist</span>';
     nb.addEventListener('click', async () => {
       const pl = await newPlaylist();
       if (pl) { await toggleMember(pl, songId); renderSheet(songId); render(); }
     });
     panel.appendChild(nb);
-    const done = document.createElement('button');
-    done.type = 'button';
+    const done = mkButton();
     done.className = 'pill primary done';
     done.textContent = 'Done';
     done.addEventListener('click', closeSheet);
@@ -10144,11 +9676,7 @@
     setSleepTimer('time', m);
   }
   function openSleepMenu(redraw) {
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Sleep timer';
-    panel.appendChild(h);
+    const panel = sheetStart('Sleep timer');
     if (sleep) {
       const sec = document.createElement('div');
       sec.className = 'sheet-sec';
@@ -10156,18 +9684,11 @@
       panel.appendChild(sec);
       sheetOpt(panel, 'Cancel timer', () => { closeSheet(); sleepClear(); toast('Sleep timer cancelled'); }, true);
     }
-    const ab = document.createElement('button');
-    ab.type = 'button';
-    ab.className = 'opt' + (sleepAlarm ? ' member' : '');
-    const al = document.createElement('span');
-    al.textContent = 'Play alarm when it ends';
-    const asub = document.createElement('span');
-    asub.className = 'sub';
-    asub.textContent = sleepAlarm ? 'On: a short alarm sounds when playback stops' : 'Off: playback just stops';
+    const ab = mkButton('opt' + (sleepAlarm ? ' member' : ''));
+    const al = mkEl('span', '', 'Play alarm when it ends');
+    const asub = mkEl('span', 'sub', sleepAlarm ? 'On: a short alarm sounds when playback stops' : 'Off: playback just stops');
     al.appendChild(asub);
-    const atick = document.createElement('span');
-    atick.className = 'tick';
-    atick.textContent = sleepAlarm ? '\u2713' : '';
+    const atick = mkEl('span', 'tick', sleepAlarm ? '\u2713' : '');
     ab.append(al, atick);
     ab.addEventListener('click', () => {
       sleepAlarm = !sleepAlarm;
@@ -11307,11 +10828,7 @@
     if (!names.length) return;
     haptic('light');
     if (names.length === 1) { openArtistPage(artistKey(names[0])); return; }
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Open artist';
-    panel.appendChild(h);
+    const panel = sheetStart('Open artist');
     names.forEach((n) => sheetOpt(panel, n, () => { closeSheet(); openArtistPage(artistKey(n)); }));
     sheetCancel(panel, 'Cancel');
     showSheet();
@@ -11670,8 +11187,7 @@
     const x0 = L.offsetLeft, x1 = R.offsetLeft + R.offsetWidth, y0 = b.offsetTop, h = b.offsetHeight, ym = y0 + h / 2;
     const cols = t.stars;
     const bit = (path, size, color, x, y) => {
-      const e = document.createElement('div');
-      e.className = 'hbp';
+      const e = mkEl('div', 'hbp');
       e.style.color = color;
       e.style.left = (x - size / 2) + 'px';
       e.style.top = (y - size / 2) + 'px';
@@ -11680,8 +11196,7 @@
       return e;
     };
     const dot = (size, color, x, y, shape) => {
-      const e = document.createElement('div');
-      e.className = 'hbp';
+      const e = mkEl('div', 'hbp');
       e.style.cssText += 'left:' + (x - size / 2) + 'px;top:' + (y - size / 2) + 'px;width:' + size + 'px;height:' + (shape === 'egg' ? size * 1.3 : size) + 'px;background:' + color + ';border-radius:' + (shape === 'egg' ? '50% 50% 50% 50% / 62% 62% 38% 38%' : '50%') + ';' + (shape === 'coin' ? 'box-shadow:inset 0 0 0 2px rgba(120,80,0,.45);' : '') + (shape === 'egg' ? 'box-shadow:inset 0 -3px 0 rgba(255,255,255,.55);' : '');
       host.appendChild(e);
       return e;
@@ -12016,8 +11531,7 @@
   // Each holiday theme has its own little scene, drawn on one canvas that sits under the player bar (taps go
   // straight through it). Shapes are flat, single-colour icons like the rest of the app. The scene pauses while
   // the full screen player covers it or the app is in the background, and stays off when Reduce Motion is on.
-  const fxCanvas = document.createElement('canvas');
-  fxCanvas.className = 'fxlayer';
+  const fxCanvas = mkEl('canvas', 'fxlayer');
   fxCanvas.setAttribute('aria-hidden', 'true');
   document.body.appendChild(fxCanvas);
   const fxCtx = fxCanvas.getContext('2d');
@@ -13119,18 +12633,12 @@
     return activeTheme ? 'Automatic – ' + activeTheme.name + ' today' : 'Automatic';
   }
   function openThemeMenu() {
-    const panel = $('#sheetPanel');
-    panel.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = 'Theme';
-    panel.appendChild(h);
+    const panel = sheetStart('Theme');
     const row = (value, name, subText) => {
-      const b = document.createElement('button');
-      b.type = 'button';
+      const b = mkButton();
       const on = themePref === value;
       b.className = 'opt' + (on ? ' member' : '');
-      const label = document.createElement('span');
-      label.textContent = name;
+      const label = mkEl('span', '', name);
       if (subText) {
         const sub = document.createElement('span');
         sub.className = 'sub';
@@ -13154,10 +12662,7 @@
     row('auto', 'Automatic', today ? 'Default: ' + today.name + ' theme today, purple other days' : 'Default: holiday themes turn on by themselves on their days');
     row('off', 'Seasonal themes off', 'Always the usual purple');
     for (const t of THEMES) row(t.id, t.name, 'Normally ' + t.when);
-    const back = document.createElement('button');
-    back.type = 'button';
-    back.className = 'pill done';
-    back.textContent = 'Done';
+    const back = mkButton('pill done', 'Done');
     back.addEventListener('click', () => openMainMenu());
     panel.appendChild(back);
   }
