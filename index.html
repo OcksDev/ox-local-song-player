@@ -4156,15 +4156,17 @@
     let steps = Math.round((NORM_TARGET_LUFS - m.lufs) / NORM_STEP_DB);
     const room = 20 * Math.log10(NORM_PEAK_CEIL / m.peak); // how much louder it may get before clipping
     while (steps > 0 && steps * NORM_STEP_DB > room) steps--;
-    // Range of the gain values. A handful of outlier granules (often near-silent ones sitting at 255) must not block the whole
-    // song from being made louder, so the top 0.2% is ignored when working out how far up the gains may go; those few just stay at the cap.
+    // Range of the gain values. A handful of outlier granules (near-silent ones sitting at 255 or at 1) must not block the whole
+    // song from being made louder OR quieter, so the top and bottom 0.2% are ignored when working out how far the gains may move;
+    // those few just stay at the cap (mp3ShiftGain clamps every granule to 1..255).
     const cnt = new Uint32Array(256);
     let lo = 256, hi = 0, total = 0;
     mp3EachGain(u8, info.frames, (bit) => { const g = getByteAt(u8, bit); if (g > 0) { cnt[g]++; total++; if (g < lo) lo = g; if (g > hi) hi = g; } });
     if (hi === 0) return { status: 'silent' };
-    let top = 0, hiR = hi;
+    let top = 0, hiR = hi, bot = 0, loR = lo;
     for (let g = 255; g >= 1; g--) { top += cnt[g]; if (top > total * 0.002) { hiR = g; break; } }
-    steps = Math.max(1 - lo, Math.min(255 - hiR, steps));
+    for (let g = 1; g <= 255; g++) { bot += cnt[g]; if (bot > total * 0.002) { loR = g; break; } }
+    steps = Math.max(1 - loR, Math.min(255 - hiR, steps));
     if (steps === 0) return { status: 'same' };
     mp3ShiftGain(u8, info.frames, steps);
     const out = new Blob([u8], { type: blob.type || 'audio/mpeg' });
