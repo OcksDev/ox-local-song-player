@@ -11389,15 +11389,48 @@
         });
         break;
       }
-      case 'maythe4th':
-        [['#4fc3ff', 0], ['#ff4a4a', 1]].forEach(([col, k]) => { // two blades ignite across the title and sweep
-          const W = x1 - x0 + 40, yy = ym + (k ? 8 : -8), e = dot(6, col, x0, yy);
-          e.style.cssText += 'left:' + (x0 - 20) + 'px;top:' + (yy - 2.5) + 'px;width:' + W + 'px;height:5px;border-radius:3px;box-shadow:0 0 8px ' + col + ', 0 0 18px ' + col + ';transform-origin:' + (k ? '100%' : '0%') + ' 50%;';
-          go(e, [{ transform: 'scaleX(0) rotate(' + (k ? 8 : -8) + 'deg)', opacity: 1 }, { transform: 'scaleX(1) rotate(' + (k ? -6 : 6) + 'deg)', opacity: 1, offset: 0.35 }, { transform: 'scaleX(1) rotate(' + (k ? -6 : 6) + 'deg)', opacity: 1, offset: 0.7 }, { transform: 'scaleX(0) rotate(0deg)', opacity: 0 }], 1100, k * 140, 'ease-out');
+      case 'maythe4th': { // a lightsaber duel: two hilts at the sides ignite, swing in and clash at the middle of the title in a flash of sparks
+        const cx = cxT, cy = ym - 1, CL = 690;
+        [['#4fc3ff', 0], ['#ff4a4a', 1]].forEach(([col, k]) => {
+          const s = k ? -1 : 1;                                   // the red saber is the blue one mirrored
+          const px = k ? x1 + 42 : x0 - 42, py = ym + 24;         // where the hilt's pommel is held
+          const D = Math.hypot(cx - px, cy - py), ang = Math.atan2(cy - py, cx - px) * 180 / Math.PI;
+          const HL = 34, BL = D - HL + 44;                        // the blade ends a little past the crossing
+          const tf = (a) => 'rotate(' + a + 'deg)' + (k ? ' scaleY(-1)' : '');
+          const sab = mkEl('div', 'hbp');
+          sab.style.cssText += 'left:' + px + 'px;top:' + (py - 6) + 'px;width:' + (HL + BL) + 'px;height:12px;transform-origin:0 50%;';
+          sab.innerHTML =
+            '<span style="position:absolute;left:0;top:2px;width:28px;height:8px;border-radius:4px 2px 2px 4px;background:repeating-linear-gradient(90deg,rgba(0,0,0,.5) 0 1.5px,transparent 1.5px 4px),linear-gradient(#eef2f8,#9aa4b6 45%,#3a4151);box-shadow:0 0 0 .5px rgba(0,0,0,.7)"></span>' +
+            '<span style="position:absolute;left:11px;top:3.5px;width:4px;height:3px;border-radius:1px;background:' + col + ';box-shadow:0 0 4px ' + col + '"></span>' +
+            '<span style="position:absolute;left:27px;top:.5px;width:7px;height:11px;border-radius:2px;background:linear-gradient(#f7f9fc,#a3adbe 50%,#4a5364);box-shadow:0 0 0 .5px rgba(0,0,0,.7)"></span>' +
+            '<span style="position:absolute;left:' + HL + 'px;top:3px;width:' + BL + 'px;height:6px;border-radius:3px;background:linear-gradient(' + col + ',#fff 32%,#fff 68%,' + col + ');box-shadow:0 0 5px 1px ' + col + ',0 0 12px 3px ' + col + ',0 0 26px 6px ' + col + '88;transform-origin:0 50%"></span>';
+          host.appendChild(sab);
+          const blade = sab.lastElementChild, start = ang + s * 40, over = ang - s * 8, d = k * 70;
+          go(sab, [ // the hilt appears, waits for the blade, then swings in past the crossing and settles on it
+            { transform: tf(start), opacity: 0, offset: 0 },
+            { transform: tf(start), opacity: 1, offset: 0.06 },
+            { transform: tf(start), opacity: 1, offset: 0.2, easing: 'cubic-bezier(.6, 0, .2, 1)' },
+            { transform: tf(over), opacity: 1, offset: 0.42, easing: 'ease-out' },
+            { transform: tf(ang), opacity: 1, offset: 0.52 },
+            { transform: tf(ang + s * 2), opacity: 1, offset: 0.92 },
+            { transform: tf(ang + s * 2), opacity: 0, offset: 1 }], 1500, d, 'linear');
+          blade.animate([ // the blade shoots out of the emitter, holds, then pulls back in
+            { transform: 'scaleX(0)', offset: 0 },
+            { transform: 'scaleX(0)', offset: 0.1, easing: 'cubic-bezier(.2, .9, .3, 1)' },
+            { transform: 'scaleX(1)', offset: 0.24 },
+            { transform: 'scaleX(1)', offset: 0.76, easing: 'ease-in' },
+            { transform: 'scaleX(0)', offset: 0.92 }], { duration: 1500, delay: d, fill: 'both' });
+          blade.animate([ // the hum
+            { filter: 'brightness(1)' }, { filter: 'brightness(1.35)' }, { filter: 'brightness(.92)' }, { filter: 'brightness(1.2)' }, { filter: 'brightness(1)' }],
+            { duration: 160, iterations: 9, delay: d + 300 });
         });
-        n(14).forEach((i) => { const [x, y] = spot(); toss(dot(rand(2, 4), pick(cols), x, y), outward(x), -rand(60, 200), 400, rand(700, 1100), i * 40, 0); });
-        n(8).forEach((i) => { const e = bit(TP.star, rand(8, 16), pick(['#ffffff', '#b9d9ff', '#ffe36b']), at(), y0 + rand(0, h)); go(e, [{ transform: 'scale(0) rotate(0deg)', opacity: 0 }, { transform: 'scale(1) rotate(90deg)', opacity: 1, offset: 0.4 }, { transform: 'scale(0) rotate(180deg)', opacity: 0 }], rand(600, 900), i * 60); });
+        go(dot(30, 'radial-gradient(circle, #fff 0, #fff 22%, rgba(255, 240, 170, .85) 40%, rgba(255, 240, 170, 0) 70%)', cx, cy), // the clash
+          [{ transform: 'scale(.2)', opacity: 0 }, { transform: 'scale(1.2)', opacity: 1, offset: 0.25 }, { transform: 'scale(1.9)', opacity: 0 }], 460, CL, 'ease-out');
+        go(bit(TP.star, 30, '#ffffff', cx, cy), [{ transform: 'scale(0) rotate(0deg)', opacity: 0 }, { transform: 'scale(1) rotate(45deg)', opacity: 1, offset: 0.3 }, { transform: 'scale(0) rotate(120deg)', opacity: 0 }], 520, CL);
+        n(18).forEach(() => toss(dot(rand(2, 4), pick(['#ffffff', '#fff1a8', '#ffc15e']), cx, cy), rand(-300, 300), -rand(40, 260), 520, rand(450, 800), CL + rand(0, 40), 0));
+        n(8).forEach((i) => { const e = bit(TP.star, rand(8, 16), pick(['#ffffff', '#b9d9ff', '#ffe36b']), at(), y0 + rand(0, h)); go(e, [{ transform: 'scale(0) rotate(0deg)', opacity: 0 }, { transform: 'scale(1) rotate(90deg)', opacity: 1, offset: 0.4 }, { transform: 'scale(0) rotate(180deg)', opacity: 0 }], rand(600, 900), 200 + i * 80); });
         break;
+      }
       case 'friday13': { // three claw slashes tear across the title, the letters black out and flicker back on, and the cuts bleed
         const W = x1 - x0, ns = 'http://www.w3.org/2000/svg', pad = 14;
         const flash = dot(10, 'radial-gradient(closest-side, rgba(224, 18, 31, .6), rgba(224, 18, 31, 0))', cxT, ym);
