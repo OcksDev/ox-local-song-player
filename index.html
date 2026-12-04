@@ -1955,6 +1955,7 @@
     pl.songIds = pl.songIds.filter((x) => !set.has(x));
     const m = addedMap(pl);
     ids.forEach((id) => { delete m[id]; });
+    releaseLinkedItems(pl, ids);
     await savePlaylist(pl);
     refreshQueue(pl);
     selMode = false; selected.clear();
@@ -7790,10 +7791,11 @@
     if (!tr.length) return [];
     const ign = spIgn(pl);
     const lk = pl.spotify.links || {};
-    const key = songs.length + ':' + tr.length + ':' + (pl.spotify.synced || 0) + ':' + spHash([...ign].join(',')) + ':' + spHash(Object.keys(lk).map((k) => k + '=' + lk[k]).join(','));
+    const own = validIds(pl); // only songs that are in this playlist cover a track, so a removed song frees its track again
+    const key = songs.length + ':' + tr.length + ':' + (pl.spotify.synced || 0) + ':' + spHash([...ign].join(',')) + ':' + spHash(Object.keys(lk).map((k) => k + '=' + lk[k]).join(',')) + ':' + spHash(own.join(','));
     const c = spMissCache.get(pl.id);
     if (c && c.key === key) return c.list;
-    const idx = buildTitleIndex();
+    const idx = buildTitleIndex(own.map(songById).filter(Boolean));
     const list = tr.filter((t) => !ign.has(t.id) && spLinkSid(pl, t.id) == null && !spMatchTrack(t, idx));
     spMissCache.set(pl.id, { key, list });
     return list;
@@ -8249,9 +8251,9 @@
     return { links, dupes, left };
   }
   // library songs by their cleaned-up title, for quick lookups
-  function buildTitleIndex() {
+  function buildTitleIndex(list) {
     const idx = new Map();
-    for (const s of songs) {
+    for (const s of (list || songs)) {
       const k = dupNorm(dupTitle(songTitle(s)));
       if (k.length < 2) continue;
       const l = idx.get(k);
@@ -8976,10 +8978,24 @@
     if (queuePlId === pl.id) { queue = plIds(pl); rebuildOrder(); }
   }
 
+  // Songs taken out of a linked playlist let go of the YouTube video / Spotify song they were holding, so that item
+  // shows as "Only on YouTube / Spotify" again straight away (no refresh needed).
+  function releaseLinkedItems(pl, ids) {
+    const set = new Set(ids);
+    if (pl.youtube && Array.isArray(pl.youtube.videos)) {
+      pl.youtube.videos.forEach((v) => { if (v.sid != null && set.has(v.sid)) delete v.sid; });
+    }
+    if (pl.spotify && pl.spotify.links) {
+      for (const tid of Object.keys(pl.spotify.links)) if (set.has(pl.spotify.links[tid])) delete pl.spotify.links[tid];
+      if (!Object.keys(pl.spotify.links).length) delete pl.spotify.links;
+    }
+    spMissCache.delete(pl.id);
+  }
+
   async function toggleMember(pl, songId) {
     const has = pl.songIds.includes(songId);
     pl.songIds = has ? pl.songIds.filter((x) => x !== songId) : [...pl.songIds, songId];
-    if (has) delete addedMap(pl)[songId]; else markAdded(pl, [songId]);
+    if (has) { delete addedMap(pl)[songId]; releaseLinkedItems(pl, [songId]); } else markAdded(pl, [songId]);
     await savePlaylist(pl);
     refreshQueue(pl);
   }
