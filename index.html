@@ -3471,10 +3471,6 @@
     const viewPl = (tab === 'playlists' && openPl !== null) ? playlists.find((p) => p.id === openPl) : null;
     if (viewPl && viewPl.songIds.includes(s.id)) {
       opt('Remove from this playlist', () => removeFromPlaylist(viewPl, s.id), true);
-      const yv = viewPl.youtube && Array.isArray(viewPl.youtube.videos) ? viewPl.youtube.videos.find((x) => x.sid === s.id) : null;
-      if (yv) opt('Remove and ignore its YouTube video', () => ignoreYtVideo(viewPl, yv, true), true);
-      const spT = viewPl.spotify ? spTrackForSong(viewPl, s.id) : null;
-      if (spT) opt('Remove and ignore its Spotify song', () => ignoreSpTrack(viewPl, spT, true), true);
     } else {
       opt('Remove from playlist\u2026', () => afterSheet(() => openSongPlaylistPicker(s.id, 'remove')), true);
     }
@@ -4053,7 +4049,37 @@
   }
 
   // Decodes a copy of the audio and returns its integrated loudness (LUFS) and its loudest sample, or null.
-  async function measureLoudness(arrayBuf) {
+  // With parts (a list of pieces of one file), each piece is decoded on its own, so a very long file never sits decoded in memory at once.
+  async function measureLoudness(arrayBuf, parts) {
+    const blocks = [];
+    let peak = 0;
+    for (const part of parts || [() => arrayBuf]) {
+      const r = await loudnessBlocks(part());
+      if (!r) return null;
+      for (const z of r.blocks) blocks.push(z);
+      if (r.peak > peak) peak = r.peak;
+    }
+    if (!blocks.length) return null;
+    const lu = (z) => -0.691 + 10 * Math.log10(z);
+    const loud1 = blocks.filter((z) => z > 0 && lu(z) > -70);
+    if (!loud1.length) return { lufs: -Infinity, peak };
+    const rel = lu(loud1.reduce((a, z) => a + z, 0) / loud1.length) - 10;
+    const loud2 = loud1.filter((z) => lu(z) > rel);
+    if (!loud2.length) return { lufs: -Infinity, peak };
+    return { lufs: lu(loud2.reduce((a, z) => a + z, 0) / loud2.length), peak };
+  }
+  // Cuts an MP3 at frame boundaries into pieces of about 5 minutes. Each entry makes its own copy only when asked.
+  function mp3Parts(buf, info) {
+    const per = Math.max(1, Math.ceil(info.frames.length * 300 / info.seconds));
+    const parts = [];
+    for (let i = 0; i < info.frames.length; i += per) {
+      const from = info.frames[i].p, next = info.frames[i + per];
+      parts.push(() => buf.slice(from, next ? next.p : buf.byteLength));
+    }
+    return parts;
+  }
+  // The 400 ms K-weighted energy blocks and the loudest sample of one decodable piece of audio, or null.
+  async function loudnessBlocks(arrayBuf) {
     const Ctx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
     if (!Ctx) return null;
     let ctx;
@@ -4061,7 +4087,7 @@
     const ab = await new Promise((res, rej) => { const p = ctx.decodeAudioData(arrayBuf, res, rej); if (p && p.catch) p.catch(rej); });
     const fs = ab.sampleRate, n = ab.length;
     const sub = Math.max(1, Math.round(fs * 0.1)), nSub = Math.floor(n / sub); // 100 ms pieces; a 400 ms block is 4 of them
-    if (nSub < 4) return null;
+    if (nSub < 4) return { blocks: [], peak: 0 }; // too short to hold a block
     // K-weighting: a high shelf, then a high-pass (ITU-R BS.1770)
     const k1 = Math.tan(Math.PI * 1681.974450955533 / fs), q1 = 0.7071752369554196;
     const vh = Math.pow(10, 3.999843853973347 / 20), vb = Math.pow(vh, 0.4996667741545416);
@@ -4095,25 +4121,21 @@
     }
     const blocks = [];
     for (let j = 0; j + 4 <= nSub; j++) blocks.push((energy[j] + energy[j + 1] + energy[j + 2] + energy[j + 3]) / (4 * sub));
-    const lu = (z) => -0.691 + 10 * Math.log10(z);
-    const loud1 = blocks.filter((z) => z > 0 && lu(z) > -70);
-    if (!loud1.length) return { lufs: -Infinity, peak };
-    const rel = lu(loud1.reduce((a, z) => a + z, 0) / loud1.length) - 10;
-    const loud2 = loud1.filter((z) => lu(z) > rel);
-    if (!loud2.length) return { lufs: -Infinity, peak };
-    return { lufs: lu(loud2.reduce((a, z) => a + z, 0) / loud2.length), peak };
+    return { blocks, peak };
   }
 
   // Works out and applies the volume change for one song file.
   // status: 'done' (blob = the adjusted file), 'same' (already at the right level), 'silent',
   //         'unsupported' (not an MP3), 'long', 'failed'
-  async function normalizeBlob(blob) {
+  // force = true: no length limit
+  async function normalizeBlob(blob, force) {
     const buf = await blob.arrayBuffer();
     const u8 = new Uint8Array(buf);
     const info = mp3Frames(u8);
     if (!info) return { status: 'unsupported' };
-    if (info.seconds > NORM_MAX_SECONDS) return { status: 'long' };
-    const m = await measureLoudness(buf.slice(0));
+    const long = info.seconds > NORM_MAX_SECONDS;
+    if (long && !force) return { status: 'long' };
+    const m = await measureLoudness(long ? null : buf.slice(0), long ? mp3Parts(buf, info) : null);
     if (!m) return { status: 'failed' };
     if (!isFinite(m.lufs) || m.peak <= 0) return { status: 'silent' };
     let steps = Math.round((NORM_TARGET_LUFS - m.lufs) / NORM_STEP_DB);
@@ -4136,31 +4158,35 @@
   }
 
   let normBusy = false;
-  // again = true: look at every song, also the ones already marked as normalized. A song whose loudness is already right is left
-  // alone; the others get their volume adjusted again, and the other device receives those on the next sync.
+  // again = true: forced. Every song is measured again, also the ones already marked as normalized and very long ones, and a
+  // song that fails gets two more tries. Changed songs are sent to the other device on the next sync.
   async function normalizeAllSongs(again) {
     if (normBusy || ioBusy) { toast('Please wait, still working...'); return; }
     const todo = again ? songs.slice() : songs.filter((s) => !s.norm);
     if (!songs.length) { toast('No songs to normalize yet'); return; }
     if (!todo.length) { toast('Every song is already normalized'); return; }
-    if (!confirm((again ? 'Re-normalize the audio of ' : 'Normalize the audio of ') + plural(todo.length, 'song') + '? Each MP3 file gets a permanent, lossless volume adjustment so all songs play at a similar loudness' + (again ? ', even the ones done before; songs already at the right level stay as they are' : '') + '. Other formats are skipped. Changed songs are sent to your other device on the next sync. This can take a while.')) return;
+    if (!confirm((again ? 'Re-normalize the audio of ' : 'Normalize the audio of ') + plural(todo.length, 'song') + '? Each MP3 file gets a permanent, lossless volume adjustment so all songs play at a similar loudness' + (again ? '. Every song is measured again, including ones done before and very long ones; one already at the right level needs no change' : '') + '. Only MP3 files can be adjusted. Changed songs are sent to your other device on the next sync. This can take a while.')) return;
     normBusy = true;
     let changed = 0, fine = 0, skipped = 0, failed = 0;
+    const missed = []; // forced run: the names of the songs that could not be normalized, and why
     try {
       for (let i = 0; i < todo.length; i++) {
         toast('Normalizing song ' + (i + 1) + ' of ' + todo.length + '...', { progress: true });
         const s = todo[i];
         try {
-          const r = await normalizeBlob(s.blob);
-          if (r.status === 'unsupported' || r.status === 'long') { skipped++; continue; }
-          if (r.status === 'failed') { failed++; continue; }
+          let r = { status: 'failed' };
+          for (let n = 0; n < (again ? 3 : 1) && r.status === 'failed'; n++) {
+            try { r = await normalizeBlob(s.blob, again); } catch (err) { if (!again) throw err; }
+          }
+          if (r.status === 'unsupported' || r.status === 'long') { skipped++; if (again) missed.push(songTitle(s) + ' (not a readable MP3)'); continue; }
+          if (r.status === 'failed') { failed++; if (again) missed.push(songTitle(s) + ' (could not be decoded)'); continue; }
           if (!songById(s.id)) continue; // deleted meanwhile
           if (r.status === 'done') {
             await dbRun('songs', 'readwrite', (st) => st.put(songRecord(s, r.blob)));
             changed++;
             await saveSongMeta(s.id, { norm: true, nt: Date.now() }); // new bytes: sync sends this copy to the other device
           } else { fine++; if (!s.norm) await saveSongMeta(s.id, { norm: true }); }
-        } catch { failed++; }
+        } catch { failed++; if (again) missed.push(songTitle(s) + ' (error while processing)'); }
         await new Promise((res) => setTimeout(res, 0)); // let the screen breathe
       }
     } finally {
@@ -4169,8 +4195,9 @@
     }
     let msg = (again ? 'Re-normalized ' : 'Normalized ') + plural(changed, 'song');
     if (fine) msg += ', ' + fine + ' already at the right level';
-    if (skipped) msg += ', ' + skipped + ' skipped (not MP3 or too long)';
+    if (skipped) msg += ', ' + skipped + (again ? ' impossible to adjust' : ' skipped (not MP3 or too long)');
     if (failed) msg += ', ' + failed + ' failed';
+    if (missed.length) msg += ': ' + missed.join('; ');
     toast(msg);
   }
 
