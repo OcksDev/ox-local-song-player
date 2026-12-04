@@ -2607,14 +2607,6 @@
     }
     songList(panel, 'Most time listened', ids.filter((id) => timeOf(id) >= 1).sort((a, b) => timeOf(b) - timeOf(a)).slice(0, 5), (id) => fmtLong(timeOf(id)), null, 'No listening time yet');
     songList(panel, 'Recently heard', recent.slice(0, 5), (id) => ago(statOf(id).lastPlayed), null, 'No listens yet');
-    // playlists ranked by the listens of the songs in them
-    statSec(panel, 'Top playlists');
-    const plRank = playlists.map((p) => {
-      const pids = validIds(p);
-      return { p, plays: pids.reduce((n, id) => n + (statOf(id).plays || 0), 0), time: pids.reduce((n, id) => n + timeOf(id), 0) };
-    }).filter((x) => x.plays > 0).sort((a, b) => b.plays - a.plays || b.time - a.time).slice(0, 5);
-    if (!plRank.length) statRow(panel, playlists.length ? 'No listens yet' : 'No playlists yet', '');
-    plRank.forEach((x, i) => statRow(panel, (i + 1) + '. ' + x.p.name, { v: plural(x.plays, 'listen'), small: fmtLong(x.time) }, () => openPlaylistStats(x.p, null)));
     const note = document.createElement('p');
     note.className = 'sheet-note';
     note.style.marginTop = '12px';
@@ -4714,12 +4706,6 @@
       });
     });
     const artists = [...am.values()].sort((a, b) => b.plays - a.plays || b.minutes - a.minutes || a.name.localeCompare(b.name));
-    const byId = new Map(rows.map((r) => [r.id, r]));
-    const pls = playlists.map((pl) => {
-      let plays = 0;
-      validIds(pl).forEach((id) => { plays += (byId.get(id) || { plays: 0 }).plays; });
-      return { name: pl.name, plays };
-    }).filter((x) => x.plays > 0).sort((a, b) => b.plays - a.plays).slice(0, 3);
     // when you listen (only from listens that have a date)
     let rhythm = null;
     if (ts.length >= 15) {
@@ -4744,7 +4730,7 @@
         streak: best, activeDays: days.size
       };
     }
-    return { now, W, rows, heard, fresh, artists, pls, rhythm, totalPlays, totalMin, estimated, anyHist };
+    return { now, W, rows, heard, fresh, artists, rhythm, totalPlays, totalMin, estimated, anyHist };
   }
 
   function openWrapped() {
@@ -4814,10 +4800,6 @@
       if (d.artists.length > 1) {
         add(1, [rise(mk('div', 'wk', 'Your top artists'), 0),
           rows(d.artists.slice(0, 5).map((a) => ({ name: a.name, num: plural(a.plays, 'listen') })))]);
-      }
-      if (d.pls.length) {
-        add(4, [rise(mk('div', 'wk', 'Your top playlists'), 0),
-          rows(d.pls.map((p) => ({ name: p.name, num: plural(p.plays, 'listen') })))]);
       }
       if (d.fresh.length) {
         const n = mk('div', 'wbig');
@@ -5016,7 +4998,6 @@
       top: d.heard.slice(0, 5).map((r) => ({ title: r.title, plays: r.plays })),
       pills: [
         d.artists[0] ? 'Top artist: ' + d.artists[0].name : '',
-        d.pls[0] ? 'Top playlist: ' + d.pls[0].name : '',
         d.rhythm ? d.rhythm.persona : '',
         d.rhythm && d.rhythm.streak > 1 ? plural(d.rhythm.streak, 'day') + ' streak' : '',
         d.fresh.length ? plural(d.fresh.length, 'new find') : ''
