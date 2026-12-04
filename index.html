@@ -11428,7 +11428,7 @@
         go(dot(30, 'radial-gradient(circle, #fff 0, #fff 22%, rgba(255, 240, 170, .85) 40%, rgba(255, 240, 170, 0) 70%)', cx, cy), // the clash
           [{ transform: 'scale(.2)', opacity: 0 }, { transform: 'scale(1.2)', opacity: 1, offset: 0.25 }, { transform: 'scale(1.9)', opacity: 0 }], 460, CL, 'ease-out');
         go(bit(TP.star, 30, '#ffffff', cx, cy), [{ transform: 'scale(0) rotate(0deg)', opacity: 0 }, { transform: 'scale(1) rotate(45deg)', opacity: 1, offset: 0.3 }, { transform: 'scale(0) rotate(120deg)', opacity: 0 }], 520, CL);
-        n(18).forEach(() => toss(dot(rand(2, 4), pick(['#ffffff', '#fff1a8', '#ffc15e']), cx, cy), rand(-300, 300), -rand(40, 260), 520, rand(450, 800), CL + rand(0, 40), 0));
+        n(18).forEach(() => setTimeout(() => { if (host.isConnected) toss(dot(rand(2, 4), pick(['#ffffff', '#fff1a8', '#ffc15e']), cx, cy), rand(-300, 300), -rand(40, 260), 520, rand(450, 800), 0, 0); }, CL + rand(0, 40))); // made at the moment of the clash: waiting in place would show them as a dot from the start
         n(8).forEach((i) => { const e = bit(TP.star, rand(8, 16), pick(['#ffffff', '#b9d9ff', '#ffe36b']), at(), y0 + rand(0, h)); go(e, [{ transform: 'scale(0) rotate(0deg)', opacity: 0 }, { transform: 'scale(1) rotate(90deg)', opacity: 1, offset: 0.4 }, { transform: 'scale(0) rotate(180deg)', opacity: 0 }], rand(600, 900), 200 + i * 80); });
         break;
       }
