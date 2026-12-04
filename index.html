@@ -474,7 +474,8 @@
     footer.rise .controls button:nth-child(7) { animation-delay: .46s; }
     footer.rise .controls button.play { position: relative; animation: fPlay .75s cubic-bezier(.2, 1.8, .4, 1) .3s backwards; }
     footer.rise .controls button.play::after { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--accent); pointer-events: none; animation: fRing .8s ease-out .42s both; }
-    footer.ghost { z-index: 6; pointer-events: none; animation: footerGhost .28s both; }
+    /* the shadow fills the strip under the ghost while it hops up, so the incoming idle bar can't peek out below it */
+    footer.ghost { z-index: 6; pointer-events: none; box-shadow: 0 90px 0 0 var(--panel); animation: footerGhost .28s both; }
     footer.ghost .controls button { animation: fBye .18s ease-in both; }
     footer.ghost .controls button:nth-child(2) { animation-delay: .01s; }
     footer.ghost .controls button:nth-child(3) { animation-delay: .02s; }
