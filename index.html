@@ -10453,11 +10453,14 @@
       paintPlayIcon();
       setPlaybackState(userPaused ? 'paused' : 'playing');
     });
-    el.addEventListener('pause', () => {
+    el.addEventListener('pause', (ev) => {
       if (!mine() || el.ended) return;
       if (swapping && Date.now() - swapAt < SWAP_GRACE) {
-        // Our own source swap may fire a pause too, but so can a real one (headphones pulled right then).
-        // Look again once the swap has settled instead of ignoring it for good.
+        // Our own source swap fires its pause right when the swap starts. A pause that was created clearly later
+        // than that is a real one (headphones pulled mid-swap): stop at once instead of hoping a re-check sees it,
+        // because the swap's own play() can start the sound again before the re-check runs.
+        const born = Date.now() - (performance.now() - ev.timeStamp); // when the event was created, not when it got handled
+        if (isMobile && !recovering && ev.timeStamp > 0 && ev.timeStamp < performance.now() + 50 && born - swapAt > 250) { hardStop(); return; }
         setTimeout(() => systemPauseCheck(el), 450);
         return;
       }
@@ -10497,6 +10500,10 @@
     el.addEventListener('loadedmetadata', () => { if (mine() && !userPaused && !onSilence) { paintSeek(); updatePosition(); if (curId !== null) { recordDuration(curId, el.duration); if (skipSilence) { queueSilence(curId, el.duration); prefetchSilence(); } } } });
     el.addEventListener('seeked', () => { if (mine() && !userPaused && !onSilence) { preEnding = null; updatePosition(); } });
     el.addEventListener('ended', () => { if (mine() && !userPaused && !onSilence) advanceFromEnded(); });
+    // iOS / Safari: the sound moved from an AirPlay / wireless target back to the device
+    el.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', () => {
+      if (mine() && !el.webkitCurrentPlaybackTargetIsWireless && (musicRunning() || (userPaused && !silenceStopped))) outputLost();
+    });
     el.addEventListener('error', () => {
       if (!mine() || curId === null || userPaused || onSilence) return;
       const s = songById(curId);
@@ -10516,9 +10523,10 @@
   const swapActive = () => swapping && Date.now() - swapAt < SWAP_GRACE;
   const musicRunning = () => curId !== null && !userPaused && !onSilence && !recovering;
   // The element is paused although we never asked for that: treat it like a normal pause.
-  function systemPauseCheck(el) {
-    if (el !== audio || curId === null || recovering || el.ended || (userPaused ? silenceStopped : !isMobile && onSilence)) return;
-    if (swapActive()) { setTimeout(() => systemPauseCheck(el), 450); return; }
+  function systemPauseCheck(el, tries = 0) {
+    if (el !== audio || curId === null || el.ended || (userPaused ? silenceStopped : !isMobile && onSilence)) return;
+    // a swap or an audio recovery is still running: look again shortly instead of forgetting the pause for good
+    if (recovering || swapActive()) { if (tries < 20) setTimeout(() => systemPauseCheck(el, tries + 1), 450); return; }
     if (!el.paused) return;
     if (isMobile) hardStop(); else if (musicRunning()) pauseMusic();
   }
@@ -10530,8 +10538,10 @@
   }
   // Stops all sound, including the silent loop, the alarm and any timer that could start sound again.
   // The song and position are kept, so play resumes where it was.
+  let routeLostAt = 0; // when the last hard stop happened; a late "pause" or "play" command from the system right after it is only an echo
   function hardStop() {
     if (curId === null) return;
+    routeLostAt = Date.now();
     if (!userPaused) {
       pausePos = audio.currentTime || 0;
       if (!onSilence && audio.duration && isFinite(audio.duration)) pauseDur = audio.duration;
@@ -10554,6 +10564,13 @@
       if (++wdHits >= 2) { wdHits = 0; if (isMobile) hardStop(); else pauseMusic(); }
     } else wdHits = 0;
   }, 1000);
+  // the page may have been frozen while the screen was locked; as soon as it runs again, catch a pause that nobody saw
+  const catchUp = () => {
+    if (isMobile && musicRunning() && !swapActive() && audio.paused && !audio.ended && audio.readyState >= 1) hardStop();
+  };
+  document.addEventListener('visibilitychange', catchUp);
+  window.addEventListener('pageshow', catchUp);
+  window.addEventListener('focus', catchUp);
   // desktop and Android: an audio output disappeared from the device list
   (() => {
     const md = navigator.mediaDevices;
@@ -10592,12 +10609,19 @@
   if ('mediaSession' in navigator) {
     const set = (a, h) => { try { navigator.mediaSession.setActionHandler(a, h); } catch { /* unsupported */ } };
     set('play', () => {
+      // a stray "play" from a Bluetooth device right after the output was lost must not blast the song from the speaker
+      if (userPaused && silenceStopped && Date.now() - routeLostAt < 1500) return;
       if (userPaused) resumeMusic();
       else if (audio.paused) audio.play().catch(() => {});
     });
     set('pause', () => {
       // While we play silence, iOS may still show a "playing" state, so a tap there means "resume".
-      if (userPaused) { if (Date.now() - pausedAt > 150) resumeMusic(); } // only a very quick echo of our own pause is ignored
+      if (userPaused) {
+        // After a hard stop nothing is playing, so a "pause" command can only be a late echo of the headphones leaving
+        // (iOS sends one too): turning it into a resume played the song out of the phone's speaker.
+        if (silenceStopped || Date.now() - routeLostAt < 5000) return;
+        if (Date.now() - pausedAt > 150) resumeMusic(); // only a very quick echo of our own pause is ignored
+      }
       else pauseMusic();
     });
     set('previoustrack', prev);
