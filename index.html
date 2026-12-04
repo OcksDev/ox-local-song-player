@@ -949,6 +949,9 @@
   li.aritem .title { font-size: 18px; }
   li.aritem .meta { font-size: 13px; }
   li.aritem .chev { flex: none; width: 22px; height: 22px; margin-right: 8px; fill: var(--muted); }
+  html.asleep *, html.asleep *::before, html.asleep *::after { animation-play-state: paused !important; transition: none !important; }
+  html.asleep body { visibility: hidden !important; }
+  html.asleep body * { visibility: hidden !important; }
 </style>
 </head>
 <body>
@@ -3687,6 +3690,7 @@
   // Song change: the old title slides out, the new one slides in (next = from the right, previous = from the left).
   let shownId = null, chgTimer = null;
   function animateSongChange(oldTitle, dir) {
+    if (document.hidden) return; // screen locked: no animation
     if (reduceMotion()) return;
     const kind = dir > 0 ? 'next' : dir < 0 ? 'prev' : 'new';
     const now = $('#now');
@@ -9272,6 +9276,7 @@
     w(36, 'data'); v.setUint32(40, bytes, true);
     return new Blob([buf], { type: 'audio/wav' });
   }
+  const isMobile = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   // ONE audio element does everything. "Pausing" swaps it to a silent loop, so iOS keeps the app awake
   // but only ever sees a single media item. The song and its position are remembered for resuming.
   const silentUrl = URL.createObjectURL(silentWav());
@@ -10189,6 +10194,7 @@
     }
   }
   function animateRewind(fromT, dur) {
+    if (document.hidden) return; // screen locked: no animation
     if (reduceMotion() || !dur || !(fromT > 0.3)) return;
     const my = ++seekTweenGen;
     const p0 = Math.min(1, fromT / dur);
@@ -10378,6 +10384,8 @@
         setTimeout(() => systemPauseCheck(el), 450);
         return;
       }
+      // phones and tablets: a pause we did not ask for (headphones gone) stops everything, silent loop included
+      if (isMobile) { if (!(userPaused && silenceStopped) && !recovering) hardStop(); return; }
       if (userPaused) {
         // iOS paused our silent loop (for example an interruption): bring it back unless we stopped it on purpose
         if (!silenceStopped && Date.now() - lastRestart > 1000) { lastRestart = Date.now(); el.play().catch(() => {}); }
@@ -10432,20 +10440,41 @@
   const musicRunning = () => curId !== null && !userPaused && !onSilence && !recovering;
   // The element is paused although we never asked for that: treat it like a normal pause.
   function systemPauseCheck(el) {
-    if (el !== audio || !musicRunning() || el.ended) return;
+    if (el !== audio || curId === null || recovering || el.ended || (userPaused ? silenceStopped : !isMobile && onSilence)) return;
     if (swapActive()) { setTimeout(() => systemPauseCheck(el), 450); return; }
-    if (el.paused) pauseMusic();
+    if (!el.paused) return;
+    if (isMobile) hardStop(); else if (musicRunning()) pauseMusic();
   }
   // Pauses the music because an output went away, whatever the element itself reports.
   function outputLost() {
+    if (isMobile) { hardStop(); return; }
     if (!musicRunning()) return;
     pauseMusic();
+  }
+  // Stops all sound, including the silent loop, the alarm and any timer that could start sound again.
+  // The song and position are kept, so play resumes where it was.
+  function hardStop() {
+    if (curId === null) return;
+    if (!userPaused) {
+      pausePos = audio.currentTime || 0;
+      if (!onSilence && audio.duration && isFinite(audio.duration)) pauseDur = audio.duration;
+      userPaused = true;
+      pausedAt = Date.now();
+    }
+    pauseGen++; advanceToken++; playStartToken++;
+    clearTimeout(stallTimer); clearTimeout(silenceTimer);
+    silenceStopped = true;
+    swapping = false;
+    sleepClear();
+    stopAlarm(false);
+    try { audio.pause(); audio.muted = false; } catch { /* ignore */ }
+    paintPlayIcon(); paintSeek(); setPlaybackState('paused'); clearPosition();
   }
   // watchdog: playing according to the app, but the element sits paused (two checks in a row, so a swap never trips it)
   let wdHits = 0;
   setInterval(() => {
     if (musicRunning() && !swapActive() && audio.paused && !audio.ended && audio.readyState >= 1) {
-      if (++wdHits >= 2) { wdHits = 0; pauseMusic(); }
+      if (++wdHits >= 2) { wdHits = 0; if (isMobile) hardStop(); else pauseMusic(); }
     } else wdHits = 0;
   }, 1000);
   // desktop and Android: an audio output disappeared from the device list
@@ -12592,10 +12621,22 @@
   // coming back to the foreground: restart the scene loop and catch every on-screen readout up in one go
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
+    if (fx) fxMeasure();
     if (fx && !fxRaf) { fxLast = performance.now(); fxRaf = requestAnimationFrame(fxTick); }
     try { paintPlayIcon(); paintSeek(); paintSleep(); updatePosition(); } catch { /* ignore */ }
     if (listDirty) { listDirty = false; try { renderList(); } catch { /* ignore */ } }
   });
+
+  // screen locked / app in the background: freeze every animation, draw nothing, drop the scene canvas
+  function setAsleep() {
+    const off = document.hidden;
+    document.documentElement.classList.toggle('asleep', off);
+    if (!off) return;
+    if (fxRaf) { cancelAnimationFrame(fxRaf); fxRaf = 0; }
+    fxCanvas.width = fxCanvas.height = 0; // frees its memory; fxMeasure sizes it again on return
+  }
+  document.addEventListener('visibilitychange', setAsleep);
+  setAsleep();
 
   // say hello once on the day a holiday theme turns on by itself
   function greetTheme() {
