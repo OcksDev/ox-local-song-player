@@ -771,7 +771,6 @@
   html[data-theme="valentine"] .homebrand b i:nth-child(even) { color: #ff8fb6; }
   html[data-theme="valentine"] .homebrand b i:nth-child(3) { color: #ffc2d8; text-shadow: 0 0 18px rgba(255, 143, 182, .7); }
   html[data-theme="stpatrick"] .homebrand b i { color: #34d870; text-shadow: 0 0 14px rgba(52, 216, 112, .35); }
-  html[data-theme="stpatrick"] .homebrand b i:nth-child(even) { color: #7ce89f; }
   html[data-theme="stpatrick"] .homebrand b i:nth-child(1) { color: #f2c94c; text-shadow: 0 0 16px rgba(242, 201, 76, .6); }
   html[data-theme="easter"] .homebrand b i:nth-child(1) { color: #ffa3d1; }
   html[data-theme="easter"] .homebrand b i:nth-child(2) { color: #ffe28a; }
@@ -846,9 +845,6 @@
     html[data-theme="valentine"] .homebrand b.hit i { animation: tLove .9s ease-out both; animation-delay: calc(var(--i) * .06s); }
     @keyframes tLove { 0% { transform: none; } 40% { transform: translateY(-14px) rotateY(180deg) scale(1.25); color: #ffc2d8; text-shadow: 0 0 22px #ff5c95; } 100% { transform: rotateY(360deg); } }
     /* St. Patrick's: the O is a gold coin that flips now and then; tap and every letter hops, the coin spins twice */
-    /* St. Patrick's: the letters dance a little jig while the O is a spinning gold coin; tap and they hop in a wave */
-    html[data-theme="stpatrick"] .homebrand b i { animation: tJig 2.4s ease-in-out infinite; animation-delay: calc(var(--i) * -.3s); }
-    @keyframes tJig { 0%, 100% { transform: translateY(0) rotate(-3deg); } 50% { transform: translateY(-4px) rotate(3deg); } }
     html[data-theme="stpatrick"] .homebrand b i:nth-child(1) { animation: tCoin 3.6s ease-in-out infinite; }
     @keyframes tCoin { 0%, 70% { transform: perspective(260px) rotateY(0); } 90%, 100% { transform: perspective(260px) rotateY(360deg); } }
     html[data-theme="stpatrick"] .homebrand b.hit i { animation: tHopG .6s ease-out both; animation-delay: calc(var(--i) * .06s); }
@@ -11343,24 +11339,6 @@
       case 'stpatrick':
         n(16).forEach((i) => { const [x, y] = spot(); toss(dot(rand(9, 14), pick(['#f2c94c', '#ffd84d', '#e0b02a']), x, y, 'coin'), outward(x), -rand(170, 340), 700, rand(1100, 1500), i * 35 + rand(0, 80), rand(-240, 240), rand(10, 24)); });
         n(6).forEach((i) => { const [x, y] = spot(); go(bit(TP.star, rand(8, 14), pick(['#fff4c7', '#f2c94c', '#3ccf7a']), x, y), [{ transform: 'scale(0) rotate(0deg)', opacity: 0 }, { transform: 'scale(1) rotate(90deg)', opacity: 1, offset: 0.4 }, { transform: 'scale(0) rotate(180deg)', opacity: 0 }], rand(500, 800), i * 90); });
-        { // a rainbow draws itself over the title, then fades
-          const W = x1 - x0, ns = 'http://www.w3.org/2000/svg', cols7 = ['#ff6b6b', '#ffa94d', '#ffe066', '#69db7c', '#4dabf7', '#9775fa'];
-          const svg = document.createElementNS(ns, 'svg');
-          svg.setAttribute('class', 'hbp'); svg.setAttribute('width', W + 20); svg.setAttribute('height', 40);
-          svg.style.cssText += 'left:' + (x0 - 10) + 'px;top:' + (y0 - 30) + 'px;overflow:visible;';
-          cols7.forEach((col, k) => {
-            const rx = W / 2 - k * 3.2, ry = 34 - k * 3.2, cx = W / 2 + 10;
-            const path = document.createElementNS(ns, 'path');
-            path.setAttribute('d', 'M' + (cx - rx) + ',40 A' + rx + ',' + ry + ' 0 0 1 ' + (cx + rx) + ',40');
-            path.setAttribute('fill', 'none'); path.setAttribute('stroke', col); path.setAttribute('stroke-width', '3.2'); path.setAttribute('stroke-linecap', 'round');
-            svg.appendChild(path);
-            const len = path.getTotalLength();
-            path.style.strokeDasharray = len + ' ' + len;
-            path.animate([{ strokeDashoffset: len }, { strokeDashoffset: 0 }], { duration: 520, delay: k * 40, easing: 'cubic-bezier(.2, .8, .3, 1)', fill: 'both' });
-          });
-          host.appendChild(svg);
-          svg.animate([{ opacity: 1 }, { opacity: 1, offset: 0.6 }, { opacity: 0 }], { duration: 1500, fill: 'both' }).onfinish = () => svg.remove();
-        }
         break;
       case 'easter':
         n(10).forEach((i) => { const [x, y] = spot(); toss(dot(rand(12, 17), pick(cols), x, y, 'egg'), outward(x), -rand(150, 300), 650, rand(1200, 1600), i * 50 + rand(0, 80), rand(-220, 220)); });
@@ -11498,7 +11476,7 @@
     { id: 'valentine', name: "Valentine's Day", when: 'Feb 14', hello: "Happy Valentine's Day!",
       ink: '#0a0207', panel: '#210a17', panel2: '#3e142c', text: '#fdeef5', muted: '#c497ac', accent: '#ff5c95', accentInk: '#1a0010',
       stars: ['#ff5c95', '#ff8fb6', '#ffc2d8', '#e8336f', '#ffd9e7', '#ff7aa8'] },
-    { id: 'stpatrick', name: "St. Patrick's Day", when: 'Mar 17', hello: "Happy St. Patrick's Day! L\u00e1 Fh\u00e9ile P\u00e1draig sona duit!",
+    { id: 'stpatrick', name: "St. Patrick's Day", when: 'Mar 17', hello: "Happy St. Patrick's Day!",
       ink: '#010805', panel: '#08200f', panel2: '#10391d', text: '#eefcf1', muted: '#8fb89a', accent: '#34d870', accentInk: '#001a08',
       stars: ['#34d870', '#7ce89f', '#b6f5c9', '#1fae52', '#f2c94c', '#5fe08b'] },
     { id: 'easter', name: 'Easter', when: 'Easter Sunday', hello: 'Happy Easter!',
@@ -11878,17 +11856,14 @@
       } };
     },
 
-    // St. Patrick's: rolling green hills sit on the player bar under a shimmering rainbow that ends in a pot of gold. Coins pop out of
-    // the pot, bounce and fade; fireflies glow and wander; four-leaf clovers drift down behind the hills, and now and then one does a lucky spin
+    // St. Patrick's: four-leaf clovers drift down from the top, tumbling and swaying; now and then one does a lucky
+    // spin with a sparkle, and a rainbow comes and goes
     stpatrick() {
       const gl = glinter('#f2c94c');
-      const newClover = (cl, top) => Object.assign(cl, { x: rand(0, S.W), y: top ? -24 : rand(-24, S.foot), s: rand(14, 24), vy: rand(22, 46), ph: rand(0, 6.3),
+      const newClover = (cl, top) => Object.assign(cl, { x: rand(0, S.W), y: top ? -24 : rand(-24, S.foot), s: rand(14, 26), vy: rand(22, 48), ph: rand(0, 6.3),
         sway: rand(10, 22), rot: rand(0, 6.3), vr: rand(-0.9, 0.9), spin: -1, col: pick(['#34d870', '#1fae52', '#5fe08b']) });
       let clovers = null;
-      let nextLuck = 2.5, nextBurst = 1.2, nextGlint = 0.5;
-      const coins = [];
-      const flies = Array.from({ length: 14 }, () => ({ bx: rand(0.05, 0.95), by: rand(0.25, 0.9), ax: rand(14, 40), ay: rand(10, 30), sx: rand(0.15, 0.4), sy: rand(0.15, 0.45), ph: rand(0, 6.3), r: rand(6, 11) }));
-      const hy = (x) => S.foot - 12 - 8 * (0.5 + 0.5 * Math.sin(x / 63 + 1)) - 5 * (0.5 + 0.5 * Math.sin(x / 27)); // the front hill's top edge
+      let nextLuck = 2.5, nextGold = 0;
       const clover = (c, x, y, s, rot) => {
         c.save();
         c.translate(x, y); c.rotate(rot);
@@ -11900,15 +11875,19 @@
         }
         c.restore();
       };
-      const hill = (c, base, amp, f, ph, col, a) => {
-        c.globalAlpha = a; c.fillStyle = col;
-        c.beginPath(); c.moveTo(0, S.foot + 2);
-        for (let x = 0; x <= S.W + 8; x += 8) c.lineTo(x, S.foot - base - amp * (0.5 + 0.5 * Math.sin(x * f + ph)));
-        c.lineTo(S.W + 8, S.foot + 2); c.closePath(); c.fill();
-      };
       return { frame(c, dt, t) {
-        // clovers first, so they slip behind the hills
-        if (!clovers) clovers = Array.from({ length: 11 }, () => newClover({}, false));
+        // the rainbow fades in over the top half for a while, with gold twinkling at its end
+        const ph = t % 26;
+        const ra = ph < 3 ? ph / 3 : ph < 11 ? 1 : ph < 14 ? 1 - (ph - 11) / 3 : 0;
+        if (ra > 0) {
+          const cx = S.W * 0.5, cy = S.foot * 0.62, R = Math.max(S.W * 0.62, 200);
+          const bands = ['#ff6b6b', '#ffa94d', '#ffe066', '#69db7c', '#4dabf7', '#9775fa'];
+          c.lineWidth = 6;
+          bands.forEach((col, i) => { c.strokeStyle = col; c.globalAlpha = 0.13 * ra; c.beginPath(); c.arc(cx, cy, R - i * 6, Math.PI, Math.PI * 2); c.stroke(); });
+          c.globalAlpha = 1;
+          if (ra > 0.6 && (nextGold -= dt) <= 0) { gl.add(cx + R - 15 + rand(-22, 10), cy - rand(0, 26), rand(4, 8)); nextGold = rand(0.15, 0.4); }
+        }
+        if (!clovers) clovers = Array.from({ length: 16 }, () => newClover({}, false));
         if ((nextLuck -= dt) <= 0) {
           const cl = pick(clovers.filter((k) => k.y > 20 && k.y < S.foot - 60)) || pick(clovers);
           cl.spin = 0;
@@ -11916,7 +11895,7 @@
         }
         for (const cl of clovers) {
           cl.y += cl.vy * dt; cl.rot += cl.vr * dt; cl.ph += dt;
-          if (cl.y > S.foot + 30) { newClover(cl, true); continue; }
+          if (cl.y > S.foot + 30) { newClover(cl, true); continue; } // slips behind the player bar, then starts again at the top
           let sc = 1, r = cl.rot;
           const x = cl.x + Math.sin(cl.ph * 0.9) * cl.sway, y = cl.y;
           if (cl.spin >= 0) {
@@ -11926,74 +11905,9 @@
             if (cl.spin > 0.5 && !cl.sparked) { cl.sparked = true; for (let i = 0; i < 4; i++) gl.add(x + rand(-cl.s, cl.s), y + rand(-cl.s, cl.s), rand(4, 7)); }
             if (cl.spin >= 1) { cl.spin = -1; cl.sparked = false; cl.rot = r; }
           }
-          c.globalAlpha = 0.3; c.fillStyle = cl.col;
+          c.globalAlpha = 0.36; c.fillStyle = cl.col;
           clover(c, x, y, cl.s * sc, r);
         }
-        // the rainbow: a bright shimmer runs along each band, and it ends in the pot of gold on the right
-        const R = Math.min(S.W * 0.4, S.foot * 0.55), cx = S.W * 0.46, px = cx + R, py = hy(px) + 2, yb = py - 6;
-        const bands = ['#ff6b6b', '#ffa94d', '#ffe066', '#69db7c', '#4dabf7', '#9775fa'];
-        c.lineWidth = 5; c.lineCap = 'butt';
-        bands.forEach((col, i) => {
-          c.strokeStyle = col;
-          const rr = R - i * 5;
-          for (let k = 0; k < 28; k++) {
-            const a0 = Math.PI + k / 28 * Math.PI, a1 = Math.PI + (k + 1.2) / 28 * Math.PI;
-            c.globalAlpha = 0.12 + 0.12 * (0.5 + 0.5 * Math.sin(t * 1.6 - k * 0.45 - i * 0.5));
-            c.beginPath(); c.arc(cx, yb, rr, a0, a1); c.stroke();
-          }
-        });
-        // hills
-        hill(c, 26, 14, 0.011, 0.6, '#0e5a2a', 0.5);
-        c.globalAlpha = 0.78; c.fillStyle = '#083d1c';
-        c.beginPath(); c.moveTo(0, S.foot + 2);
-        for (let x = 0; x <= S.W + 8; x += 8) c.lineTo(x, hy(x));
-        c.lineTo(S.W + 8, S.foot + 2); c.closePath(); c.fill();
-        c.globalAlpha = 0.5; c.strokeStyle = '#34d870'; c.lineWidth = 1.2; // a bright edge along the front hill
-        c.beginPath();
-        for (let x = 0; x <= S.W + 8; x += 8) { if (x) c.lineTo(x, hy(x)); else c.moveTo(x, hy(x)); }
-        c.stroke();
-        // the pot of gold
-        c.save();
-        c.translate(px, py);
-        c.globalAlpha = 0.95;
-        c.fillStyle = '#17130c'; c.beginPath(); c.arc(0, -11, 13, 0, Math.PI); c.fill();
-        c.fillStyle = '#f2c94c'; c.beginPath(); c.ellipse(0, -12, 11, 6, 0, Math.PI, Math.PI * 2); c.fill();
-        c.fillStyle = '#fff4c7';
-        for (let k = 0; k < 3; k++) { c.globalAlpha = 0.5 + 0.4 * Math.sin(t * 3 + k * 2); c.beginPath(); c.arc(-5 + k * 5, -15 + (k % 2) * 2, 1.4, 0, 7); c.fill(); }
-        c.globalAlpha = 0.95; c.fillStyle = '#2a2418'; c.beginPath(); c.ellipse(0, -11, 14, 3.6, 0, 0, 7); c.fill();
-        c.fillStyle = '#f2c94c'; c.beginPath(); c.ellipse(0, -11.6, 10, 2.2, 0, Math.PI, Math.PI * 2); c.fill();
-        c.restore();
-        // coins pop out of the pot, bounce on the hill, and fade
-        if ((nextBurst -= dt) <= 0) {
-          nextBurst = rand(2.5, 4.5);
-          for (let i = 0; i < 8; i++) coins.push({ x: px + rand(-6, 6), y: py - 16, vx: rand(-110, 60), vy: -rand(170, 280), ph: rand(0, 6.3), vp: rand(8, 16), bounced: false, fade: 0 });
-          gl.add(px, py - 20, 7);
-        }
-        for (let i = coins.length - 1; i >= 0; i--) {
-          const k = coins[i];
-          k.vy += 520 * dt; k.x += k.vx * dt; k.y += k.vy * dt; k.ph += k.vp * dt;
-          const ground = hy(k.x) - 2;
-          if (k.vy > 0 && k.y >= ground) {
-            if (!k.bounced) { k.bounced = true; k.y = ground; k.vy *= -0.35; k.vx *= 0.5; gl.add(k.x, ground - 4, rand(3, 5)); }
-            else { k.y = ground; k.vy = 0; k.vx = 0; k.vp = 0; k.fade += dt / 0.7; if (k.fade >= 1) { coins.splice(i, 1); continue; } }
-          }
-          c.globalAlpha = 0.9 * (1 - k.fade);
-          const w = Math.max(1, 6 * Math.abs(Math.cos(k.ph)));
-          c.fillStyle = '#c9971c'; c.beginPath(); c.ellipse(k.x, k.y, w + 1, 7, 0, 0, 7); c.fill();
-          c.fillStyle = '#f2c94c'; c.beginPath(); c.ellipse(k.x, k.y, w, 5.6, 0, 0, 7); c.fill();
-        }
-        // fireflies
-        c.globalCompositeOperation = 'lighter';
-        for (const f of flies) {
-          const x = f.bx * S.W + Math.sin(t * f.sx + f.ph) * f.ax, y = f.by * S.foot + Math.cos(t * f.sy + f.ph * 1.3) * f.ay;
-          const a = 0.5 * Math.max(0, Math.sin(t * 1.3 + f.ph * 2)) + 0.06;
-          const g = c.createRadialGradient(x, y, 0, x, y, f.r);
-          g.addColorStop(0, 'rgba(210, 255, 110, ' + a + ')'); g.addColorStop(1, 'rgba(210, 255, 110, 0)');
-          c.globalAlpha = 1; c.fillStyle = g;
-          c.beginPath(); c.arc(x, y, f.r, 0, 7); c.fill();
-        }
-        c.globalCompositeOperation = 'source-over';
-        if ((nextGlint -= dt) <= 0) { gl.add(px + rand(-12, 12), py - rand(14, 24), rand(3, 6)); nextGlint = rand(0.3, 0.8); }
         c.globalAlpha = 1;
         gl.frame(c, dt);
       } };
