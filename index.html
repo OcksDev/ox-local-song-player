@@ -3732,7 +3732,7 @@
     $('#nowArea').classList.toggle('active', curId !== null);
     const ft = document.querySelector('footer');
     if (ft.classList.contains('idle') !== (curId === null)) animateFooter(ft, curId === null);
-    const cs = curId !== null ? songById(xfHolding() ? xfUi.prev : curId) : null; // mid-crossfade the label still shows the ending song
+    const cs = curId !== null ? songById(curId) : null;
     const art = cs ? songArtist(cs) : '';
     const na = $('#nowArtist');
     na.textContent = art;
@@ -9559,22 +9559,7 @@
     try { sp.el.pause(); sp.el.removeAttribute('src'); sp.el.load(); } catch { /* ignore */ }
     URL.revokeObjectURL(sp.url);
   }
-  // The title, lock-screen info, current-row highlight and seek bar switch to the new song halfway through the overlap
-  // (xfUi holds that switch until then). flush = false throws it away because the caller paints the screen itself.
-  let xfUi = null; // { id, prev, fn, timer }
-  const xfHolding = () => !!(xfUi && xfGhost);
-  function xfShow() {
-    const u = xfUi;
-    xfUi = null;
-    if (!u) return;
-    clearTimeout(u.timer);
-    if (curId !== u.id) return;
-    u.fn();
-    updatePosition();
-    paintSeek();
-  }
-  function xfKill(flush = true) { // end an overlap at once; whatever is playing now goes back to full volume
-    if (flush) xfShow(); else if (xfUi) { clearTimeout(xfUi.timer); xfUi = null; }
+  function xfKill() { // end an overlap at once; whatever is playing now goes back to full volume
     const g = xfGhost;
     xfGhost = null;
     if (!g) return;
@@ -9630,6 +9615,7 @@
     volAttach(); // desktop volume slider: route the new element through the gain node too
     el.loop = loop;
     try { el.volume = 0; } catch { /* ignore */ }
+    el.dispatchEvent(new Event('loadedmetadata')); // it loaded before it was bound: let the usual handler run now
     const g = { old, oldUrl: h.oldUrl, inEl: el, t0: performance.now(), ms: h.secs * 1000, timer: null };
     xfGhost = g;
     g.timer = setInterval(() => {
@@ -9664,8 +9650,7 @@
     if (!s) return;
     const hand = xfHand && xfHand.id === id ? xfHand : null; // the crossfade hand-over: the song is already loaded in a spare element
     xfHand = null;
-    const prevId = curId;
-    if (!hand) xfKill(false); // anything else (a tap, Next, Previous) ends an overlap in progress; this call paints the screen itself
+    if (!hand) xfKill(); // anything else (a tap, Next, Previous) ends an overlap in progress
     if (dir === 0) skipStack = []; // picked by hand, not stepped with Next/Previous
     if (curId !== null && curId !== id) pushHist(curId);
     fxMedia();
@@ -9714,19 +9699,13 @@
       startAudio();
     }
     setPlaybackState('playing');
-    const showSong = () => {
-      $('#now').textContent = songTitle(s);
-      setSessionMeta(s);
-      paintSongChange();
-      if (!wasIdle && shownId !== null && shownId !== id) animateSongChange(oldTitle, dir);
-      shownId = id;
-      const cur = $('#list .current');
-      if (cur && !holdScroll) cur.scrollIntoView({ block: 'nearest' });
-    };
-    if (hand) {
-      xfUi = { id, prev: prevId, fn: showSong, timer: setTimeout(xfShow, hand.secs * 500) }; // halfway through the fade
-      hand.el.dispatchEvent(new Event('loadedmetadata')); // it loaded before it was bound: let the usual handler run now
-    } else showSong();
+    $('#now').textContent = songTitle(s);
+    setSessionMeta(s);
+    paintSongChange();
+    if (!wasIdle && shownId !== null && shownId !== id) animateSongChange(oldTitle, dir);
+    shownId = id;
+    const cur = $('#list .current');
+    if (cur && !holdScroll) cur.scrollIntoView({ block: 'nearest' });
   }
 
   function togglePlay() {
@@ -10490,10 +10469,9 @@
   }
   function paintSeek() {
     if (seekTweening) return;
-    const se = xfHolding() ? xfGhost.old : audio; // during the first half of a crossfade the bar still follows the song that is ending
-    let dur = userPaused ? pauseDur : se.duration;
+    let dur = userPaused ? pauseDur : audio.duration;
     if (seekHold && !userPaused && (onSilence || !(dur > 0 && isFinite(dur)))) dur = pauseDur; // still loading: show the known length
-    let t = userPaused ? pausePos : se.currentTime;
+    let t = userPaused ? pausePos : audio.currentTime;
     // right after a seek some browsers still report the old spot for a moment; keep showing where you let go
     if (seekHold && !userPaused) {
       if (onSilence) t = seekHold.t; // resuming: the silent loop is still in the element
@@ -10660,12 +10638,9 @@
       // looping without the silence: go back to where the sound starts
       if (el.loop && cutEnd && left <= 0 && preEnding !== curId && !el.seeking) { silenceSeek(sil.inn, true); return; }
       // crossfade / gapless: load the next song a little ahead, then overlap the two when this one is nearly over
-      // The overlap starts XF_SECS before the end of the FILE, or, when a silent tail is being skipped, where the song's
-      // sound ends (so the ending is heard in full and the next song fades in over the quiet tail).
       if (xfActive() && !el.loop && isFinite(d) && d >= XF_MIN_SECS && preEnding !== curId && !xfGhost) {
-        const fileLeft = d - t;
         if (left <= XF_SECS + 12) xfPrepare();
-        if ((fileLeft <= XF_SECS || (cutEnd && left <= 0)) && fileLeft > 0.7 && xfTry(Math.min(XF_SECS, fileLeft))) return;
+        if (left <= XF_SECS && left > 0.7 && xfTry(left)) return;
       }
       if (!el.loop && isFinite(d) && d > 3 && left <= margin && preEnding !== curId) {
         preEnding = curId;
@@ -10777,7 +10752,7 @@
   }
   function updatePosition() {
     if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState) return;
-    if (userPaused || !audio.duration || !isFinite(audio.duration) || xfHolding()) return;
+    if (userPaused || !audio.duration || !isFinite(audio.duration)) return;
     try {
       navigator.mediaSession.setPositionState({ duration: audio.duration, playbackRate: audio.playbackRate, position: Math.min(seekHold ? seekHold.t : audio.currentTime, audio.duration) });
     } catch { /* ignore */ }
