@@ -11448,19 +11448,39 @@
       case 'thanksgiving':
         n(11).forEach((i) => { const e = bit(TP.leaf, rand(14, 24), pick(cols), at(), y0 + rand(-10, 8)); const dx = rand(-30, 30); go(e, [{ transform: 'translate(0, 0) rotate(0deg)', opacity: 0 }, { opacity: 1, offset: 0.15 }, { transform: 'translate(' + dx + 'px, ' + h * 0.9 + 'px) rotate(' + rand(120, 300) + 'deg)', opacity: 1, offset: 0.55 }, { transform: 'translate(' + -dx + 'px, ' + (h * 1.9) + 'px) rotate(' + rand(300, 540) + 'deg)', opacity: 0 }], rand(1500, 2100), i * 90, 'ease-in-out'); });
         break;
-      case 'christmas':
-        n(16).forEach((i) => { // snow drifts down, swaying side to side
-          const e = bit(TP.flake, rand(8, 18), pick(['#ffffff', '#c9f2d8', '#e8f4ff']), at(), y0 - 6), dx = rand(-24, 24), sw = rand(8, 16), rot = rand(-180, 180), fr = [];
-          for (let k = 0; k <= 8; k++) { const f = k / 8; fr.push({ transform: 'translate(' + (dx * f + Math.sin(f * 9.4) * sw) + 'px, ' + (h * 1.7 * f) + 'px) rotate(' + rot * f + 'deg)', opacity: f < 0.12 ? f / 0.12 : f > 0.8 ? (1 - f) / 0.2 : 1, offset: f }); }
-          go(e, fr, rand(1400, 2000), i * 55, 'linear');
+      case 'christmas': { // a string of lights is hung over the title and switches on letter by letter, chases back and forth, then goes out
+        const lc = ['#f0414f', '#3ccf7a', '#f2c94c', '#3ccf7a', '#f0414f'];
+        const xs = Array.from(b.children).map((l) => l.offsetLeft + l.offsetWidth / 2), wy = y0 - 2, TOTAL = 3200, D = 2500;
+        const gx = xs[0] - 34, gw = xs[xs.length - 1] - xs[0] + 68;
+        const pts = [[0, 1], ...xs.map((x) => [x - gx, 6]), [gw, 1]];
+        let path = 'M' + pts[0][0] + ' ' + pts[0][1];
+        for (let k = 1; k < pts.length; k++) path += ' Q' + ((pts[k - 1][0] + pts[k][0]) / 2) + ' 13 ' + pts[k][0] + ' ' + pts[k][1];
+        const wire = mkEl('div', 'hbp');
+        wire.style.cssText += 'left:' + gx + 'px;top:' + (wy - 6) + 'px;width:' + gw + 'px;height:16px;';
+        wire.innerHTML = '<svg width="' + gw + '" height="16" viewBox="0 0 ' + gw + ' 16" style="overflow:visible"><path d="' + path + '" pathLength="1" fill="none" stroke="#3c8f58" stroke-width="1.7" stroke-linecap="round" style="stroke-dasharray:1;stroke-dashoffset:1"/></svg>';
+        host.appendChild(wire);
+        wire.querySelector('path').animate([{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], { duration: 450, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'both' });
+        go(wire, [{ opacity: 1, offset: 0 }, { opacity: 1, offset: 0.86 }, { opacity: 0, offset: 1 }], TOTAL, 0, 'linear');
+        xs.forEach((x, k) => {
+          const col = lc[k % lc.length], glow = '0 0 11px 3px ' + col + 'aa', big = '0 0 20px 8px ' + col + 'dd', none = '0 0 0 0 ' + col + '00';
+          const bulb = mkEl('div', 'hbp');
+          bulb.style.cssText += 'left:' + (x - 4.5) + 'px;top:' + (wy + 2) + 'px;width:9px;height:13px;transform-origin:50% 0;border-radius:50% 50% 50% 50% / 36% 36% 64% 64%;background:radial-gradient(circle at 38% 32%, #fff 0 14%, ' + col + ' 46%, ' + col + ' 100%);';
+          bulb.innerHTML = '<span style="position:absolute;left:1.5px;top:-3px;width:6px;height:4px;background:#2f6b3f;border-radius:1px"></span>';
+          host.appendChild(bulb);
+          const fr = [
+            { transform: 'scale(.4)', opacity: 0, boxShadow: none, offset: 0 },
+            { transform: 'scale(1)', opacity: 0.35, boxShadow: none, offset: 0.08 },
+            { transform: 'scale(1.3)', opacity: 1, boxShadow: big, offset: 0.16 },
+            { transform: 'scale(1)', opacity: 1, boxShadow: glow, offset: 0.24 }];
+          for (let q = 0; q < 6; q++) { // the chase: neighbouring bulbs swap between bright and dim
+            const lit = (q + k) % 2 === 0;
+            fr.push({ transform: 'scale(1)', opacity: lit ? 1 : 0.3, boxShadow: lit ? glow : none, offset: 0.32 + q * 0.08 });
+          }
+          fr.push({ transform: 'scale(1)', opacity: 1, boxShadow: glow, offset: 0.8 }, { transform: 'scale(1)', opacity: 1, boxShadow: glow, offset: 0.9 }, { transform: 'scale(.8)', opacity: 0, boxShadow: none, offset: 1 });
+          go(bulb, fr, D, 260 + k * 110, 'linear');
         });
-        n(8).forEach((i) => { // shiny baubles pop off the letters and tumble down
-          const [x, y] = spot(), c = pick(['#f0414f', '#3ccf7a', '#f2c94c', '#e8f4ff']), e = dot(rand(9, 13), c, x, y);
-          e.style.background = 'radial-gradient(circle at 35% 30%, rgba(255, 255, 255, .9) 0 12%, ' + c + ' 46%, rgba(0, 0, 0, .35) 130%)';
-          toss(e, outward(x) * 0.8, -rand(120, 260), 700, rand(1100, 1500), i * 45 + rand(0, 60), rand(-120, 120));
-        });
-        n(8).forEach((i) => { const [x, y] = spot(); go(bit(TP.star, rand(8, 14), pick(['#fff4c7', '#f2c94c', '#ffffff']), x, y), [{ transform: 'scale(0) rotate(0deg)', opacity: 0 }, { transform: 'scale(1) rotate(90deg)', opacity: 1, offset: 0.4 }, { transform: 'scale(0) rotate(180deg)', opacity: 0 }], rand(500, 800), i * 70); });
         break;
+      }
       case 'cny':
         Array.from(b.children).forEach((l, k) => { // a little firework over each letter, one after another
           const cx = l.offsetLeft + l.offsetWidth / 2, cy = ym - 6;
