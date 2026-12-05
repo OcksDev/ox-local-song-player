@@ -5286,6 +5286,25 @@
       openSettingsMenu(true); // redraw in place with the new state
     });
     panel.appendChild(b);
+    const xb = mkButton('opt' + (crossfade ? ' member' : ''));
+    const xlabel = mkEl('span', '', 'Crossfade / Gapless Playback');
+    const xsub = document.createElement('span');
+    xsub.className = 'sub';
+    xsub.textContent = !crossfade ? 'Off: each song waits for the one before it to end'
+      : xfCanFade ? 'On: songs blend into each other with no gap (about ' + XF_SECS + ' seconds)'
+      : 'On, but this device cannot fade audio (iPhone / iPad), so songs change as before';
+    xlabel.appendChild(xsub);
+    const xtick = document.createElement('span');
+    xtick.className = 'tick';
+    xtick.textContent = crossfade ? '✓' : '';
+    xb.append(xlabel, xtick);
+    xb.addEventListener('click', () => {
+      crossfade = !crossfade;
+      try { localStorage.setItem(XF_KEY, crossfade ? '1' : '0'); } catch { /* ignore */ }
+      if (!crossfade) xfReset(); // off: end any overlap now and forget the waiting song
+      openSettingsMenu(true); // redraw in place with the new state
+    });
+    panel.appendChild(xb);
     sheetOpt(panel, 'YouTube API key' + (getYtKey() ? ' (set)' : '') + '\u2026', () => {
       closeSheet();
       afterSheet(() => { setYtKey(); openSettingsMenu(); });
@@ -9426,6 +9445,7 @@
     if (curId === null || userPaused) return;
     fxMedia();
     pausePos = posOverride !== undefined ? posOverride : (audio.currentTime || 0);
+    xfKill(); // an overlap in progress ends with the pause
     clearTimeout(stallTimer);
     if (!onSilence && audio.duration && isFinite(audio.duration)) pauseDur = audio.duration;
     userPaused = true;
@@ -9512,11 +9532,125 @@
     playById(startId);
   }
 
+  // ---------- crossfade / gapless playback ----------
+  // While a song plays, the song after it is loaded into a spare audio element. A few seconds before the end, that spare
+  // element becomes THE audio element (so everything else - seek bar, lock screen, stats - just sees the next song start)
+  // and the element that was playing carries on as a "ghost" that fades out while the new one fades in. The ghost is
+  // only ever kept alive for the length of the overlap. It needs element.volume to work, which iPhones and iPads do not
+  // allow (it is read-only there), so on those the setting does nothing and songs change exactly as before.
+  const XF_KEY = 'oxlsp-crossfade';
+  let crossfade = true;
+  try { crossfade = localStorage.getItem(XF_KEY) !== '0'; } catch { /* ignore */ }
+  const XF_SECS = 4;        // length of the overlap
+  const XF_MIN_SECS = 12;   // a song shorter than this is not faded out of
+  const xfCanFade = (() => { try { const a = new Audio(); a.volume = 0.5; return a.volume === 0.5; } catch { return false; } })();
+  let xfSpare = null;       // { id, size, el, url }: the next song, loaded and waiting
+  let xfHand = null;        // set for the duration of one next() call, so playById knows to use the spare element
+  let xfGhost = null;       // { old, oldUrl, inEl, timer, t0, ms }: an overlap in progress
+  const xfActive = () => crossfade && xfCanFade;
+  function xfNextId() {
+    const i = order.indexOf(curId);
+    return i >= 0 && i + 1 < order.length ? order[i + 1] : null;
+  }
+  function xfDrop() { // forget the waiting spare
+    const sp = xfSpare;
+    xfSpare = null;
+    if (!sp) return;
+    try { sp.el.pause(); sp.el.removeAttribute('src'); sp.el.load(); } catch { /* ignore */ }
+    URL.revokeObjectURL(sp.url);
+  }
+  function xfKill() { // end an overlap at once; whatever is playing now goes back to full volume
+    const g = xfGhost;
+    xfGhost = null;
+    if (!g) return;
+    clearInterval(g.timer);
+    try { g.inEl.volume = 1; } catch { /* ignore */ }
+    try { g.old.pause(); g.old.removeAttribute('src'); g.old.load(); } catch { /* ignore */ }
+    if (g.old.parentNode) g.old.remove();
+    if (g.oldUrl) URL.revokeObjectURL(g.oldUrl);
+  }
+  function xfReset() { xfKill(); xfDrop(); }
+  // load the next song into the spare element (cheap to call again and again)
+  function xfPrepare() {
+    const nid = xfNextId();
+    const s = nid !== null ? songById(nid) : null;
+    if (!s) { xfDrop(); return; }
+    if (xfSpare && xfSpare.id === nid && xfSpare.size === s.size) return;
+    xfDrop();
+    const el = new Audio();
+    el.preload = 'auto';
+    try { el.volume = 0; } catch { /* ignore */ }
+    if (sinkId && typeof el.setSinkId === 'function') el.setSinkId(sinkId).catch(() => { /* ignore */ });
+    const url = URL.createObjectURL(s.blob);
+    el.src = url;
+    const sil = silenceOf(nid);
+    if (sil && sil.inn > 0) el.addEventListener('loadedmetadata', () => { try { el.currentTime = sil.inn; } catch { /* ignore */ } }, { once: true });
+    el.load();
+    xfSpare = { id: nid, size: s.size, el, url };
+  }
+  // Called from the playing song's timeupdate when its end is near: start the overlap if everything is ready.
+  function xfTry(left) {
+    if (!xfActive() || loop || userPaused || onSilence || alarmActive || xfGhost || sleepAtEnd()) return false;
+    const nid = xfNextId();
+    if (nid === null || !xfSpare || xfSpare.id !== nid || xfSpare.el.readyState < 3) return false;
+    const sp = xfSpare;
+    xfSpare = null;
+    xfHand = { ...sp, old: audio, oldUrl: null, secs: Math.max(0.6, Math.min(XF_SECS, left)) };
+    preEnding = curId;
+    next(true); // goes to playById, which takes xfHand
+    if (xfHand) { // nobody took it: give up quietly
+      const h = xfHand;
+      xfHand = null;
+      try { h.el.pause(); h.el.removeAttribute('src'); h.el.load(); } catch { /* ignore */ }
+      URL.revokeObjectURL(h.url);
+      return false;
+    }
+    return true;
+  }
+  // The spare element takes over as the main audio element; the old one becomes the fading ghost.
+  function xfPromote(h, s) {
+    const old = h.old, el = h.el;
+    audio = el;
+    bindAudio(el);
+    volAttach(); // desktop volume slider: route the new element through the gain node too
+    el.loop = loop;
+    try { el.volume = 0; } catch { /* ignore */ }
+    el.dispatchEvent(new Event('loadedmetadata')); // it loaded before it was bound: let the usual handler run now
+    const g = { old, oldUrl: h.oldUrl, inEl: el, t0: performance.now(), ms: h.secs * 1000, timer: null };
+    xfGhost = g;
+    g.timer = setInterval(() => {
+      if (xfGhost !== g) { clearInterval(g.timer); return; }
+      if (audio !== g.inEl) { xfKill(); return; }
+      const p = Math.min(1, (performance.now() - g.t0) / g.ms);
+      try { g.old.volume = Math.cos(p * Math.PI / 2); g.inEl.volume = Math.sin(p * Math.PI / 2); } catch { /* ignore */ }
+      if (p >= 1 || g.old.paused || g.old.ended) xfKill();
+    }, 50);
+    el.play().then(() => { audioUnlocked = true; }).catch((err) => {
+      // The spare element could not start (the browser said no). The old element is still playing and has played before,
+      // so go back to the ordinary way: start this song on it.
+      if (xfGhost === g) { clearInterval(g.timer); xfGhost = null; }
+      if (curId !== s.id || audio !== el) return;
+      try { el.pause(); el.removeAttribute('src'); el.load(); } catch { /* ignore */ }
+      audio = old;
+      try { old.volume = 1; } catch { /* ignore */ }
+      objectUrl = h.url;
+      if (h.oldUrl) URL.revokeObjectURL(h.oldUrl);
+      swapping = true; swapAt = Date.now();
+      old.src = objectUrl;
+      old.loop = loop;
+      old.play().catch((e2) => handlePlayError(e2, s)).finally(() => { swapping = false; });
+    }).finally(() => { swapping = false; });
+    armStallWatchdog(s.id);
+  }
+
   let playStartToken = 0;
   let audioUnlocked = false; // the audio element has played before, so starting it a moment later is allowed
   function playById(id, dir = 0) {
     const s = songById(id);
     if (!s) return;
+    const hand = xfHand && xfHand.id === id ? xfHand : null; // the crossfade hand-over: the song is already loaded in a spare element
+    xfHand = null;
+    if (!hand) xfKill(); // anything else (a tap, Next, Previous) ends an overlap in progress
     if (dir === 0) skipStack = []; // picked by hand, not stepped with Next/Previous
     if (curId !== null && curId !== id) pushHist(curId);
     fxMedia();
@@ -9526,8 +9660,13 @@
     stopAlarm(false); // skipping ends the alarm and plays
     recoveredFor = null;
     if (!queue.includes(id)) { queue = songs.map((x) => x.id); queueName = 'Library'; queuePlId = null; queueKind = ''; curId = id; rebuildOrder(); }
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
-    objectUrl = URL.createObjectURL(s.blob);
+    if (hand) {
+      hand.oldUrl = objectUrl; // the fading element is still playing it; the overlap's end lets go of it
+      objectUrl = hand.url;
+    } else {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      objectUrl = URL.createObjectURL(s.blob);
+    }
     curId = id;
     userPaused = false;
     silenceStopped = false;
@@ -9541,12 +9680,14 @@
     swapping = true; swapAt = Date.now();
     const my = ++playStartToken;
     const startAudio = () => {
+      if (hand) { xfPromote(hand, s); return; }
+      try { audio.volume = 1; } catch { /* ignore */ }
       audio.src = objectUrl;
       audio.loop = loop;
       audio.play().then(() => { audioUnlocked = true; }).catch((err) => handlePlayError(err, s)).finally(() => { swapping = false; });
       armStallWatchdog(id);
     };
-    if (wasIdle && audioUnlocked) {
+    if (!hand && wasIdle && audioUnlocked) {
       // Starting from nothing: let the player bar's opening animation get going first. Pausing another app's
       // audio can stall the page for a moment, and this way the animation is already running when it does.
       setTimeout(() => {
@@ -9878,6 +10019,7 @@
   }
 
   function resetAudioElement() {
+    xfReset();
     const old = audio;
     const fresh = document.createElement('audio');
     fresh.preload = 'auto';
@@ -9946,6 +10088,7 @@
       onSilence = false;
       advanceToken++;
       clearTimeout(silenceTimer);
+      xfReset();
       audio.pause();
       audio.removeAttribute('src');
       audio.load();
@@ -10494,6 +10637,11 @@
       if (el.loop && isFinite(d) && d > 3 && left <= margin && preEnding !== curId && sleepAtEnd()) { preEnding = curId; sleepFire(true); return; }
       // looping without the silence: go back to where the sound starts
       if (el.loop && cutEnd && left <= 0 && preEnding !== curId && !el.seeking) { silenceSeek(sil.inn, true); return; }
+      // crossfade / gapless: load the next song a little ahead, then overlap the two when this one is nearly over
+      if (xfActive() && !el.loop && isFinite(d) && d >= XF_MIN_SECS && preEnding !== curId && !xfGhost) {
+        if (left <= XF_SECS + 12) xfPrepare();
+        if (left <= XF_SECS && left > 0.7 && xfTry(left)) return;
+      }
       if (!el.loop && isFinite(d) && d > 3 && left <= margin && preEnding !== curId) {
         preEnding = curId;
         next(true);
@@ -10551,6 +10699,7 @@
       pausedAt = Date.now();
     }
     pauseGen++; advanceToken++; playStartToken++;
+    xfReset();
     clearTimeout(stallTimer); clearTimeout(silenceTimer);
     silenceStopped = true;
     swapping = false;
