@@ -11472,7 +11472,20 @@
         n(14).forEach((i) => { const e = dot(rand(2, 4), pick(['#ffd36b', '#ffb347', '#fff1b0']), at(), y0 + rand(0, 8)); go(e, [{ transform: 'translate(0, 0)', opacity: 1 }, { transform: 'translate(' + rand(-12, 12) + 'px, ' + (-rand(26, 56)) + 'px)', opacity: 0 }], rand(800, 1300), i * 40); });
         break;
       case 'dayofdead':
-        n(16).forEach((i) => { const [x, y] = spot(); toss(dot(rand(7, 11), pick(['#ff9d1a', '#ffb02e', '#ffc23d', '#ff7a1a']), x, y, 'egg'), outward(x) * 0.6, -rand(120, 260), 520, rand(1200, 1700), i * 40 + rand(0, 60), rand(-300, 300)); });
+        n(10).forEach((i) => { // marigolds sprout from the letters: a stem grows up, then the flower opens at its tip, holds, and fades
+          const x = at(), base = y0 + h * 0.84, len = rand(26, 52), size = rand(17, 26), d = i * 65 + rand(0, 70), life = rand(1400, 1800);
+          const outer = pick(['#ff9d1a', '#ffb02e', '#ff8a1a']), inner = pick(['#ffc23d', '#ffd45e']);
+          const stem = mkEl('div', 'hbp');
+          stem.style.cssText += 'left:' + (x - 1) + 'px;top:' + (base - len) + 'px;width:2px;height:' + len + 'px;background:#4fae5a;border-radius:1px;transform-origin:50% 100%;';
+          host.appendChild(stem);
+          go(stem, [{ transform: 'scaleY(0)', opacity: 1, offset: 0, easing: 'cubic-bezier(.2, .8, .3, 1)' }, { transform: 'scaleY(1)', opacity: 1, offset: 0.3 }, { transform: 'scaleY(1)', opacity: 1, offset: 0.78 }, { transform: 'scaleY(1)', opacity: 0, offset: 1 }], life, d, 'linear');
+          const fl = mkEl('div', 'hbp');
+          fl.style.cssText += 'left:' + (x - size / 2) + 'px;top:' + (base - len - size / 2) + 'px;width:' + size + 'px;height:' + size + 'px;';
+          const pet = (cy, rx, ry, k, col, off) => Array.from({ length: k }, (_, j) => '<ellipse cx="12" cy="' + cy + '" rx="' + rx + '" ry="' + ry + '" fill="' + col + '" transform="rotate(' + (off + j * 360 / k) + ' 12 12)"/>').join('');
+          fl.innerHTML = '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24">' + pet(6.3, 3.3, 5.2, 8, outer, 0) + pet(8.8, 2.3, 3.4, 6, inner, 30) + '<circle cx="12" cy="12" r="2.2" fill="#c2570a"/></svg>';
+          host.appendChild(fl);
+          go(fl, [{ transform: 'scale(0) rotate(-70deg)', opacity: 0, offset: 0, easing: 'cubic-bezier(.2, 1.5, .4, 1)' }, { transform: 'scale(1) rotate(0deg)', opacity: 1, offset: 0.26 }, { transform: 'scale(1) rotate(0deg)', opacity: 1, offset: 0.76 }, { transform: 'scale(.7) rotate(0deg)', opacity: 0, offset: 1 }], life * 0.82, d + life * 0.2, 'linear');
+        });
         n(8).forEach((i) => { const [x, y] = spot(); go(bit(TP.star, rand(8, 14), pick(['#fff3e6', '#ffc23d', '#ff5fb8', '#4de8d8']), x, y), [{ transform: 'scale(0) rotate(0deg)', opacity: 0 }, { transform: 'scale(1) rotate(90deg)', opacity: 1, offset: 0.4 }, { transform: 'scale(0) rotate(180deg)', opacity: 0 }], rand(500, 800), i * 70); });
         break;
       case 'birthday':
