@@ -9406,8 +9406,9 @@
     clearTimeout(stallTimer);
     stallTimer = setTimeout(() => {
       if (curId !== id || userPaused || onSilence || audio.currentTime >= 0.3) return;
+      const ep = stopEpoch;
       pauseMusic(0);
-      setTimeout(() => { if (userPaused && curId === id) resumeMusic(); }, 250);
+      setTimeout(() => { if (userPaused && curId === id && ep === stopEpoch) resumeMusic(); }, 250);
     }, 3000);
   }
 
@@ -9912,6 +9913,9 @@
   // Rebuild the audio element and copy the song into memory, in case iOS handed us a stale handle.
   async function recoverAndPlay(s, why) {
     if (recovering) return;
+    // the output was just lost (headphones gone): the element failing or stalling is part of that, not a reason to start the song again on the speaker
+    if (Date.now() - routeLostAt < 5000) { logMsg('[audio] recovery skipped: output was just lost'); return; }
+    const epoch = stopEpoch;
     recovering = true;
     try {
       userPaused = false;
@@ -9920,12 +9924,13 @@
       toast('Audio hiccup (' + why + '), retrying...');
       resetAudioElement();
       const buf = await s.blob.arrayBuffer();
-      if (curId !== s.id) return;
+      if (curId !== s.id || epoch !== stopEpoch) return; // a hard stop (headphones gone) happened while this was working
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       objectUrl = URL.createObjectURL(new Blob([buf], { type: s.type || 'audio/mpeg' }));
       audio.src = objectUrl;
       audio.loop = loop;
       await audio.play();
+      if (epoch !== stopEpoch) { try { audio.pause(); } catch { /* ignore */ } }
     } catch (e) {
       toast('Still cannot play: ' + ((e && e.name) || 'unknown error') + '. Tap play to try again.');
     } finally {
@@ -10474,12 +10479,16 @@
         // than that is a real one (headphones pulled mid-swap): stop at once instead of hoping a re-check sees it,
         // because the swap's own play() can start the sound again before the re-check runs.
         const born = Date.now() - (performance.now() - ev.timeStamp); // when the event was created, not when it got handled
-        if (isMobile && !recovering && ev.timeStamp > 0 && ev.timeStamp < performance.now() + 50 && born - swapAt > 250) { hardStop(); return; }
+        if (isMobile && !recovering && ev.timeStamp > 0 && ev.timeStamp < performance.now() + 50 && born - swapAt > 250) { hardStop('pause during swap'); return; }
         setTimeout(() => systemPauseCheck(el), 450);
         return;
       }
       // phones and tablets: a pause we did not ask for (headphones gone) stops everything, silent loop included
-      if (isMobile) { if (!(userPaused && silenceStopped) && !recovering) hardStop(); return; }
+      if (isMobile) {
+        if (userPaused && silenceStopped) return;
+        if (recovering) { setTimeout(() => systemPauseCheck(el), 450); return; } // keep looking: it must not be forgotten
+        hardStop('pause event'); return;
+      }
       if (userPaused) {
         // iOS paused our silent loop (for example an interruption): bring it back unless we stopped it on purpose
         if (!silenceStopped && Date.now() - lastRestart > 1000) { lastRestart = Date.now(); el.play().catch(() => {}); }
@@ -10542,20 +10551,22 @@
     // a swap or an audio recovery is still running: look again shortly instead of forgetting the pause for good
     if (recovering || swapActive()) { if (tries < 20) setTimeout(() => systemPauseCheck(el, tries + 1), 450); return; }
     if (!el.paused) return;
-    if (isMobile) hardStop(); else if (musicRunning()) pauseMusic();
+    if (isMobile) hardStop('pause check'); else if (musicRunning()) pauseMusic();
   }
   // Pauses the music because an output went away, whatever the element itself reports.
   function outputLost() {
-    if (isMobile) { hardStop(); return; }
+    if (isMobile) { hardStop('output lost'); return; }
     if (!musicRunning()) return;
     pauseMusic();
   }
   // Stops all sound, including the silent loop, the alarm and any timer that could start sound again.
   // The song and position are kept, so play resumes where it was.
   let routeLostAt = 0; // when the last hard stop happened; a late "pause" or "play" command from the system right after it is only an echo
-  function hardStop() {
+  let stopEpoch = 0;   // counts hard stops, so work that started before one (a recovery, a bounce through silence) can tell it was overtaken
+  function hardStop(why) {
     if (curId === null) return;
-    routeLostAt = Date.now();
+    routeLostAt = Date.now(); stopEpoch++;
+    try { logMsg('[audio] hard stop (' + (why || 'unknown') + ')'); } catch { /* ignore */ }
     if (!userPaused) {
       pausePos = audio.currentTime || 0;
       if (!onSilence && audio.duration && isFinite(audio.duration)) pauseDur = audio.duration;
@@ -10570,17 +10581,23 @@
     stopAlarm(false);
     try { audio.pause(); audio.muted = false; } catch { /* ignore */ }
     paintPlayIcon(); paintSeek(); setPlaybackState('paused'); clearPosition();
+    // belt and braces: a play() that was already on its way can still start the sound after the pause above, so check again a few times
+    const ep = stopEpoch;
+    [250, 900, 2500].forEach((ms) => setTimeout(() => {
+      if (ep !== stopEpoch || !userPaused || !silenceStopped || audio.paused) return;
+      try { logMsg('[audio] sound came back after a hard stop; stopped it again'); audio.pause(); } catch { /* ignore */ }
+    }, ms));
   }
   // watchdog: playing according to the app, but the element sits paused (two checks in a row, so a swap never trips it)
   let wdHits = 0;
   setInterval(() => {
     if (musicRunning() && !swapActive() && audio.paused && !audio.ended && audio.readyState >= 1) {
-      if (++wdHits >= 2) { wdHits = 0; if (isMobile) hardStop(); else pauseMusic(); }
+      if (++wdHits >= 2) { wdHits = 0; if (isMobile) hardStop('watchdog'); else pauseMusic(); }
     } else wdHits = 0;
   }, 1000);
   // the page may have been frozen while the screen was locked; as soon as it runs again, catch a pause that nobody saw
   const catchUp = () => {
-    if (isMobile && musicRunning() && !swapActive() && audio.paused && !audio.ended && audio.readyState >= 1) hardStop();
+    if (isMobile && musicRunning() && !swapActive() && audio.paused && !audio.ended && audio.readyState >= 1) hardStop('catch-up');
   };
   document.addEventListener('visibilitychange', catchUp);
   window.addEventListener('pageshow', catchUp);
