@@ -796,6 +796,11 @@
   html[data-theme="hanukkah"] .homebrand b i { position: relative; color: #dbe8ff; text-shadow: 0 0 14px rgba(91, 157, 255, .65); }
   html[data-theme="hanukkah"] .homebrand b i::after { content: ''; position: absolute; left: 50%; top: -7px; width: 9px; height: 15px; margin-left: -4.5px; pointer-events: none; transform-origin: 50% 100%;
     border-radius: 50% 50% 50% 50% / 62% 62% 38% 38%; background: radial-gradient(ellipse at 50% 78%, #fff6c8 0 22%, #ffd36b 46%, #ff9a2e 82%); box-shadow: 0 0 10px 2px rgba(255, 190, 70, .6); }
+  html[data-theme="dayofdead"] .homebrand b i { color: #ffb02e; text-shadow: 0 0 12px currentColor; }
+  html[data-theme="dayofdead"] .homebrand b i:nth-child(2) { color: #ff5fb8; }
+  html[data-theme="dayofdead"] .homebrand b i:nth-child(3) { color: #4de8d8; }
+  html[data-theme="dayofdead"] .homebrand b i:nth-child(4) { color: #ffd45e; }
+  html[data-theme="dayofdead"] .homebrand b i:nth-child(5) { color: #b98aff; }
   html[data-theme="birthday"] .homebrand b i { position: relative; color: #ff5fb0; text-shadow: 0 0 12px currentColor; }
   html[data-theme="birthday"] .homebrand b i:nth-child(2) { color: #ffd84d; }
   html[data-theme="birthday"] .homebrand b i:nth-child(3) { color: #3fe0ff; }
@@ -891,6 +896,12 @@
        ADDED to the idle ripple (which keeps running underneath) instead of replacing it: no jump to a reset pose at the start or the end. */
     html[data-theme="cny"] .homebrand b.hit i { animation: tDragon 3s ease-in-out infinite, tCracker .75s linear both; animation-delay: calc(var(--i) * -.32s), calc(var(--i) * .09s); }
     @keyframes tCracker { 0% { translate: 0 0; scale: 1; rotate: 0deg; } 12% { translate: -3px -10px; scale: 1.5; rotate: -8deg; color: #fff6c8; text-shadow: 0 0 22px #fff, 0 0 44px #ff3b3b; } 24% { translate: 3px -4px; scale: 1.2; rotate: 6deg; color: #ff3b3b; } 36% { translate: -2px -8px; scale: 1.35; rotate: -4deg; color: #fff6c8; text-shadow: 0 0 22px #fff, 0 0 44px #ff3b3b; } 50% { translate: 2px 0; scale: 1.1; rotate: 0deg; color: #ff3b3b; } 100% { translate: 0 0; scale: 1; rotate: 0deg; } }
+    /* Day of the Dead: the letters bob like marigolds in the candlelight, each glowing in its own colour; tap and they bounce and wobble
+       (the tap uses the separate scale, rotate and translate properties, so the bobbing and glow underneath never restart) */
+    html[data-theme="dayofdead"] .homebrand b i { animation: tMarigold 3.6s ease-in-out infinite; animation-delay: calc(var(--i) * -.45s); }
+    @keyframes tMarigold { 0%, 100% { transform: translateY(0); text-shadow: 0 0 9px currentColor; } 50% { transform: translateY(-3px); text-shadow: 0 0 16px currentColor, 0 0 32px currentColor; } }
+    html[data-theme="dayofdead"] .homebrand b.hit i { animation: tMarigold 3.6s ease-in-out infinite, tOfrenda 1s cubic-bezier(.3, 0, .2, 1) both; animation-delay: calc(var(--i) * -.45s), calc(var(--i) * .09s); }
+    @keyframes tOfrenda { 0%, 100% { scale: 1; rotate: 0deg; translate: 0 0; } 25% { scale: 1.25; rotate: -9deg; translate: 0 -10px; } 50% { scale: 1.15; rotate: 7deg; translate: 0 -4px; } 75% { scale: 1.05; rotate: -3deg; translate: 0 -1px; } }
     /* Hanukkah: every letter is a candle with its own flickering flame; tap and the flames flare up one after another */
     html[data-theme="hanukkah"] .homebrand b i { animation: tMenorah 4s ease-in-out infinite; animation-delay: calc(var(--i) * -.5s); }
     @keyframes tMenorah { 0%, 100% { color: #cfe0ff; text-shadow: 0 0 10px rgba(91, 157, 255, .5); } 50% { color: #ffffff; text-shadow: 0 0 18px rgba(138, 187, 255, .95), 0 0 34px rgba(91, 157, 255, .5); } }
@@ -11460,6 +11471,10 @@
       case 'hanukkah':
         n(14).forEach((i) => { const e = dot(rand(2, 4), pick(['#ffd36b', '#ffb347', '#fff1b0']), at(), y0 + rand(0, 8)); go(e, [{ transform: 'translate(0, 0)', opacity: 1 }, { transform: 'translate(' + rand(-12, 12) + 'px, ' + (-rand(26, 56)) + 'px)', opacity: 0 }], rand(800, 1300), i * 40); });
         break;
+      case 'dayofdead':
+        n(16).forEach((i) => { const [x, y] = spot(); toss(dot(rand(7, 11), pick(['#ff9d1a', '#ffb02e', '#ffc23d', '#ff7a1a']), x, y, 'egg'), outward(x) * 0.6, -rand(120, 260), 520, rand(1200, 1700), i * 40 + rand(0, 60), rand(-300, 300)); });
+        n(8).forEach((i) => { const [x, y] = spot(); go(bit(TP.star, rand(8, 14), pick(['#fff3e6', '#ffc23d', '#ff5fb8', '#4de8d8']), x, y), [{ transform: 'scale(0) rotate(0deg)', opacity: 0 }, { transform: 'scale(1) rotate(90deg)', opacity: 1, offset: 0.4 }, { transform: 'scale(0) rotate(180deg)', opacity: 0 }], rand(500, 800), i * 70); });
+        break;
       case 'birthday':
         Array.from(b.children).forEach((l, k) => { // each balloon pops with a puff of confetti, at the moment its letter pops
           const cx = l.offsetLeft + l.offsetWidth / 2, popAt = 264 + k * 100;
@@ -11602,6 +11617,9 @@
     { id: 'halloween', name: 'Halloween', when: 'Oct 31', hello: 'Happy Halloween!',
       ink: '#060308', panel: '#1b0f14', panel2: '#351a20', text: '#fff1e6', muted: '#b89c8b', accent: '#ff7a1a', accentInk: '#1a0800',
       stars: ['#ff7a1a', '#ffa34d', '#8a4dff', '#ffc27a', '#b57bff', '#ff8f3a'] },
+    { id: 'dayofdead', name: 'Day of the Dead', when: 'Nov 1 – 2', hello: 'Feliz D\u00eda de Muertos!',
+      ink: '#07030a', panel: '#1d0b21', panel2: '#3b173f', text: '#fff3e6', muted: '#c79ac4', accent: '#ff9d1a', accentInk: '#1f0f00',
+      stars: ['#ff9d1a', '#ffc23d', '#ff5fb8', '#b98aff', '#4de8d8', '#fff3e6'] },
     { id: 'thanksgiving', name: 'Thanksgiving', when: '4th Thursday of Nov', hello: 'Happy Thanksgiving!',
       ink: '#0b0603', panel: '#1f130a', panel2: '#3a2413', text: '#fbefe2', muted: '#b9a18b', accent: '#e8892b', accentInk: '#1a0b00',
       stars: ['#e8892b', '#f2b45c', '#c4561f', '#f7d28a', '#a8431a', '#ffb347'] },
@@ -11732,6 +11750,7 @@
     if (mo === 5 && d === 4) return 'maythe4th';
     if (mo === 7 && d === 4) return 'july4';
     if (mo === 10 && d === 31) return 'halloween';
+    if (mo === 11 && (d === 1 || d === 2)) return 'dayofdead';
     if (mo === 11 && d === 11) return 'vets';
     if (mo === 11 && dt.getDay() === 4 && d >= 22 && d <= 28) return 'thanksgiving'; // the 4th Thursday always lands on the 22nd-28th
     if (mo === 12 && (d === 24 || d === 25)) return 'christmas';
@@ -12369,6 +12388,107 @@
         }
         dinner(c, t);
         c.globalAlpha = 1;
+      } };
+    },
+
+    // Day of the Dead: papel picado banners sway along the top, an ofrenda of marigolds, candles and sugar skulls
+    // stands on the player bar, and marigold petals drift slowly down the screen
+    dayofdead() {
+      const flagCols = ['#ff5fb8', '#ffb02e', '#4de8d8', '#b98aff', '#ff7a3d', '#8ff05a'];
+      const newPetal = (anywhere) => ({ x: rand(0, S.W), y: anywhere ? rand(0, S.foot) : -12, vy: rand(22, 42), ph: rand(0, 6.3), vp: rand(1.2, 2.6), rot: rand(0, 6.3), vr: rand(-1.4, 1.4), s: rand(8, 13), col: pick(['#ff9d1a', '#ffb02e', '#ffc23d', '#ff7a1a']) });
+      const petals = Array.from({ length: 16 }, () => newPetal(true));
+      // a ring of petals as one shape
+      const ring = (c, x, y, n, dist, rx, ry, a0) => {
+        c.beginPath();
+        for (let i = 0; i < n; i++) {
+          const a = a0 + i / n * 6.2832, px = x + Math.cos(a) * dist, py = y + Math.sin(a) * dist;
+          c.moveTo(px + Math.cos(a) * rx, py + Math.sin(a) * rx);
+          c.ellipse(px, py, rx, ry, a, 0, 7);
+        }
+        c.fill();
+      };
+      const marigold = (c, x, y, r) => {
+        c.fillStyle = '#ff9d1a'; ring(c, x, y, 9, r * 0.5, r * 0.5, r * 0.3, 0.3);
+        c.fillStyle = '#ffc23d'; ring(c, x, y, 7, r * 0.3, r * 0.33, r * 0.2, 0);
+        c.fillStyle = '#c2570a'; c.beginPath(); c.arc(x, y, r * 0.15, 0, 7); c.fill();
+      };
+      const skull = (c, x, y, r, eye, cheek) => {
+        c.fillStyle = '#fff3e6';
+        c.beginPath(); c.ellipse(x, y, r, r * 1.05, 0, 0, 7); c.fill();
+        c.beginPath(); c.ellipse(x, y + r * 0.85, r * 0.64, r * 0.42, 0, 0, 7); c.fill();
+        for (const sg of [-1, 1]) {
+          c.fillStyle = eye; c.beginPath(); c.arc(x + sg * r * 0.42, y - r * 0.05, r * 0.32, 0, 7); c.fill();
+          c.fillStyle = '#2a0f33'; c.beginPath(); c.arc(x + sg * r * 0.42, y - r * 0.05, r * 0.18, 0, 7); c.fill();
+          c.fillStyle = cheek; c.beginPath(); c.arc(x + sg * r * 0.66, y + r * 0.42, r * 0.11, 0, 7); c.fill();
+        }
+        c.fillStyle = '#2a0f33';
+        c.beginPath(); c.moveTo(x, y + r * 0.2); c.lineTo(x - r * 0.12, y + r * 0.46); c.lineTo(x + r * 0.12, y + r * 0.46); c.closePath(); c.fill();
+        c.strokeStyle = '#2a0f33'; c.lineWidth = Math.max(1, r * 0.07); c.lineCap = 'round';
+        c.beginPath(); c.moveTo(x - r * 0.46, y + r * 0.74); c.lineTo(x + r * 0.46, y + r * 0.74);
+        for (let i = -2; i <= 2; i++) { c.moveTo(x + i * r * 0.2, y + r * 0.66); c.lineTo(x + i * r * 0.2, y + r * 0.9); }
+        c.stroke();
+        marigold(c, x, y - r * 0.62, r * 0.4);
+      };
+      const candle = (c, x, y, h, t, ph) => {
+        c.fillStyle = '#f4e3c1'; c.fillRect(x - 3.5, y - h, 7, h);
+        c.fillStyle = '#b9862f'; c.fillRect(x - 5.5, y - 2, 11, 2);
+        const f = 1 + 0.15 * Math.sin(t * 11 + ph) * Math.sin(t * 5 + ph), fy = y - h - 6;
+        c.globalCompositeOperation = 'lighter';
+        const g = c.createRadialGradient(x, fy, 0, x, fy, 18);
+        g.addColorStop(0, 'rgba(255, 170, 60, .5)'); g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        c.globalAlpha = 0.8; c.fillStyle = g; c.beginPath(); c.arc(x, fy, 18, 0, 7); c.fill();
+        c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
+        c.fillStyle = '#ffb02e'; c.beginPath(); c.ellipse(x, fy, 2.8 * f, 5.4 * f, 0, 0, 7); c.fill();
+        c.fillStyle = '#fff3a8'; c.beginPath(); c.ellipse(x, fy + 1.2, 1.3, 2.9 * f, 0, 0, 7); c.fill();
+      };
+      const garland = [];
+      for (let x = -156; x <= 156; x += 17) garland.push([x, -6 - (garland.length % 2) * 3, 8 + (garland.length % 3) * 1.6]);
+      const banner = (c, t) => {
+        const fw = Math.max(40, Math.min(58, S.W / 7)), n = Math.ceil(S.W / fw) + 1, y0 = S.top + 2, h = 28;
+        c.lineWidth = 1.2; c.strokeStyle = 'rgba(255, 243, 230, .5)'; c.globalAlpha = 1;
+        c.beginPath(); c.moveTo(0, y0); c.lineTo(S.W, y0); c.stroke();
+        for (let i = 0; i < n; i++) {
+          const x = i * fw + 3, w = fw - 6, sw = Math.sin(t * 1.4 + i * 0.9) * 3.5;
+          c.globalAlpha = 0.85; c.fillStyle = flagCols[i % flagCols.length];
+          c.beginPath(); c.moveTo(x, y0); c.lineTo(x + w, y0);
+          for (let k = 0; k <= 8; k++) c.lineTo(x + w + sw - w * k / 8, y0 + h - (k % 2 ? 6 : 0));
+          c.closePath(); c.fill();
+          // the cut-out pattern: holes punched through the paper
+          c.globalCompositeOperation = 'destination-out'; c.globalAlpha = 1; c.fillStyle = '#000';
+          const mx = x + w / 2 + sw * 0.45;
+          c.beginPath(); c.arc(mx, y0 + 10, 3.4, 0, 7); c.fill();
+          for (const sg of [-1, 1]) { const dx = mx + sg * w * 0.28 + sw * 0.1, dy = y0 + 17; c.beginPath(); c.moveTo(dx, dy - 3); c.lineTo(dx + 2.4, dy); c.lineTo(dx, dy + 3); c.lineTo(dx - 2.4, dy); c.closePath(); c.fill(); }
+          c.beginPath(); c.arc(mx - w * 0.3, y0 + 7, 1.4, 0, 7); c.arc(mx + w * 0.3, y0 + 7, 1.4, 0, 7); c.fill();
+          c.globalCompositeOperation = 'source-over';
+        }
+        c.globalAlpha = 1;
+      };
+      const ofrenda = (c, t) => {
+        const k = Math.min(1.1, (S.W - 24) / 330);
+        c.save();
+        c.translate(S.W / 2, S.foot + 1); c.scale(k, k);
+        c.globalAlpha = 1;
+        for (const [x, y, r] of garland) marigold(c, x, y, r);
+        candle(c, -62, -12, 24, t, 0); candle(c, 62, -12, 24, t, 2.1);
+        candle(c, -104, -12, 17, t, 4.2); candle(c, 104, -12, 17, t, 1.3);
+        skull(c, -34, -12 - 11 * 1.27, 11, '#4de8d8', '#ff5fb8');
+        skull(c, 34, -12 - 11 * 1.27, 11, '#b98aff', '#ffb02e');
+        skull(c, 0, -12 - 16 * 1.27 - 2, 16, '#ff5fb8', '#4de8d8');
+        c.restore();
+      };
+      return { frame(c, dt, t) {
+        banner(c, t);
+        for (let i = 0; i < petals.length; i++) {
+          const p = petals[i];
+          p.ph += p.vp * dt; p.rot += p.vr * dt;
+          p.y += p.vy * dt; p.x += Math.sin(p.ph * 0.7) * 18 * dt;
+          if (p.y > S.foot - 40) { petals[i] = newPetal(false); continue; }
+          c.globalAlpha = 0.65 * Math.min(1, (S.foot - 40 - p.y) / 60) * Math.min(1, (p.y + 12) / 24); c.fillStyle = p.col;
+          c.save(); c.translate(p.x, p.y); c.rotate(p.rot); c.scale(1, Math.cos(p.ph));
+          c.beginPath(); c.ellipse(0, 0, p.s * 0.5, p.s * 0.28, 0, 0, 7); c.fill(); c.restore();
+        }
+        c.globalAlpha = 1;
+        ofrenda(c, t);
       } };
     },
 
