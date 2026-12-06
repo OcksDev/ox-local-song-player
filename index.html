@@ -1155,6 +1155,7 @@
 
   let swReg = null;
   let songs = [];
+  let ddSig = ''; // which songs are marked as intentional duplicates (part of the cache keys that depend on it)
   let songMap = new Map(); // song id -> song, so lookups are instant (songs.find was O(n) and ran inside loops)
   const nameCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }); // one shared collator is far faster than localeCompare
   let playlists = [];
@@ -1366,8 +1367,10 @@
       if (m.title) s.title = m.title;
       if (m.artist) s.artist = m.artist;
       if (m.norm) s.norm = true; // its audio has been volume-normalized
+      if (m.dd) s.dd = true;     // marked as an intentional duplicate (never flagged as a duplicate link)
       if (m.nt) s.nt = m.nt;     // when its audio bytes last changed by normalizing (sync uses it to spot a newer copy)
     });
+    ddSig = songsNow.filter((x) => x.dd).map((x) => x.id).join(',');
     const st = await dbRun('stats', 'readonly', (s) => s.getAll());
     const statsNow = new Map(st.map((x) => [x.id, x]));
     songsNow.sort((a, b) => nameCollator.compare(songTitle(a), songTitle(b)));
@@ -1407,9 +1410,11 @@
         if (!rec.title) delete rec.title;
         if (!rec.artist) delete rec.artist;
         if (!rec.norm) delete rec.norm;
+        if (!rec.dd) delete rec.dd; // dd = marked as an intentional duplicate; dt (when it last changed) stays so an un-mark syncs too
+        if (patch.dd !== undefined) rec.dt = Date.now();
         if (!rec.rp || !rec.rp.length) delete rec.rp;
         if (patch.title !== undefined || patch.artist !== undefined) rec.mt = Date.now(); // when a name last changed here (sync: newest wins)
-        if (rec.title || rec.artist || rec.norm || rec.mt || rec.rp) os.put(rec); else os.delete(id);
+        if (rec.title || rec.artist || rec.norm || rec.mt || rec.rp || rec.dt) os.put(rec); else os.delete(id);
       };
       t.oncomplete = () => resolve();
       t.onerror = () => reject(t.error);
@@ -4353,6 +4358,7 @@
         toast(r.size ? 'Found ' + plural(r.size, 'song') + ' with more than one link. They are flagged at the top of the playlists that have them.' : 'No duplicate links found');
       }, 50);
     });
+    sheetOpt(panel, 'Intentional duplicates\u2026', () => { closeSheet(); afterSheet(openIntentionalDupes); });
     sheetOpt(panel, 'Sync delete records\u2026', () => { closeSheet(); afterSheet(openTombMenu); });
     sheetCancel(panel, 'Cancel');
     showSheet();
@@ -5495,7 +5501,7 @@
         songs: good.map((s) => {
           const st = statOf(s.id);
           return {
-            id: s.id, name: s.name, title: s.title || null, artist: s.artist || undefined, norm: s.norm ? 1 : undefined, nt: s.nt || undefined, type: s.type || s.blob.type || 'audio/mpeg', size: s.blob.size, added: s.added || null,
+            id: s.id, name: s.name, title: s.title || null, artist: s.artist || undefined, norm: s.norm ? 1 : undefined, nt: s.nt || undefined, dd: s.dd ? 1 : undefined, type: s.type || s.blob.type || 'audio/mpeg', size: s.blob.size, added: s.added || null,
             plays: st.plays || 0, skips: st.skips || 0, lastPlayed: st.lastPlayed || null, firstPlayed: st.firstPlayed || null, dur: st.dur || null,
             listenTime: Math.round(timeOf(s.id)) || 0,
             hist: st.hist && st.hist.length ? st.hist : undefined, shist: st.shist && st.shist.length ? st.shist : undefined,
@@ -5615,7 +5621,7 @@
           const id = await dbRun('songs', 'readwrite', (st) => st.add({ name: m.name, size: m.size, type, blob, added: m.added || Date.now() }));
           // the backup's artist, or (for backups made before artists existed) the one inside the audio file
           const art = cleanArtist(m.artist) || await readArtistTag(blob, m.name);
-          if (m.title || art || m.norm) await saveSongMeta(id, { title: m.title || undefined, artist: art || undefined, norm: m.norm ? true : undefined, nt: m.nt || undefined });
+          if (m.title || art || m.norm || m.dd) await saveSongMeta(id, { title: m.title || undefined, artist: art || undefined, norm: m.norm ? true : undefined, nt: m.nt || undefined, dd: m.dd ? true : undefined });
           await mergeStat(id, m);
           idMap.set(m.id, id);
           known.push({ id, name: m.name, size: m.size });
@@ -6292,8 +6298,10 @@
     if (o.norm) rec.norm = true;
     if (o.nt) rec.nt = o.nt;
     if (o.mt) rec.mt = o.mt;
+    if (o.dd) rec.dd = true;
+    if (o.dt) rec.dt = o.dt;
     if (Array.isArray(o.rp) && o.rp.length) rec.rp = o.rp.filter((x) => typeof x === 'string' && x.length < 600).slice(0, 8); // old copies this song replaced (see "edited" imports)
-    return (rec.title || rec.artist || rec.norm || rec.mt || rec.rp) ? os.put(rec) : os.delete(id);
+    return (rec.title || rec.artist || rec.norm || rec.mt || rec.rp || rec.dt) ? os.put(rec) : os.delete(id);
   });
 
   function stopPlaybackOf(set) {
@@ -6347,6 +6355,7 @@
       if (m.mt) e.mt = m.mt;
       if (m.norm) e.n = 1;
       if (m.nt) e.nt = m.nt;
+      if (m.dt) { e.dd = m.dd ? 1 : 0; e.dt = m.dt; } // intentional-duplicate mark, and when it last changed
       if (Array.isArray(m.rp) && m.rp.length) e.rp = m.rp;
       e.y = s.type || (s.blob && s.blob.type) || 'audio/mpeg';
       if (st) e.st = { p: st.plays || 0, s: st.skips || 0, l: st.lastPlayed || 0, f: st.firstPlayed || 0, d: st.dur || 0, tm: Math.round(st.time || 0), h: st.hist, sh: st.shist, rs: st.rs || 0 };
@@ -6514,7 +6523,7 @@
           }
           const id = await dbRun('songs', 'readwrite', (st) => st.add({ name: keyName(c.k), size: c.size, type: c.type, blob, added: r.a || Date.now() }));
           keyToId.set(c.k, id);
-          await putMetaRaw(id, { title: r.t ? String(r.t).slice(0, 300) : '', artist: cleanArtist(r.r), norm: r.n, nt: r.nt, mt: r.mt, rp: r.rp });
+          await putMetaRaw(id, { title: r.t ? String(r.t).slice(0, 300) : '', artist: cleanArtist(r.r), norm: r.n, nt: r.nt, mt: r.mt, rp: r.rp, dd: r.dd, dt: r.dt });
           if (Array.isArray(r.rp) && r.rp.some((x) => snap.keyToRec.has(x))) sum.replaced++; else sum.added++; // an edited copy of a song we have is an update, not a new song
         } catch (err) { sum.failed++; slog('could not store "' + keyName(c.k) + '": ' + ((err && err.message) || err)); }
         c.parts = null;
@@ -6610,7 +6619,11 @@
             let title = lm.title, artist = lm.artist, mt = lmt;
             if (role === 'mirror' || rmt > lmt) { title = s.t ? String(s.t).slice(0, 300) : ''; artist = cleanArtist(s.r); mt = rmt; }
             else if (rmt === lmt) { if (!title && s.t) title = String(s.t).slice(0, 300); if (!artist && s.r) artist = cleanArtist(s.r); }
-            if (title !== lm.title || artist !== lm.artist || mt !== lmt) { try { await putMetaRaw(id, { title, artist, norm: lm.norm, nt: lm.nt, mt, rp: lm.rp }); } catch { /* ignore */ } }
+            // the intentional-duplicate mark: the newest change wins
+            let dd = lm.dd, dt = lm.dt || 0;
+            const rdt = s.dt || 0;
+            if (role === 'mirror' ? rdt !== dt : rdt > dt) { dd = !!s.dd; dt = rdt; }
+            if (title !== lm.title || artist !== lm.artist || mt !== lmt || dt !== (lm.dt || 0)) { try { await putMetaRaw(id, { title, artist, norm: lm.norm, nt: lm.nt, mt, rp: lm.rp, dd, dt }); } catch { /* ignore */ } }
           }
           const st = s.st;
           if (st) {
@@ -8910,7 +8923,7 @@
     const ign = new Set(pl.youtube.ignored || []);
     const live = pl.youtube.videos.filter((v) => !ign.has(v.id)); // an ignored video never shows and never counts
     const own = validIds(pl);
-    const key = songs.length + '|' + own.map((id) => id + ':' + songTitle(songById(id))).join('\n') + '|' + (pl.youtube.synced || 0) + '|' + live.map((v) => v.id + ':' + (v.sid == null ? '' : v.sid)).join(',');
+    const key = songs.length + '|' + own.map((id) => id + ':' + songTitle(songById(id))).join('\n') + '|' + (pl.youtube.synced || 0) + '|' + ddSig + '|' + live.map((v) => v.id + ':' + (v.sid == null ? '' : v.sid)).join(',');
     let c = ytCovered.get(pl.id);
     if (!c || c.key !== key) {
       const need = live.some((v) => v.sid == null || !songById(v.sid));
@@ -8923,7 +8936,7 @@
       const bySong = new Map();
       eff.forEach((sid, id) => { const l = bySong.get(sid); if (l) l.push(id); else bySong.set(sid, [id]); });
       const dups = new Map(); // video id -> { sid, others } for every video that shares its song with another video
-      bySong.forEach((ids, sid) => { if (ids.length > 1) ids.forEach((id) => dups.set(id, { sid, others: ids.filter((x) => x !== id) })); });
+      bySong.forEach((ids, sid) => { if (ids.length > 1 && !(songById(sid) || {}).dd) ids.forEach((id) => dups.set(id, { sid, others: ids.filter((x) => x !== id) })); });
       c = { key, live, eff, dups };
       ytCovered.set(pl.id, c);
     }
@@ -8980,7 +8993,8 @@
       }
     }
     const out = new Map();
-    for (const s of songs) { // every song, none skipped
+    for (const s of songs) { // every song, except the ones you marked as intentional duplicates
+      if (s.dd) continue;
       const y = yt.get(s.id), z = sp.get(s.id);
       const ye = y && y.size > 1 ? [...y.values()] : [], ze = z && z.size > 1 ? [...z.values()] : [];
       const slim = (l) => l.map((e) => ({ id: e.id, title: e.title, pls: e.pls, byPl: e.byPl }));
@@ -9036,7 +9050,24 @@
         }
       }
     }
+    sheetOpt(panel, 'Mark as intentional duplicate', () => after(() => markIntentionalDup(songId, true)));
     sheetCancel(panel, 'Cancel');
+    showSheet();
+  }
+  // "Intentional duplicate": a song you meant to have several links. It is never flagged again; the mark is kept with the
+  // song and synced to your other device (the newest change wins).
+  async function markIntentionalDup(songId, on) {
+    await saveSongMeta(songId, { dd: !!on });
+    await loadAll();
+    ytCovered.clear();
+    toast(on ? 'Marked as an intentional duplicate' : 'No longer marked as an intentional duplicate');
+  }
+  function openIntentionalDupes() {
+    const list = songs.filter((x) => x.dd);
+    const panel = sheetStart('Intentional duplicates');
+    sheetNote(panel, list.length ? 'These songs are never flagged as duplicate links. Tap one to flag it again.' : 'No songs are marked as intentional duplicates. You can mark one from a flagged song in a playlist (Fix > Find duplicate links).');
+    for (const sg of list) sheetOpt(panel, 'Unmark: ' + songTitle(sg), async () => { closeSheet(); await markIntentionalDup(sg.id, false); scanLinkDupes(); render(); });
+    sheetCancel(panel, 'Close');
     showSheet();
   }
   // the id of another video in this playlist that already stands for this song, or null
