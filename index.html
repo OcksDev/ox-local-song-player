@@ -2983,7 +2983,13 @@
     }
     const pos = new Map(ids.map((x, i) => [x, i + 1]));
     const numCh = String(ids.length).length + 1;
-    if (extShown) {
+    // songs with more than one YouTube / Spotify link (found by Fix > Find duplicate links) are flagged first
+    const flagged = selMode ? [] : linkDupesIn(pl, shownIds);
+    if (flagged.length) {
+      list.appendChild(mkEl('li', 'ytsep', 'Duplicate links (' + flagged.length + ')'));
+      flagged.forEach((id) => list.appendChild(mkLinkDupeRow(id)));
+    }
+    if (extShown || flagged.length) {
       for (const { svc, shown } of ext) {
         if (!shown.length) continue;
         const sep = mkEl('li', 'ytsep', 'Only on ' + svc.name + ' (' + shown.length + ')');
@@ -4338,6 +4344,15 @@
     sheetOpt(panel, 'Re-normalize all songs (and sync)', () => { closeSheet(); normalizeAllSongs(true); });
     sheetOpt(panel, 'Measure length of unlistened songs', () => { closeSheet(); measureUnlistened(); });
     sheetOpt(panel, 'Scan for duplicate songs\u2026', () => { closeSheet(); afterSheet(openDuplicateScan); });
+    sheetOpt(panel, 'Find duplicate links', () => {
+      closeSheet();
+      toast('Checking every song...', { progress: true });
+      setTimeout(() => {
+        const r = scanLinkDupes();
+        render();
+        toast(r.size ? 'Found ' + plural(r.size, 'song') + ' with more than one link. They are flagged at the top of the playlists that have them.' : 'No duplicate links found');
+      }, 50);
+    });
     sheetOpt(panel, 'Sync delete records\u2026', () => { closeSheet(); afterSheet(openTombMenu); });
     sheetCancel(panel, 'Cancel');
     showSheet();
@@ -8916,6 +8931,98 @@
   };
   // { sid, others } when this video shares its song with another video of the playlist, else null
   const ytDup = (pl, v) => { const c = ytState(pl); return (c && c.dups.get(v.id)) || null; };
+  // ----- duplicate links: a library song with more than one YouTube video or more than one Spotify song -----
+  // "Find duplicate links" (Fix menu) checks EVERY song in the library against the videos / songs of EVERY playlist.
+  // Each multi-linked song is then flagged at the top of every playlist that contains it.
+  // linkDupes: song id -> { yt: [{ id, title, pls: [playlist id] }], sp: [{ id, title, pls }] }
+  const LD_KEY = 'oxlsp-linkdupes';
+  let linkDupes = new Map();
+  try { const raw = JSON.parse(localStorage.getItem(LD_KEY) || '[]'); if (Array.isArray(raw)) linkDupes = new Map(raw); } catch { /* ignore */ }
+  function scanLinkDupes() {
+    const yt = new Map(), sp = new Map(); // song id -> Map(link id -> { id, title, pls })
+    const add = (m, sid, id, title, pid) => {
+      let inner = m.get(sid);
+      if (!inner) m.set(sid, inner = new Map());
+      let e = inner.get(id);
+      if (!e) inner.set(id, e = { id, title, pls: [] });
+      if (!e.pls.includes(pid)) e.pls.push(pid);
+    };
+    const matchAll = makeMatcher(); // matched against the whole library, not just the playlist's own songs
+    const idxAll = buildTitleIndex();
+    for (const p of playlists) {
+      if (p.youtube && Array.isArray(p.youtube.videos)) {
+        const ign = new Set(p.youtube.ignored || []);
+        for (const v of p.youtube.videos) {
+          if (ign.has(v.id)) continue;
+          const sid = (v.sid != null && songById(v.sid)) ? v.sid : matchAll(v);
+          if (sid != null) add(yt, sid, v.id, v.title, p.id);
+        }
+      }
+      if (p.spotify && Array.isArray(p.spotify.tracks)) {
+        const ign = spIgn(p);
+        for (const t of p.spotify.tracks) {
+          if (ign.has(t.id)) continue;
+          let sid = spLinkSid(p, t.id);
+          if (sid == null) { const s = spMatchTrack(t, idxAll); sid = s && s.id != null ? s.id : null; }
+          if (sid != null) add(sp, sid, t.id, (t.artist ? t.artist + ' - ' : '') + t.title, p.id);
+        }
+      }
+    }
+    const out = new Map();
+    for (const s of songs) { // every song, none skipped
+      const y = yt.get(s.id), z = sp.get(s.id);
+      const ye = y && y.size > 1 ? [...y.values()] : [], ze = z && z.size > 1 ? [...z.values()] : [];
+      if (ye.length || ze.length) out.set(s.id, { yt: ye, sp: ze });
+    }
+    linkDupes = out;
+    try { localStorage.setItem(LD_KEY, JSON.stringify([...out])); } catch { /* ignore */ }
+    return out;
+  }
+  // the flagged songs that are in this playlist (and in the shown list)
+  function linkDupesIn(pl, ids) {
+    if (!linkDupes.size) return [];
+    const have = new Set(pl.songIds);
+    return ids.filter((id) => have.has(id) && linkDupes.has(id) && songById(id));
+  }
+  function mkLinkDupeRow(id) {
+    const d = linkDupes.get(id);
+    const li = mkEl('li', 'ytrow ytdup');
+    const art = mkEl('div', 'art ytart');
+    art.innerHTML = FLAG_ICON;
+    const pick = mkButton('pick');
+    const meta = mkEl('span', 'meta');
+    const flag = mkEl('span', 'ytflag');
+    flag.innerHTML = FLAG_ICON;
+    const bits = [];
+    if (d.yt.length) bits.push(d.yt.length + ' YouTube videos');
+    if (d.sp.length) bits.push(d.sp.length + ' Spotify songs');
+    meta.append(flag, mkEl('span', '', 'Duplicate links: ' + bits.join(' and ')));
+    pick.append(mkEl('span', 'title', songTitle(songById(id))), meta);
+    pick.addEventListener('click', () => openLinkDupeSheet(id));
+    li.append(art, pick);
+    return li;
+  }
+  function openLinkDupeSheet(songId) {
+    const d = linkDupes.get(songId);
+    if (!d) return;
+    const panel = sheetStart(songTitle(songById(songId)));
+    sheetNote(panel, 'A song can only have one YouTube video and one Spotify song. Ignore the extra ones so one stays.');
+    const after = async (fn) => { closeSheet(); await fn(); scanLinkDupes(); render(); };
+    for (const [svc, list] of [[YT, d.yt], [SP, d.sp]]) {
+      for (const l of list) {
+        const url = svc === YT ? 'https://www.youtube.com/watch?v=' + l.id : 'https://open.spotify.com/track/' + l.id;
+        sheetOpt(panel, 'Open on ' + svc.name + ': ' + l.title, () => { closeSheet(); window.open(url, '_blank', 'noopener'); });
+        for (const pid of l.pls) {
+          const p = playlists.find((x) => x.id === pid);
+          if (!p) continue;
+          const item = svc === YT ? { id: l.id, title: l.title } : { id: l.id, title: l.title };
+          sheetOpt(panel, 'Ignore in "' + p.name + '": ' + l.title, () => after(() => (svc === YT ? ignoreYtVideo(p, item) : ignoreSpTrack(p, item))), true);
+        }
+      }
+    }
+    sheetCancel(panel, 'Cancel');
+    showSheet();
+  }
   // the id of another video in this playlist that already stands for this song, or null
   function ytSongHolder(pl, songId, exceptVideoId) {
     const c = ytState(pl);
