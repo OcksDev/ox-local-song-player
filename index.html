@@ -1677,6 +1677,8 @@
     { key: 'libNew', label: 'Newest in library first', sec: 'Other' },
     { key: 'longest', label: 'Longest first' },
     { key: 'shortest', label: 'Shortest first' },
+    { key: 'biggest', label: 'Largest file first' },
+    { key: 'smallest', label: 'Smallest file first' },
     { key: 'random', label: 'Random', sub: 'A fixed random order you can reshuffle' }
   ];
   const sortInfo = (k) => SORTS.find((x) => x.key === k) || SORTS[0];
@@ -1719,6 +1721,8 @@
       // songs whose length isn't known yet (never played) go to the bottom
       longest: (a, b) => (st(b).dur || -1) - (st(a).dur || -1),
       shortest: (a, b) => (st(a).dur || Infinity) - (st(b).dur || Infinity) || 0,
+      biggest: (a, b) => ((songById(b) || {}).size || 0) - ((songById(a) || {}).size || 0),
+      smallest: (a, b) => ((songById(a) || {}).size || 0) - ((songById(b) || {}).size || 0),
       random: (a, b) => hashMix(seed || 1, a) - hashMix(seed || 1, b)
     }[mode] || byName;
     return ids.slice().sort((a, b) => {
@@ -1765,6 +1769,7 @@
       case 'stinkers': return plural(st.skips || 0, 'skip') + ' · ' + plural(st.plays || 0, 'listen');
       case 'libNew': { const s = songById(id); return s && s.added ? 'In library since ' + ago(s.added) : ''; }
       case 'longest': case 'shortest': return st.dur ? fmtTime(st.dur) : 'Length unknown (play it once)';
+      case 'biggest': case 'smallest': { const s = songById(id); return s && s.size ? fmtSize(s.size) : ''; }
       default: return '';
     }
   }
