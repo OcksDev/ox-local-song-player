@@ -8478,18 +8478,20 @@
   // The app talks to the program through the oxytdl:// link that the program registers once with `--register`.
   // Everything is sent in ONE oxytdl:// link, so the program opens once and gets the whole list. There is no batching,
   // no queue and no cap in the app.
-  async function downloadYtVideos(pl, videos) {
+  // force: used from "Duplicate links" when you decide this video needs a file of its own. The video is downloaded even
+  // though a song with the same title is already in the library, and the file is kept as a separate song.
+  async function downloadYtVideos(pl, videos, { force = false } = {}) {
     let list = uniqueById(videos, /^[A-Za-z0-9_-]{11}$/);
     if (!list.length) { toast('Nothing to download'); return; }
     // songs that are already in the library are linked instead of being downloaded again
-    const known = await ytSplitKnown(pl, list);
+    const known = force ? { todo: list, linked: [], flagged: [] } : await ytSplitKnown(pl, list);
     const note = [];
     if (known.linked.length) note.push(plural(known.linked.length, 'song') + ' already in your library, linked instead of downloaded');
     if (known.flagged.length) note.push(plural(known.flagged.length, 'video') + ' match a song another video already has, not downloaded (resolve them by hand)');
     list = known.todo;
     if (!list.length) { toast(note.join('. ')); return; }
     if (!onWindows()) return;
-    await sendToDownloader(pl, list.map((v) => ({ id: v.id, title: v.title || '', channel: v.channel || '' })), ['ids=' + list.map((v) => v.id).join(',')], note);
+    await sendToDownloader(pl, list.map((v) => ({ id: v.id, title: v.title || '', channel: v.channel || '', ...(force ? { force: true } : {}) })), ['ids=' + list.map((v) => v.id).join(',')], note);
   }
   const onWindows = () => /Windows/i.test(navigator.userAgent) || (toast('Downloading only works on the Windows PC that has the downloader'), false);
   // keeps only items with a valid id, each once
@@ -8521,13 +8523,13 @@
   // The downloader resolves the Spotify links itself. A long list is split over several oxytdl:// links (150 songs each, sent a moment
   // apart) so no single link gets too long for Windows to pass on. The files come back through the same OXLSP-Inbox folder; each
   // is matched to its song by title + artist (the same way as YouTube downloads) and lands in the playlist it was asked from.
-  async function downloadSpTracks(pl, tracks) {
+  async function downloadSpTracks(pl, tracks, { force = false } = {}) {
     const list = uniqueById(tracks, /^[A-Za-z0-9]{10,40}$/);
     if (!list.length) { toast('Nothing to download'); return; }
     if (!onWindows()) return;
     const queries = [];
     for (let i = 0; i < list.length; i += 150) queries.push('urls=' + list.slice(i, i + 150).map((t) => SP.itemUrl(pl, t)).join(','));
-    await sendToDownloader(pl, list.map((t) => ({ id: 'sp:' + t.id, title: t.title || '', channel: t.artist || '' })), queries);
+    await sendToDownloader(pl, list.map((t) => ({ id: 'sp:' + t.id, title: t.title || '', channel: t.artist || '', ...(force ? { force: true } : {}) })), queries);
   }
 
   // ----- automatic import of the downloaded songs -----
@@ -8610,7 +8612,10 @@
     }
   }
   async function inboxImport(dir, files) {
-    const r = await addFiles(files, { targetId: null, quiet: true, byTitle: true });
+    // files that belong to a download you forced (from Duplicate links) are kept as their own song, never merged by title
+    const forced = pendingRead().filter((q) => q.force);
+    const noTitleDup = forced.length ? (f) => forced.some((q) => videoSongScore({ title: q.title, channel: q.channel }, { name: f.name }) > 0) : null;
+    const r = await addFiles(files, { targetId: null, quiet: true, byTitle: true, noTitleDup });
     // only files that are safely in the library (or were already there) are deleted
     let removed = 0;
     for (const f of r.okFiles) {
@@ -8622,7 +8627,7 @@
     const byPl = new Map();
     for (const l of links) {
       if (!byPl.has(l.p.pl)) byPl.set(l.p.pl, []);
-      byPl.get(l.p.pl).push({ sid: l.sid, vid: l.p.id });
+      byPl.get(l.p.pl).push({ sid: l.sid, vid: l.p.id, force: !!l.p.force });
     }
     let clashed = 0;
     pendingWrite(left);
@@ -8637,7 +8642,7 @@
           const tid = it.vid.slice(3);
           if (pl.spotify && !(pl.spotify.ignored || []).includes(tid) && songById(it.sid)) {
             if (!pl.spotify.links) pl.spotify.links = {};
-            if (pl.spotify.links[tid] == null) { pl.spotify.links[tid] = it.sid; spMissCache.delete(pl.id); changed = true; }
+            if (pl.spotify.links[tid] == null || it.force) { pl.spotify.links[tid] = it.sid; spMissCache.delete(pl.id); changed = true; }
           }
           continue;
         }
@@ -8940,12 +8945,18 @@
   try { const raw = JSON.parse(localStorage.getItem(LD_KEY) || '[]'); if (Array.isArray(raw)) linkDupes = new Map(raw); } catch { /* ignore */ }
   function scanLinkDupes() {
     const yt = new Map(), sp = new Map(); // song id -> Map(link id -> { id, title, pls })
-    const add = (m, sid, id, title, pid) => {
+    // One entry per distinct link. The same video turning up in several playlists is ONE link, never a duplicate. YouTube
+    // videos with the same title from the same channel also count as the same video, because for you they are one video,
+    // and the id that each playlist holds is kept so "Ignore" acts on the right one.
+    const add = (m, sid, id, title, pid, channel) => {
       let inner = m.get(sid);
       if (!inner) m.set(sid, inner = new Map());
+      const k = channel === undefined ? '' : norm(title || '').replace(/\s+/g, ' ').trim();
       let e = inner.get(id);
-      if (!e) inner.set(id, e = { id, title, pls: [] });
+      if (!e && k) for (const x of inner.values()) if (x.k === k && (!x.ch || !channel || x.ch === channel)) { e = x; break; }
+      if (!e) inner.set(id, e = { id, title, pls: [], byPl: {}, k, ch: channel || '' });
       if (!e.pls.includes(pid)) e.pls.push(pid);
+      if (e.byPl[pid] === undefined) e.byPl[pid] = id;
     };
     const matchAll = makeMatcher(); // matched against the whole library, not just the playlist's own songs
     const idxAll = buildTitleIndex();
@@ -8955,7 +8966,7 @@
         for (const v of p.youtube.videos) {
           if (ign.has(v.id)) continue;
           const sid = (v.sid != null && songById(v.sid)) ? v.sid : matchAll(v);
-          if (sid != null) add(yt, sid, v.id, v.title, p.id);
+          if (sid != null) add(yt, sid, v.id, v.title, p.id, v.channel || '');
         }
       }
       if (p.spotify && Array.isArray(p.spotify.tracks)) {
@@ -8972,7 +8983,8 @@
     for (const s of songs) { // every song, none skipped
       const y = yt.get(s.id), z = sp.get(s.id);
       const ye = y && y.size > 1 ? [...y.values()] : [], ze = z && z.size > 1 ? [...z.values()] : [];
-      if (ye.length || ze.length) out.set(s.id, { yt: ye, sp: ze });
+      const slim = (l) => l.map((e) => ({ id: e.id, title: e.title, pls: e.pls, byPl: e.byPl }));
+      if (ye.length || ze.length) out.set(s.id, { yt: slim(ye), sp: slim(ze) });
     }
     linkDupes = out;
     try { localStorage.setItem(LD_KEY, JSON.stringify([...out])); } catch { /* ignore */ }
@@ -9006,7 +9018,7 @@
     const d = linkDupes.get(songId);
     if (!d) return;
     const panel = sheetStart(songTitle(songById(songId)));
-    sheetNote(panel, 'A song can only have one YouTube video and one Spotify song. Ignore the extra ones so one stays.');
+    sheetNote(panel, 'A song can only have one YouTube video and one Spotify song. Download the link that is missing its own file (it becomes a separate song), or ignore the extra ones so one stays.');
     const after = async (fn) => { closeSheet(); await fn(); scanLinkDupes(); render(); };
     for (const [svc, list] of [[YT, d.yt], [SP, d.sp]]) {
       for (const l of list) {
@@ -9015,7 +9027,11 @@
         for (const pid of l.pls) {
           const p = playlists.find((x) => x.id === pid);
           if (!p) continue;
-          const item = svc === YT ? { id: l.id, title: l.title } : { id: l.id, title: l.title };
+          const item = { id: (l.byPl && l.byPl[pid]) || l.id, title: l.title }; // the id this playlist holds
+          const dl = svc === YT
+            ? () => { const v = ((p.youtube && p.youtube.videos) || []).find((x) => x.id === item.id) || item; downloadYtVideos(p, [{ id: v.id, title: v.title || l.title, channel: v.channel || '' }], { force: true }); }
+            : () => { const t = ((p.spotify && p.spotify.tracks) || []).find((x) => x.id === item.id) || item; downloadSpTracks(p, [t], { force: true }); };
+          sheetOpt(panel, 'Download in "' + p.name + '": ' + l.title, () => { closeSheet(); dl(); });
           sheetOpt(panel, 'Ignore in "' + p.name + '": ' + l.title, () => after(() => (svc === YT ? ignoreYtVideo(p, item) : ignoreSpTrack(p, item))), true);
         }
       }
@@ -10259,7 +10275,7 @@
       let fnp = null;
       if (!dup && opts.byTitle) {
         fnp = nameParts(f.name);
-        if (fnp) dup = sameSongIn(libIdx, batchSongs, fnp.song, fnp.artist);
+        if (fnp && !(opts.noTitleDup && opts.noTitleDup(f))) dup = sameSongIn(libIdx, batchSongs, fnp.song, fnp.artist);
       }
       if (dup) { skipped++; ids.push(dup.id); okFiles.push(f0); continue; }
       ioProg((opts.quiet ? 'Importing song ' : 'Adding song ') + k + ' of ' + files.length, (k - 1) / files.length);
