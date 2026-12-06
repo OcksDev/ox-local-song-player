@@ -72,6 +72,7 @@
     inset: 0;
     overflow: hidden;
     overscroll-behavior: none;
+    z-index: 0; /* always its own stacking context (html.gapfix makes body absolute), so the z-index:-1 Pi Day / May 4th canvas stays above the body background */
   }
   header {
     display: flex;
@@ -12805,10 +12806,10 @@
       const embers = [];
       return { frame(c, dt, t) {
         for (const st of stars) {
-          st.y += st.vy * dt / Math.max(1, S.foot) ; st.rot += st.vr * dt;
+          st.y += st.vy * dt / Math.max(1, S.H) ; st.rot += st.vr * dt;
           if (st.y > 1.04) { st.y = -0.04; st.x = rand(0, 1); }
           c.globalAlpha = 0.4; c.fillStyle = st.col;
-          icon(c, P_DAVID, st.x * S.W + Math.sin(t * 0.5 + st.ph) * 10, st.y * S.foot, st.s, st.rot);
+          icon(c, P_DAVID, st.x * S.W + Math.sin(t * 0.5 + st.ph) * 10, st.y * S.H, st.s, st.rot); // fall against the whole screen, so the player bar moving never shifts them
         }
         const sp = Math.min(24, (S.W - 40) / 9), cx = S.W / 2, base = S.foot, yArm = base - 5 - sp * 0.8;
         c.lineCap = 'round'; c.lineWidth = 2.2; c.strokeStyle = '#d9b45a'; c.fillStyle = '#d9b45a'; c.globalAlpha = 0.9;
