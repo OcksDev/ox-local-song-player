@@ -7807,6 +7807,16 @@
     const sid = l ? l[tid] : null;
     return sid != null && songById(sid) ? sid : null;
   }
+  // true when a different Spotify song is hand-linked to this library song in any playlist
+  function spLinkedElsewhere(songId, tid) {
+    for (const p of playlists) {
+      const lk = p.spotify && p.spotify.links;
+      if (!lk) continue;
+      const ign = p.spotify.ignored || [];
+      for (const k of Object.keys(lk)) if (k !== tid && lk[k] === songId && !ign.includes(k)) return true;
+    }
+    return false;
+  }
   // a song that some other playlist has linked to this Spotify song, or null
   function spKnownSid(tid) {
     for (const p of playlists) {
@@ -7849,6 +7859,7 @@
       const idx = buildTitleIndex();
       const add = [];
       const ign = spIgn(cur);
+      const spClaimed = new Map(); // song id -> the Spotify song that has it in this refresh
       for (const t of r.tracks) {
         if (ign.has(t.id)) continue; // ignored: never matched, never added
         let s = null;
@@ -7859,6 +7870,9 @@
           if (known != null) { s = { id: known }; (cur.spotify.links || (cur.spotify.links = {}))[t.id] = known; }
           else s = spMatchTrack(t, idx);
         }
+        // a song has only one Spotify song: skip a match that another track already has
+        if (s && s.id != null && (spClaimed.has(s.id) && spClaimed.get(s.id) !== t.id || spLinkedElsewhere(s.id, t.id))) continue;
+        if (s && s.id != null) spClaimed.set(s.id, t.id);
         if (s && !cur.songIds.includes(s.id) && !add.includes(s.id)) add.push(s.id);
       }
       if (add.length) { cur.songIds = [...cur.songIds, ...add]; markAdded(cur, add); }
@@ -8385,11 +8399,15 @@
         const prevSids = new Set((yt.videos || []).map((v) => v.sid).filter((x) => x != null));
         // local copies always win: every video is matched to a song in the library, and a video with a song is never shown as YouTube-only
         const ignoredIds = new Set(yt.ignored || []);
+        const claimed = new Map(); // song id -> the video that has it in this refresh
         const videos = list.map((v) => {
           const { sid: oldSid, ...rest } = v;
           if (ignoredIds.has(rest.id)) return rest; // ignored: never matched, never added
           const known = (oldSid != null && songById(oldSid)) ? oldSid : ytKnownSid(rest.id); // a link made in another playlist counts here too
-          const sid = known != null ? known : match(rest);
+          let sid = known != null ? known : match(rest);
+          // a song has only one YouTube video: a title match never takes a song that another video already has
+          if (sid != null && known == null && (claimed.has(sid) || ytLinkedElsewhere(sid, rest.id))) sid = null;
+          if (sid != null && !claimed.has(sid)) claimed.set(sid, rest.id);
           return sid != null ? { ...rest, sid } : rest;
         });
         const newSids = new Set(videos.map((v) => v.sid).filter((x) => x != null));
@@ -8713,15 +8731,39 @@
     }
     return null;
   }
+  // A song may have only ONE YouTube video, across all playlists. The video (other than exceptVideoId) that already
+  // stands for this song in any playlist (saved link or title match), or null.
+  function ytGlobalHolder(songId, exceptVideoId) {
+    for (const p of playlists) {
+      const c = ytState(p);
+      if (!c) continue;
+      for (const [id, sid] of c.eff) {
+        if (sid === songId && id !== exceptVideoId) {
+          const v = c.live.find((x) => x.id === id);
+          return { id, title: v ? v.title : 'another video' };
+        }
+      }
+    }
+    return null;
+  }
+  // a saved link of another video to this song in any playlist (cheap: used while syncing)
+  function ytLinkedElsewhere(songId, videoId) {
+    for (const p of playlists) {
+      const vs = p.youtube && Array.isArray(p.youtube.videos) ? p.youtube.videos : null;
+      if (!vs) continue;
+      const ign = p.youtube.ignored || [];
+      if (vs.some((x) => x.id !== videoId && x.sid === songId && !ign.includes(x.id))) return true;
+    }
+    return false;
+  }
   async function linkYtVideo(pl, v, songId) {
     const s = songById(songId);
     if (!s) { toast('Could not link that video'); return; }
-    // one mp3 can only belong to one video: refuse a link that would make a duplicate
+    // one mp3 can only belong to one YouTube video, in every playlist: refuse a link that would make a duplicate
     const here = playlists.find((p) => p.id === pl.id) || pl;
-    const clash = ytSongHolder(here, songId, v.id);
+    const clash = ytGlobalHolder(songId, v.id);
     if (clash) {
-      const o = ((here.youtube && here.youtube.videos) || []).find((x) => x.id === clash);
-      toast('That song already belongs to \"' + (o ? o.title : 'another video') + '\" in this playlist. Ignore that video or link it to a different song first.');
+      toast('That song already belongs to \"' + clash.title + '\" on YouTube (a song can only have one YouTube video). Ignore or unlink that video first, or pick a different song.');
       return;
     }
     let n = 0, skipped = 0;
@@ -8908,6 +8950,14 @@
     const s = songById(songId);
     if (!s) { toast('Could not link that song'); return; }
     const here = playlists.find((p) => p.id === pl.id) || pl;
+    // a library song can have only ONE Spotify song, across all playlists
+    for (const p of playlists) {
+      const o = spTrackForSong(p, songId);
+      if (o && o.id !== t.id) {
+        toast('That song already belongs to \"' + (o.artist ? o.artist + ' - ' : '') + o.title + '\" on Spotify (a song can only have one Spotify song). Ignore or unlink that one first, or pick a different song.');
+        return;
+      }
+    }
     let n = 0;
     // every playlist that has this Spotify song gets the same link, so it only has to be done once
     for (const p of playlists) {
