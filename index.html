@@ -1916,8 +1916,10 @@
     const pl = curPl();
     const panel = sheetStart(plural(ids.length, 'song') + ' selected');
     sheetOpt(panel, 'Play', () => { closeSheet(); selMode = false; selected.clear(); startQueue(ids, 'Selection', null, ids[0]); });
-    sheetOpt(panel, 'Play next', () => { closeSheet(); addManyToQueue(ids, 'start'); exitSelect(); });
-    sheetOpt(panel, 'Add to end of queue', () => { closeSheet(); addManyToQueue(ids, 'end'); exitSelect(); });
+    if (curId !== null) {
+      sheetOpt(panel, 'Play next', () => { closeSheet(); addManyToQueue(ids, 'start'); exitSelect(); });
+      sheetOpt(panel, 'Add to end of queue', () => { closeSheet(); addManyToQueue(ids, 'end'); exitSelect(); });
+    }
     sheetOpt(panel, 'Add to playlist\u2026', () => { closeSheet(); afterSheet(() => openAddManySheet(ids)); });
     if (pl) sheetOpt(panel, 'Remove from this playlist', () => { closeSheet(); removeManyFromPlaylist(pl, ids); }, true);
     sheetOpt(panel, 'Export as MP3', () => { closeSheet(); exportManyMp3(ids); });
@@ -1933,9 +1935,8 @@
       toast('Nothing was playing, so it started playing');
       return;
     }
-    const add = ids.filter((id) => id !== curId && songById(id));
-    if (!add.length) { toast('That song is already playing'); return; }
-    userQ = userQ.filter((x) => !add.includes(x));
+    const add = ids.filter((id) => songById(id)); // duplicates are allowed, even of the playing song
+    if (!add.length) return;
     if (where === 'start') userQ.unshift(...add); else userQ.push(...add);
     toast((where === 'start' ? 'Playing next: ' : 'Added to queue: ') + plural(add.length, 'song'));
     renderFull();
@@ -3501,8 +3502,10 @@
       b.addEventListener('click', () => { closeSheet(); fn(); });
       panel.appendChild(b);
     };
-    opt('Add to start of queue', () => addToQueue(s.id, 'start'));
-    opt('Add to end of queue', () => addToQueue(s.id, 'end'));
+    if (curId !== null) {
+      opt('Add to start of queue', () => addToQueue(s.id, 'start'));
+      opt('Add to end of queue', () => addToQueue(s.id, 'end'));
+    }
     // (these two fill the manual "Queue", which plays before "Up next")
     if (fullOpen) opt(sleep ? 'Sleep timer (on)\u2026' : 'Sleep timer\u2026', () => afterSheet(openSleepMenu));
     opt('Add to playlist\u2026', () => afterSheet(() => openSheet(s.id)));
@@ -9091,8 +9094,6 @@
       toast('Nothing was playing, so it started playing');
       return;
     }
-    if (id === curId) { toast('That song is already playing'); return; }
-    userQ = userQ.filter((x) => x !== id);
     if (where === 'start') userQ.unshift(id);
     else userQ.push(id);
     toast(where === 'start' ? 'Playing next: ' + songTitle(s) : 'Added to queue: ' + songTitle(s));
@@ -9257,7 +9258,8 @@
     const li = e.target.closest('li');
     if (li && e.target.closest('.pick') && li._id !== undefined) {
       const id = li._id;
-      userQ = userQ.filter((x) => x !== id);
+      const at = Array.prototype.indexOf.call($('#fUQList').children, li); // only this copy, since duplicates are allowed
+      if (at >= 0) userQ.splice(at, 1);
       playById(id, 0, true);
       renderFull();
     }
