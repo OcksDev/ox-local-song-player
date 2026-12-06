@@ -9038,12 +9038,28 @@
       const who = songArtist(sg) || (sg && sg.name) || '';
       if (who) { const sub = mkEl('div', 'sheet-note', who); sub.style.cssText = 'margin-top:-8px;font-weight:600;color:var(--text)'; panel.appendChild(sub); }
     }
-    sheetNote(panel, 'A song can only have one YouTube video and one Spotify song. Link a link to the song file it belongs to, download the one that is missing its file (it becomes a separate song), or ignore the extra ones so one stays.');
+    sheetNote(panel, 'A song can only have one YouTube video and one Spotify song. Link a link to the song file it belongs to (any song in your library), download the one that is missing its file (it becomes a separate song), or ignore the extra ones so one stays.');
     const after = async (fn) => { closeSheet(); await fn(); scanLinkDupes(); render(); };
     for (const [svc, list] of [[YT, d.yt], [SP, d.sp]]) {
       for (const l of list) {
         const url = svc === YT ? 'https://www.youtube.com/watch?v=' + l.id : 'https://open.spotify.com/track/' + l.id;
         sheetOpt(panel, 'Open on ' + svc.name + ': ' + l.title, () => { closeSheet(); window.open(url, '_blank', 'noopener'); });
+        { // you already have this link's file, but it is tied to the wrong song: pick it from the whole library
+          // (the link is then set in every playlist that has it)
+          const holders = l.pls.map((pid) => {
+            const p = playlists.find((x) => x.id === pid);
+            const id = (l.byPl && l.byPl[pid]) || l.id;
+            const it = p && (svc === YT ? ((p.youtube && p.youtube.videos) || []) : ((p.spotify && p.spotify.tracks) || [])).find((x) => x.id === id);
+            return p && it ? { p, it } : null;
+          }).filter(Boolean);
+          if (holders.length) {
+            const svcR = {
+              ...svc,
+              link: async (_pl, _it, sid) => { for (const h of holders) await svc.link(h.p, h.it, sid); scanLinkDupes(); render(); }
+            };
+            sheetOpt(panel, 'Link to a song in your library: ' + l.title, () => { closeSheet(); afterSheet(() => openLinkSheet(holders[0].p, svcR, holders[0].it)); });
+          }
+        }
         for (const pid of l.pls) {
           const p = playlists.find((x) => x.id === pid);
           if (!p) continue;
@@ -9051,14 +9067,6 @@
           const dl = svc === YT
             ? () => { const v = ((p.youtube && p.youtube.videos) || []).find((x) => x.id === item.id) || item; downloadYtVideos(p, [{ id: v.id, title: v.title || l.title, channel: v.channel || '' }], { force: true }); }
             : () => { const t = ((p.spotify && p.spotify.tracks) || []).find((x) => x.id === item.id) || item; downloadSpTracks(p, [t], { force: true }); };
-          // you already have this link's file but it is tied to the wrong song: pick the right song from your library
-          const full = svc === YT
-            ? ((p.youtube && p.youtube.videos) || []).find((x) => x.id === item.id)
-            : ((p.spotify && p.spotify.tracks) || []).find((x) => x.id === item.id);
-          if (full) {
-            const svcR = { ...svc, link: async (...a) => { await svc.link(...a); scanLinkDupes(); render(); } }; // re-check once linked
-            sheetOpt(panel, 'Link to a song in "' + p.name + '": ' + l.title, () => { closeSheet(); afterSheet(() => openLinkSheet(p, svcR, full)); });
-          }
           sheetOpt(panel, 'Download in "' + p.name + '": ' + l.title, () => { closeSheet(); dl(); });
           sheetOpt(panel, 'Ignore in "' + p.name + '": ' + l.title, () => after(() => (svc === YT ? ignoreYtVideo(p, item) : ignoreSpTrack(p, item))), true);
         }
