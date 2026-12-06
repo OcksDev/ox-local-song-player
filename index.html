@@ -722,6 +722,7 @@
   }
   .fscroll { overflow-anchor: none; } /* the history above is kept in place by hand */
   .fhist li { opacity: .72; }
+  .fclear { background: none; border: 0; padding: 0; margin-left: 12px; font: inherit; letter-spacing: inherit; color: var(--accent); cursor: pointer; }
   .fin { min-height: calc(100% + 1px + var(--hist-h, 0px)); padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 24px); }
   .fqhead { display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; font-weight: 600; letter-spacing: 0.04em; padding: 14px 6px 8px; }
   .fempty { color: var(--muted); font-size: 14px; line-height: 1.5; padding: 10px 6px; }
@@ -1120,6 +1121,10 @@
         <div class="fqhead"><span>Recently played</span><span id="fHistCount"></span></div>
         <ul id="fHistList"></ul>
       </div>
+      <div class="fuq hidden" id="fUQ">
+        <div class="fqhead"><span>Queue</span><span><span id="fUQCount"></span><button type="button" class="fclear" id="fUQClear">Clear</button></span></div>
+        <ul id="fUQList"></ul>
+      </div>
       <div class="fqhead"><span>Up next</span><span id="fCount"></span></div>
       <ul id="fList"></ul>
       <div class="fempty hidden" id="fEmpty"></div>
@@ -1154,6 +1159,9 @@
   let playlists = [];
   let queue = [];          // song ids in the chosen list
   let order = [];          // the exact sequence they will play in (shuffled or not)
+  let userQ = [];          // the manual "Queue": songs added by hand. It plays before anything in 'order' ("Up next")
+  let curFromQ = false;    // the current song came out of userQ, so 'order' is paused at qAnchor
+  let qAnchor = null;      // the song in 'order' that was playing when the queue took over; Up next carries on after it
   let queueName = 'Library';
   let queueKind = '';      // 'Artist' when the queue came from an artist page (shown as "Artist: name" under the song)
   let queuePlId = null;    // playlist id the queue came from (null = whole library)
@@ -1639,8 +1647,9 @@
   // analyse the song that plays next, so it can skip its silence straight away
   function prefetchSilence() {
     if (!skipSilence || curId === null) return;
-    const i = order.indexOf(curId);
-    const nid = i >= 0 ? order[i + 1] : undefined;
+    const qn = userQ.find((x) => songMap.has(x));
+    const i = order.indexOf(baseId());
+    const nid = qn !== undefined ? qn : (i >= 0 ? order[i + 1] : undefined);
     if (nid !== undefined) queueSilence(nid, statOf(nid).dur);
   }
   let silenceStartDone = false;   // the start of the current song has already been dealt with
@@ -1925,11 +1934,9 @@
     }
     const add = ids.filter((id) => id !== curId && songById(id));
     if (!add.length) { toast('That song is already playing'); return; }
-    order = order.filter((x) => !add.includes(x));
-    const pos = order.indexOf(curId);
-    if (where === 'start') order.splice(pos + 1, 0, ...add); else order.push(...add);
-    syncQueue();
-    toast((where === 'start' ? 'Playing next: ' : 'Added to end of queue: ') + plural(add.length, 'song'));
+    userQ = userQ.filter((x) => !add.includes(x));
+    if (where === 'start') userQ.unshift(...add); else userQ.push(...add);
+    toast((where === 'start' ? 'Playing next: ' : 'Added to queue: ') + plural(add.length, 'song'));
     renderFull();
   }
 
@@ -3495,6 +3502,7 @@
     };
     opt('Add to start of queue', () => addToQueue(s.id, 'start'));
     opt('Add to end of queue', () => addToQueue(s.id, 'end'));
+    // (these two fill the manual "Queue", which plays before "Up next")
     if (fullOpen) opt(sleep ? 'Sleep timer (on)\u2026' : 'Sleep timer\u2026', () => afterSheet(openSleepMenu));
     opt('Add to playlist\u2026', () => afterSheet(() => openSheet(s.id)));
     opt('Jump to position in playlist\u2026', () => afterSheet(() => openSongPlaylistPicker(s.id, 'jump')));
@@ -5376,7 +5384,7 @@
         t.onerror = () => reject(t.error);
         t.onabort = () => reject(t.error);
       });
-      queue = []; order = []; queueName = 'Library'; queuePlId = null; queueKind = '';
+      queue = []; order = []; userQ = []; curFromQ = false; qAnchor = null; queueName = 'Library'; queuePlId = null; queueKind = '';
       openPl = null; rememberPl(null); query = ''; scopeKey = ''; tab = 'home'; openArtist = null;
       await loadAll();
       toast('All data cleared');
@@ -9051,8 +9059,10 @@
   // ---------- play queue ----------
   // 'order' is the true play sequence (already shuffled when shuffle is on), so the songs after
   // the current one in 'order' are exactly what will play next.
+  // While a song from the manual queue plays, 'order' waits at the song that was playing before it (qAnchor).
+  function baseId() { return curFromQ ? qAnchor : curId; }
   function upcomingIds() {
-    const i = order.indexOf(curId);
+    const i = order.indexOf(baseId());
     return order.slice(i + 1);
   }
 
@@ -9064,7 +9074,7 @@
   }
 
   function moveUpcoming(from, to) {
-    const pos = order.indexOf(curId) + 1;
+    const pos = order.indexOf(baseId()) + 1;
     const up = order.slice(pos);
     const [moved] = up.splice(from, 1);
     up.splice(to, 0, moved);
@@ -9081,13 +9091,15 @@
       return;
     }
     if (id === curId) { toast('That song is already playing'); return; }
-    order = order.filter((x) => x !== id);
-    const pos = order.indexOf(curId);
-    if (where === 'start') order.splice(pos + 1, 0, id);
-    else order.push(id);
-    syncQueue();
-    toast(where === 'start' ? 'Playing next: ' + songTitle(s) : 'Added to end of queue: ' + songTitle(s));
+    userQ = userQ.filter((x) => x !== id);
+    if (where === 'start') userQ.unshift(id);
+    else userQ.push(id);
+    toast(where === 'start' ? 'Playing next: ' + songTitle(s) : 'Added to queue: ' + songTitle(s));
     renderFull();
+  }
+  function moveUserQ(from, to) {
+    const [moved] = userQ.splice(from, 1);
+    userQ.splice(to, 0, moved);
   }
 
   // ---------- full screen player ----------
@@ -9180,6 +9192,7 @@
     $('#fFrom').classList.toggle('link', (queuePlId !== null && playlists.some((p) => p.id === queuePlId)) || queueKind === 'Artist');
     if (fullDragging) return;
     renderHist();
+    renderUQ();
     const list = $('#fList');
     const empty = $('#fEmpty');
     const up = upcomingIds().filter((id) => songMap.has(id));
@@ -9211,6 +9224,43 @@
     for (let k = 0; k < rm; k++) kids[a + k].remove();
     for (let k = 0; k < add; k++) list.insertBefore(mkQueueRow(up[a + k]), anchor);
   }
+
+  // The manual Queue: only shown while it holds songs, above "Up next", and it plays first.
+  let uqSig = '';
+  function renderUQ() {
+    userQ = userQ.filter((id) => songMap.has(id));
+    const sig = userQ.join(',');
+    $('#fUQ').classList.toggle('hidden', !userQ.length);
+    $('#fUQCount').textContent = userQ.length ? plural(userQ.length, 'song') : '';
+    if (sig === uqSig) return;
+    uqSig = sig;
+    const frag = document.createDocumentFragment();
+    for (const id of userQ) frag.appendChild(mkQueueRow(id));
+    $('#fUQList').replaceChildren(frag);
+  }
+  $('#fUQClear').addEventListener('click', () => { userQ = []; renderFull(); toast('Queue cleared'); });
+  const userQDragOpts = {
+    list: $('#fUQList'),
+    scroller: $('#fScroll'),
+    onStart: () => { fullDragging = true; },
+    onMove: (from, to) => moveUserQ(from, to),
+    after: () => { fullDragging = false; uqSig = ''; renderFull(); }
+  };
+  $('#fUQList').addEventListener('pointerdown', (e) => {
+    const h = e.target.closest('.handle');
+    const li = h && h.closest('li');
+    if (li) startDrag(li, h, e, userQDragOpts);
+  });
+  $('#fUQList').addEventListener('click', (e) => {
+    if (e.target.closest('.handle')) return;
+    const li = e.target.closest('li');
+    if (li && e.target.closest('.pick') && li._id !== undefined) {
+      const id = li._id;
+      userQ = userQ.filter((x) => x !== id);
+      playById(id, 0, true);
+      renderFull();
+    }
+  });
 
   // no listeners on every row: the Up next list handles taps and drags for all of its rows
   function mkQueueRow(id) {
@@ -9351,8 +9401,9 @@
   // 'order' is the one true play sequence, so next and previous always agree with shuffle.
   function rebuildOrder() {
     if (!shuffle) { order = queue.slice(); return; }
-    const rest = shuffled(queue.filter((id) => id !== curId));
-    order = curId !== null && queue.includes(curId) ? [curId, ...rest] : rest;
+    const b = baseId();
+    const rest = shuffled(queue.filter((id) => id !== b));
+    order = b !== null && queue.includes(b) ? [b, ...rest] : rest;
   }
 
   function freshOrder() {
@@ -9525,6 +9576,7 @@
     if (plId !== null) noteRecentPl(plId);
     if (plId !== null && plId !== lastPlayedPl) { lastPlayedPl = plId; try { localStorage.setItem('oxlsp-last-played-playlist', String(plId)); } catch { /* ignore */ } }
     if (curId !== null && curId !== startId) pushHist(curId);
+    curFromQ = false; qAnchor = null; // a new list: Up next starts over (the manual Queue is kept)
     curId = startId;
     rebuildOrder();
     playById(startId);
@@ -9532,18 +9584,19 @@
 
   let playStartToken = 0;
   let audioUnlocked = false; // the audio element has played before, so starting it a moment later is allowed
-  function playById(id, dir = 0) {
+  function playById(id, dir = 0, fromQ = false) {
     const s = songById(id);
     if (!s) return;
     if (dir === 0) skipStack = []; // picked by hand, not stepped with Next/Previous
     if (curId !== null && curId !== id) pushHist(curId);
+    if (fromQ) { if (!curFromQ) qAnchor = curId; curFromQ = true; } else { curFromQ = false; qAnchor = null; }
     fxMedia();
     const wasIdle = document.querySelector('footer').classList.contains('idle');
     const oldTitle = $('#now').textContent;
     if (wasIdle) haptic('double'); // a song starting from nothing
     stopAlarm(false); // skipping ends the alarm and plays
     recoveredFor = null;
-    if (!queue.includes(id)) { queue = songs.map((x) => x.id); queueName = 'Library'; queuePlId = null; queueKind = ''; curId = id; rebuildOrder(); }
+    if (!fromQ && !queue.includes(id)) { queue = songs.map((x) => x.id); queueName = 'Library'; queuePlId = null; queueKind = ''; curId = id; rebuildOrder(); }
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     objectUrl = URL.createObjectURL(s.blob);
     curId = id;
@@ -9606,7 +9659,10 @@
     if (!order.length) return;
     if (!fromEnded) maybeRecordSkip(); else skipStack = [];
     if (fromEnded && sleepAtEnd()) { sleepFire(true); return; }
-    let pos = order.indexOf(curId) + 1;
+    // the manual Queue always goes first
+    while (userQ.length && !songMap.has(userQ[0])) userQ.shift();
+    if (userQ.length) { playById(userQ.shift(), 1, true); return; }
+    let pos = order.indexOf(baseId()) + 1;
     if (pos >= order.length) {
       if (fromEnded) { pauseMusic(0); return; }
       freshOrder();
@@ -9630,8 +9686,9 @@
       if (userPaused) paintSeek(); // does nothing while the glide runs, shows 0:00 if there is none
       return;
     }
-    const i = order.indexOf(curId);
-    const target = order[i <= 0 ? order.length - 1 : i - 1];
+    const i = order.indexOf(baseId());
+    // from a queued song, back goes to the song it interrupted
+    const target = curFromQ && order[i] !== undefined ? order[i] : order[i <= 0 ? order.length - 1 : i - 1];
     undoSkip(target); // stepping back onto a song you just skipped removes that skip
     playById(target, -1);
   }
@@ -9742,7 +9799,7 @@
   function sleepAtEnd() {
     if (!sleep) return false;
     if (sleep.kind === 'song') return true;
-    return sleep.kind === 'queue' && order.indexOf(curId) === order.length - 1;
+    return sleep.kind === 'queue' && !userQ.some((x) => songMap.has(x)) && order.indexOf(baseId()) === order.length - 1;
   }
   function sleepFire(atEnd) {
     sleepClear();
