@@ -9038,7 +9038,7 @@
       const who = songArtist(sg) || (sg && sg.name) || '';
       if (who) { const sub = mkEl('div', 'sheet-note', who); sub.style.cssText = 'margin-top:-8px;font-weight:600;color:var(--text)'; panel.appendChild(sub); }
     }
-    sheetNote(panel, 'A song can only have one YouTube video and one Spotify song. Download the link that is missing its own file (it becomes a separate song), or ignore the extra ones so one stays.');
+    sheetNote(panel, 'A song can only have one YouTube video and one Spotify song. Link a link to the song file it belongs to, download the one that is missing its file (it becomes a separate song), or ignore the extra ones so one stays.');
     const after = async (fn) => { closeSheet(); await fn(); scanLinkDupes(); render(); };
     for (const [svc, list] of [[YT, d.yt], [SP, d.sp]]) {
       for (const l of list) {
@@ -9051,6 +9051,14 @@
           const dl = svc === YT
             ? () => { const v = ((p.youtube && p.youtube.videos) || []).find((x) => x.id === item.id) || item; downloadYtVideos(p, [{ id: v.id, title: v.title || l.title, channel: v.channel || '' }], { force: true }); }
             : () => { const t = ((p.spotify && p.spotify.tracks) || []).find((x) => x.id === item.id) || item; downloadSpTracks(p, [t], { force: true }); };
+          // you already have this link's file but it is tied to the wrong song: pick the right song from your library
+          const full = svc === YT
+            ? ((p.youtube && p.youtube.videos) || []).find((x) => x.id === item.id)
+            : ((p.spotify && p.spotify.tracks) || []).find((x) => x.id === item.id);
+          if (full) {
+            const svcR = { ...svc, link: async (...a) => { await svc.link(...a); scanLinkDupes(); render(); } }; // re-check once linked
+            sheetOpt(panel, 'Link to a song in "' + p.name + '": ' + l.title, () => { closeSheet(); afterSheet(() => openLinkSheet(p, svcR, full)); });
+          }
           sheetOpt(panel, 'Download in "' + p.name + '": ' + l.title, () => { closeSheet(); dl(); });
           sheetOpt(panel, 'Ignore in "' + p.name + '": ' + l.title, () => after(() => (svc === YT ? ignoreYtVideo(p, item) : ignoreSpTrack(p, item))), true);
         }
