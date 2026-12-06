@@ -9665,7 +9665,7 @@
     if (userQ.length) { playById(userQ.shift(), 1, true); return; }
     let pos = order.indexOf(baseId()) + 1;
     if (pos >= order.length) {
-      if (fromEnded) { pauseMusic(0); return; }
+      // end of "Up next": wrap around to the start (fresh shuffle if shuffle is on) instead of stopping
       freshOrder();
       pos = 0;
     }
@@ -9800,7 +9800,8 @@
   function sleepAtEnd() {
     if (!sleep) return false;
     if (sleep.kind === 'song') return true;
-    return sleep.kind === 'queue' && !userQ.some((x) => songMap.has(x)) && order.indexOf(baseId()) === order.length - 1;
+    // "End of queue" = the manual Queue (userQ) running dry, not the end of "Up next"
+    return sleep.kind === 'queue' && !userQ.some((x) => songMap.has(x));
   }
   function sleepFire(atEnd) {
     sleepClear();
