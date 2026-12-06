@@ -8792,19 +8792,14 @@
   async function linkYtVideo(pl, v, songId) {
     const s = songById(songId);
     if (!s) { toast('Could not link that video'); return; }
-    // one mp3 can only belong to one YouTube video, in every playlist: refuse a link that would make a duplicate
+    // A manual link is always allowed, even when the song already has another video (it then shows up under
+    // Find duplicate links, where it can be marked as an intentional duplicate).
     const here = playlists.find((p) => p.id === pl.id) || pl;
-    const clash = ytGlobalHolder(songId, v.id);
-    if (clash) {
-      toast('That song already belongs to \"' + clash.title + '\" on YouTube (a song can only have one YouTube video). Ignore or unlink that video first, or pick a different song.');
-      return;
-    }
     let n = 0, skipped = 0;
     // every playlist that has this YouTube video gets the same link, so it only has to be done once
     for (const p of playlists) {
       const vid = p.youtube && Array.isArray(p.youtube.videos) ? p.youtube.videos.find((x) => x.id === v.id) : null;
       if (!vid || (p.youtube.ignored || []).includes(v.id)) continue;
-      if (p.id !== here.id && ytSongHolder(p, songId, v.id)) { skipped++; continue; } // that playlist already has another video on this song
       vid.sid = songId;
       if (!p.songIds.includes(songId)) {
         p.songIds = [...p.songIds, songId];
@@ -9126,14 +9121,7 @@
     const s = songById(songId);
     if (!s) { toast('Could not link that song'); return; }
     const here = playlists.find((p) => p.id === pl.id) || pl;
-    // a library song can have only ONE Spotify song, across all playlists
-    for (const p of playlists) {
-      const o = spTrackForSong(p, songId);
-      if (o && o.id !== t.id) {
-        toast('That song already belongs to \"' + (o.artist ? o.artist + ' - ' : '') + o.title + '\" on Spotify (a song can only have one Spotify song). Ignore or unlink that one first, or pick a different song.');
-        return;
-      }
-    }
+    // a manual link is always allowed, even when the song already has another Spotify song
     let n = 0;
     // every playlist that has this Spotify song gets the same link, so it only has to be done once
     for (const p of playlists) {
