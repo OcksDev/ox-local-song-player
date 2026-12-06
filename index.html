@@ -9023,7 +9023,8 @@
     if (d.yt.length) bits.push(d.yt.length + ' YouTube videos');
     if (d.sp.length) bits.push(d.sp.length + ' Spotify songs');
     meta.append(flag, mkEl('span', '', 'Duplicate links: ' + bits.join(' and ')));
-    pick.append(mkEl('span', 'title', songTitle(songById(id))), meta);
+    const who = songArtist(songById(id));
+    pick.append(mkEl('span', 'title', songTitle(songById(id))), ...(who ? [mkEl('span', 'meta', who)] : []), meta);
     pick.addEventListener('click', () => openLinkDupeSheet(id));
     li.append(art, pick);
     return li;
@@ -9032,6 +9033,11 @@
     const d = linkDupes.get(songId);
     if (!d) return;
     const panel = sheetStart(songTitle(songById(songId)));
+    { // who the song is by (or its file name when it has no artist), since many songs share a title like "Theme"
+      const sg = songById(songId);
+      const who = songArtist(sg) || (sg && sg.name) || '';
+      if (who) { const sub = mkEl('div', 'sheet-note', who); sub.style.cssText = 'margin-top:-8px;font-weight:600;color:var(--text)'; panel.appendChild(sub); }
+    }
     sheetNote(panel, 'A song can only have one YouTube video and one Spotify song. Download the link that is missing its own file (it becomes a separate song), or ignore the extra ones so one stays.');
     const after = async (fn) => { closeSheet(); await fn(); scanLinkDupes(); render(); };
     for (const [svc, list] of [[YT, d.yt], [SP, d.sp]]) {
