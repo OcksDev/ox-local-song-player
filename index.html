@@ -9851,8 +9851,7 @@
     paintSongChange();
     if (!wasIdle && shownId !== null && shownId !== id) animateSongChange(oldTitle, dir);
     shownId = id;
-    const cur = $('#list .current');
-    if (cur && !holdScroll) cur.scrollIntoView({ block: 'nearest' });
+    // the list is deliberately left where it is: changing songs never moves your scroll position
   }
 
   function togglePlay() {
