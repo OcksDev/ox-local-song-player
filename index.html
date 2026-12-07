@@ -224,6 +224,7 @@
   .wc-k { font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; opacity: .85; }
   .wc-title { font-size: 26px; font-weight: 800; line-height: 1.15; margin: 6px 0 2px; overflow-wrap: anywhere; }
   .wc-period { font-size: 13px; opacity: .8; }
+  .wc-big, .wc-biglabel, .wc-sub { text-align: center; }
   .wc-big { font-size: 64px; font-weight: 900; letter-spacing: -.03em; line-height: 1; margin-top: 20px; font-variant-numeric: tabular-nums; }
   .wc-biglabel { font-size: 15px; font-weight: 700; margin-top: 2px; }
   .wc-sub { font-size: 14px; opacity: .88; margin-top: 4px; }
@@ -232,7 +233,8 @@
   /* a 3 x 5 grid: the rank on the left of the whole table, then a song column and an artist column that line up row by row */
   .wc-grid { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); margin-top: 20px; }
   .wc-grid > * { min-width: 0; }
-  .wc-grid > .wc-sec { margin-top: 0; padding-bottom: 8px; }
+  .wc-grid > .wc-sec { margin-top: 0; padding-bottom: 8px; text-align: center; }
+  .wc-grid > .wc-a { border-left: 1px solid rgba(255, 255, 255, .22); } /* the vertical line between songs and artists */
   .wc-grid > .wc-cell { padding: 9px 0; border-bottom: 1px solid rgba(255, 255, 255, .22); }
   .wc-grid > .wc-cell.wc-r { padding-right: 12px; font-size: 18px; font-weight: 900; line-height: 1.15; }
   .wc-grid > .wc-cell.wc-s { padding-right: 10px; }
@@ -244,7 +246,7 @@
   .wc-rank { font-size: 20px; font-weight: 900; width: 22px; flex: none; }
   .wc-name { flex: 1; min-width: 0; font-weight: 700; font-size: 15px; overflow: hidden; white-space: nowrap; }
   .wc-num { font-size: 12px; opacity: .85; white-space: nowrap; flex: none; }
-  .wc-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .wc-pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 16px; }
   .wc-pill { background: rgba(255, 255, 255, .18); border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .wc-foot { margin-top: 20px; font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; opacity: .6; text-align: center; }
   main {
@@ -5092,7 +5094,7 @@
       if (m.top.length) {
         // top songs and top artists side by side; a name that is too wide gets a smaller font (see fitCardText)
         const grid = pfEl('div', 'wc-grid');
-        grid.append(pfEl('div'), pfEl('div', 'wc-sec', 'Top songs'), pfEl('div', 'wc-sec', 'Top artists'));
+        grid.append(pfEl('div'), pfEl('div', 'wc-sec wc-s', 'Top songs'), pfEl('div', 'wc-sec wc-a', 'Top artists'));
         m.top.forEach((t, i) => {
           const sc = pfEl('div', 'wc-cell wc-s'), stx = pfEl('div', 'wc-txt');
           stx.append(pfEl('span', 'wc-name wc-fit', t.title));
@@ -5199,11 +5201,13 @@
       let bs = 250;
       set('900', bs);
       while (bs > 100 && x.measureText(bigTxt).width > W - 2 * P) { bs -= 10; set('900', bs); } // big numbers shrink to fit
-      x.fillText(bigTxt, P, y);
+      x.textAlign = 'center';
+      x.fillText(bigTxt, W / 2, y);
       y += 84;
-      set('700', 52); x.fillText('hours listened', P, y);
+      set('700', 52); x.fillText('hours listened', W / 2, y);
       y += 66;
-      set('500', 38, 0.88); x.fillText(plural(m.listens, 'listen') + ' \u00b7 ' + plural(m.songs, 'song'), P, y);
+      set('500', 38, 0.88); x.fillText(plural(m.listens, 'listen') + ' \u00b7 ' + plural(m.songs, 'song'), W / 2, y);
+      x.textAlign = 'left';
       if (m.top.length) {
         // top songs and top artists side by side; names shrink to fit their column instead of being cut off
         const GAP = 40, RW = 54, colW = (W - 2 * P - RW - GAP) / 2, TW = colW, X1 = P + RW, X2 = P + RW + colW + GAP;
@@ -5214,7 +5218,8 @@
           return sz;
         };
         y += 100;
-        set('700', 30, 0.85); x.fillText('TOP SONGS', X1, y); x.fillText('TOP ARTISTS', X2, y);
+        set('700', 30, 0.85); x.textAlign = 'center'; x.fillText('TOP SONGS', X1 + colW / 2, y); x.fillText('TOP ARTISTS', X2 + colW / 2, y); x.textAlign = 'left';
+        const headY = y;
         const y0 = y + 70, PITCH = 124;
         const drawCol = (cx, rows, withArtist) => {
           rows.forEach((t, i) => {
@@ -5233,19 +5238,31 @@
         });
         drawCol(X1, m.top, true);
         drawCol(X2, m.topArtists || [], false);
+        { // the vertical line between the song and artist columns, from the headings down to the last row's line
+          const lx = X2 - GAP / 2;
+          x.fillStyle = 'rgba(255,255,255,.22)'; x.fillRect(lx - 1, headY - 34, 2, y0 + (Math.max(m.top.length, 1) - 1) * PITCH + PITCH - 34 - (headY - 34) + 2);
+        }
         y = y0 + (Math.max(m.top.length, 1) - 1) * PITCH + 76;
       }
       if (m.pills.length) {
         y += 60;
-        let px = P;
-        m.pills.forEach((p) => {
-          set('600', 36);
-          const txt = ell(p, W - 2 * P - 56);
-          const w = x.measureText(txt).width + 56;
-          if (px + w > W - P && px > P) { px = P; y += 92; }
-          x.fillStyle = 'rgba(255,255,255,.18)'; rr(px, y, w, 76, 38); x.fill();
-          set('600', 36); x.fillText(txt, px + 28, y + 51);
-          px += w + 16;
+        set('600', 36);
+        const items = m.pills.map((p) => { const txt = ell(p, W - 2 * P - 56); return { txt, w: x.measureText(txt).width + 56 }; });
+        const lines = [];
+        let cur = [], cw = 0;
+        for (const it of items) {
+          if (cur.length && cw + 16 + it.w > W - 2 * P) { lines.push(cur); cur = []; cw = 0; }
+          cw += (cur.length ? 16 : 0) + it.w; cur.push(it);
+        }
+        if (cur.length) lines.push(cur);
+        lines.forEach((ln) => { // each row of badges is centered on the card
+          let px = (W - (ln.reduce((a, i) => a + i.w, 0) + 16 * (ln.length - 1))) / 2;
+          ln.forEach((it) => {
+            x.fillStyle = 'rgba(255,255,255,.18)'; rr(px, y, it.w, 76, 38); x.fill();
+            set('600', 36); x.fillText(it.txt, px + 28, y + 51);
+            px += it.w + 16;
+          });
+          y += 92;
         });
       }
     }
