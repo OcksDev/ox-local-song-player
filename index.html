@@ -1473,6 +1473,7 @@
   }
   async function recordListen(id) {
     skipStack = []; // a real listen makes the earlier skips final
+    backTo = null;
     const st = { ...statOf(id) };
     const now = Date.now();
     st.plays = (st.plays || 0) + 1;
@@ -1485,6 +1486,8 @@
   // Skips made since the last real listen, newest last. Going back to a song you just skipped takes its skip away again
   // (a mis-tap on Next should not count against the song). Hearing a song for real, or picking one by hand, locks the skips in.
   let skipStack = [];
+  // The song you just stepped back onto with Previous. Pressing Next right away (undoing a mis-tap) is not a skip of it.
+  let backTo = null;
   function recordSkip(id) {
     const st = { ...statOf(id) };
     const ts = Date.now();
@@ -9804,7 +9807,7 @@
   function playById(id, dir = 0, fromQ = false) {
     const s = songById(id);
     if (!s) return;
-    if (dir === 0) skipStack = []; // picked by hand, not stepped with Next/Previous
+    if (dir === 0) { skipStack = []; backTo = null; } // picked by hand, not stepped with Next/Previous
     if (curId !== null && curId !== id) pushHist(curId);
     if (fromQ) { if (!curFromQ) qAnchor = curId; curFromQ = true; } else { curFromQ = false; qAnchor = null; }
     fxMedia();
@@ -9873,7 +9876,9 @@
 
   function next(fromEnded = false) {
     if (!order.length) return;
-    if (!fromEnded) maybeRecordSkip(); else skipStack = [];
+    // stepping back and then forward again undoes a mis-tap: the song you landed on was never really heard, so it is not a skip
+    if (!fromEnded) { if (backTo === null || backTo !== curId) maybeRecordSkip(); } else skipStack = [];
+    backTo = null;
     if (fromEnded && sleepAtEnd()) { sleepFire(true); return; }
     // the manual Queue always goes first
     while (userQ.length && !songMap.has(userQ[0])) userQ.shift();
@@ -9907,6 +9912,7 @@
     const target = curFromQ && order[i] !== undefined ? order[i] : order[i <= 0 ? order.length - 1 : i - 1];
     undoSkip(target); // stepping back onto a song you just skipped removes that skip
     playById(target, -1);
+    backTo = target;
   }
 
   // ---------- sleep timer ----------
@@ -12029,6 +12035,7 @@
   const cnyOn = (dt) => [-1, 0, 1, 2].some((k) => isLunarNewYear(shiftDay(dt, -k)));
   // Hanukkah runs 8 days from the 25th of Kislev: which day of it is it (1-8), or 0
   let hanukkahDay = 0;
+  const EVENING_HOUR = 18; // stands in for sundown
   function hanukkahDayOf(dt) {
     if (!hebFmt) return 0;
     for (let k = 0; k < 8; k++) {
@@ -12069,7 +12076,8 @@
     if (mo === 11 && d === 11) return 'vets';
     if (mo === 11 && dt.getDay() === 4 && d >= 22 && d <= 28) return 'thanksgiving'; // the 4th Thursday always lands on the 22nd-28th
     if (mo === 12 && (d === 24 || d === 25)) return 'christmas';
-    hanukkahDay = hanukkahDayOf(dt);
+    // a Hebrew day starts at sundown, which we take to be 6pm: from 6pm on it is already the next day's candle
+    hanukkahDay = hanukkahDayOf(dt.getHours() >= EVENING_HOUR ? shiftDay(dt, 1) : dt);
     if (hanukkahDay) return 'hanukkah';
     if (dt.getDay() === 5 && d === 13) return 'friday13';
     return null;
@@ -12081,6 +12089,7 @@
   const accentRgb = () => hexRgb((activeTheme || BASE_THEME).accent);
   const themeStars = () => (activeTheme || BASE_THEME).stars;
   function pickTheme() {
+    hanukkahDay = 0; // (re-set by holidayOn when the theme is on automatic; a forced Hanukkah theme shows all eight candles)
     if (themePref === 'off') return null;
     if (themePref !== 'auto') return themeById(themePref);
     return themeById(holidayOn(new Date()));
@@ -13017,7 +13026,6 @@
     // Hanukkah: a menorah stands on the player bar. Each night one more candle is lit (all eight if the theme is forced);
     // the flames flicker and send up gold sparks, and stars of David drift slowly down
     hanukkah() {
-      const lit = hanukkahDay || 8;
       const stars = Array.from({ length: 9 }, () => ({ x: rand(0, 1), y: rand(0, 1), s: 16, vy: rand(10, 24), rot: 0, vr: 0, ph: rand(0, 6.3), col: pick(['#ffffff', '#a9c8ff', '#5b9dff', '#cfe0ff']) }));
       const embers = [];
       return { frame(c, dt, t) {
@@ -13040,7 +13048,7 @@
           c.fillStyle = p % 2 ? '#9cc2ff' : '#f4f7ff';
           c.fillRect(x - 2.2, top, 4.4, h - 1);
           const order = p === 0 ? 0 : (p > 0 ? 5 - p : 4 - p); // the first night lights the candle on the right, the shamash always burns
-          if (order > lit) continue;
+          if (order > (hanukkahDay || 8)) continue; // read every frame, so the night's candle count follows the clock without a reload
           const fl = 1 + 0.13 * Math.sin(t * 9 + p * 2.1) + 0.07 * Math.sin(t * 17 + p * 4.3), sw = Math.sin(t * 4.5 + p * 1.7) * 0.8, fy = top - 5;
           c.globalCompositeOperation = 'lighter';
           const g = c.createRadialGradient(x, fy, 0, x, fy, 15);
@@ -13382,10 +13390,11 @@
   }
   applyTheme(true);
   setTimeout(greetTheme, 1200);
-  // pick up midnight (and coming back to the app on a new day) without a reload
-  let themeDay = new Date().toDateString();
+  // pick up midnight, and 6pm (Hebrew days start at sundown), and coming back to the app later, without a reload
+  const themeStamp = () => { const n = new Date(); return n.toDateString() + (n.getHours() >= EVENING_HOUR ? '|evening' : ''); };
+  let themeDay = themeStamp();
   const themeCheck = () => {
-    const d = new Date().toDateString();
+    const d = themeStamp();
     if (d === themeDay) return;
     themeDay = d;
     applyTheme(false);
