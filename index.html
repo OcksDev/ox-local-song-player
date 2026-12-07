@@ -229,17 +229,18 @@
   .wc-sub { font-size: 14px; opacity: .88; margin-top: 4px; }
   .wc-empty { font-size: 15px; line-height: 1.45; opacity: .9; margin: 22px 0 10px; }
   .wc-sec { margin-top: 20px; font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; opacity: .85; }
-  .wc-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 20px; }
-  .wc-cols > div { min-width: 0; }
-  .wc-cols .wc-sec { margin-top: 0; }
-  .wc-cols .wc-row { align-items: flex-start; gap: 8px; }
-  .wc-cols .wc-rank { width: 14px; font-size: 18px; line-height: 1.1; }
-  .wc-txt { flex: 1; min-width: 0; }
+  /* a 3 x 5 grid: the rank on the left of the whole table, then a song column and an artist column that line up row by row */
+  .wc-grid { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); margin-top: 20px; }
+  .wc-grid > * { min-width: 0; }
+  .wc-grid > .wc-sec { margin-top: 0; padding-bottom: 8px; }
+  .wc-grid > .wc-cell { padding: 9px 0; border-bottom: 1px solid rgba(255, 255, 255, .22); }
+  .wc-grid > .wc-cell.wc-r { padding-right: 12px; font-size: 18px; font-weight: 900; line-height: 1.15; }
+  .wc-grid > .wc-cell.wc-s { padding-right: 10px; }
+  .wc-grid > .wc-cell.wc-a { padding-left: 10px; }
   .wc-txt > span { display: block; white-space: nowrap; overflow: hidden; }
   .wc-txt .wc-name { font-size: 14px; line-height: 1.25; }
   .wc-txt .wc-art { font-size: 12px; opacity: .85; line-height: 1.3; }
   .wc-txt .wc-num { font-size: 11px; opacity: .72; line-height: 1.3; }
-  .wc-row { align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid rgba(255, 255, 255, .22); }
   .wc-rank { font-size: 20px; font-weight: 900; width: 22px; flex: none; }
   .wc-name { flex: 1; min-width: 0; font-weight: 700; font-size: 15px; overflow: hidden; white-space: nowrap; }
   .wc-num { font-size: 12px; opacity: .85; white-space: nowrap; flex: none; }
@@ -5090,26 +5091,23 @@
         pfEl('div', 'wc-sub', plural(m.listens, 'listen') + ' \u00b7 ' + plural(m.songs, 'song')));
       if (m.top.length) {
         // top songs and top artists side by side; a name that is too wide gets a smaller font (see fitCardText)
-        const cols = pfEl('div', 'wc-cols');
-        const songs = pfEl('div'), arts = pfEl('div');
-        songs.appendChild(pfEl('div', 'wc-sec', 'Top songs'));
-        arts.appendChild(pfEl('div', 'wc-sec', 'Top artists'));
+        const grid = pfEl('div', 'wc-grid');
+        grid.append(pfEl('div'), pfEl('div', 'wc-sec', 'Top songs'), pfEl('div', 'wc-sec', 'Top artists'));
         m.top.forEach((t, i) => {
-          const r = pfEl('div', 'wc-row'), tx = pfEl('div', 'wc-txt');
-          tx.append(pfEl('span', 'wc-name wc-fit', t.title));
-          if (t.artist) tx.appendChild(pfEl('span', 'wc-art wc-fit', t.artist));
-          tx.appendChild(pfEl('span', 'wc-num', plural(t.plays, 'listen')));
-          r.append(pfEl('span', 'wc-rank', String(i + 1)), tx);
-          songs.appendChild(r);
+          const sc = pfEl('div', 'wc-cell wc-s'), stx = pfEl('div', 'wc-txt');
+          stx.append(pfEl('span', 'wc-name wc-fit', t.title));
+          if (t.artist) stx.appendChild(pfEl('span', 'wc-art wc-fit', t.artist));
+          stx.appendChild(pfEl('span', 'wc-num', plural(t.plays, 'listen')));
+          sc.appendChild(stx);
+          const ac = pfEl('div', 'wc-cell wc-a'), at = (m.topArtists || [])[i];
+          if (at) {
+            const atx = pfEl('div', 'wc-txt');
+            atx.append(pfEl('span', 'wc-name wc-fit', at.name), pfEl('span', 'wc-num', plural(at.plays, 'listen')));
+            ac.appendChild(atx);
+          }
+          grid.append(pfEl('div', 'wc-cell wc-r', String(i + 1)), sc, ac);
         });
-        (m.topArtists || []).forEach((t, i) => {
-          const r = pfEl('div', 'wc-row'), tx = pfEl('div', 'wc-txt');
-          tx.append(pfEl('span', 'wc-name wc-fit', t.name), pfEl('span', 'wc-num', plural(t.plays, 'listen')));
-          r.append(pfEl('span', 'wc-rank', String(i + 1)), tx);
-          arts.appendChild(r);
-        });
-        cols.append(songs, arts);
-        c.appendChild(cols);
+        c.appendChild(grid);
       }
       if (m.pills.length) {
         const box = pfEl('div', 'wc-pills');
@@ -5208,7 +5206,7 @@
       set('500', 38, 0.88); x.fillText(plural(m.listens, 'listen') + ' \u00b7 ' + plural(m.songs, 'song'), P, y);
       if (m.top.length) {
         // top songs and top artists side by side; names shrink to fit their column instead of being cut off
-        const GAP = 50, colW = (W - 2 * P - GAP) / 2, RW = 54, TW = colW - RW;
+        const GAP = 40, RW = 54, colW = (W - 2 * P - RW - GAP) / 2, TW = colW, X1 = P + RW, X2 = P + RW + colW + GAP;
         const fitFont = (txt, weight, size, min, maxW, alpha) => {
           let sz = size;
           set(weight, sz, alpha);
@@ -5216,22 +5214,25 @@
           return sz;
         };
         y += 100;
-        set('700', 30, 0.85); x.fillText('TOP SONGS', P, y); x.fillText('TOP ARTISTS', P + colW + GAP, y);
+        set('700', 30, 0.85); x.fillText('TOP SONGS', X1, y); x.fillText('TOP ARTISTS', X2, y);
         const y0 = y + 70, PITCH = 124;
         const drawCol = (cx, rows, withArtist) => {
           rows.forEach((t, i) => {
             const ry = y0 + i * PITCH;
-            set('900', 50); x.fillText(String(i + 1), cx, ry);
             const nm = withArtist ? t.title : t.name;
-            fitFont(nm, '700', 38, 14, TW); x.fillText(nm, cx + RW, ry);
+            fitFont(nm, '700', 38, 14, TW); x.fillText(nm, cx, ry);
             let ly = ry + 40;
-            if (withArtist && t.artist) { fitFont(t.artist, '500', 28, 12, TW, 0.82); x.fillText(t.artist, cx + RW, ry + 40); ly = ry + 76; }
-            set('500', 26, 0.72); x.fillText(plural(t.plays, 'listen'), cx + RW, ly);
-            x.fillStyle = 'rgba(255,255,255,.22)'; x.fillRect(cx, ry + PITCH - 34, colW, 2);
+            if (withArtist && t.artist) { fitFont(t.artist, '500', 28, 12, TW, 0.82); x.fillText(t.artist, cx, ry + 40); ly = ry + 76; }
+            set('500', 26, 0.72); x.fillText(plural(t.plays, 'listen'), cx, ly);
           });
         };
-        drawCol(P, m.top, true);
-        drawCol(P + colW + GAP, m.topArtists || [], false);
+        m.top.forEach((_, i) => { // the rank number sits at the left of the whole table, with a line under each row across all three columns
+          const ry = y0 + i * PITCH;
+          set('900', 50); x.fillText(String(i + 1), P, ry);
+          x.fillStyle = 'rgba(255,255,255,.22)'; x.fillRect(P, ry + PITCH - 34, W - 2 * P, 2);
+        });
+        drawCol(X1, m.top, true);
+        drawCol(X2, m.topArtists || [], false);
         y = y0 + (Math.max(m.top.length, 1) - 1) * PITCH + 76;
       }
       if (m.pills.length) {
