@@ -231,14 +231,20 @@
   .wc-empty { font-size: 15px; line-height: 1.45; opacity: .9; margin: 22px 0 10px; }
   .wc-sec { margin-top: 20px; font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; opacity: .85; }
   /* a 3 x 5 grid: the rank on the left of the whole table, then a song column and an artist column that line up row by row */
-  .wc-grid { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); margin-top: 20px; }
+  .wc-grid { display: grid; grid-template-columns: auto minmax(0, 1fr) 1px minmax(0, 1fr); margin-top: 20px; }
   .wc-grid > * { min-width: 0; }
   .wc-grid > .wc-sec { margin-top: 0; padding-bottom: 8px; text-align: center; }
-  .wc-grid > .wc-a { border-left: 1px solid rgba(255, 255, 255, .22); } /* the vertical line between songs and artists */
+  .wc-grid > .wc-r { grid-column: 1; }
+  .wc-grid > .wc-s { grid-column: 2; }
+  .wc-grid > .wc-a { grid-column: 4; }
+  /* the vertical line between songs and artists: one piece down the whole table, fading out at both ends */
+  .wc-grid > .wc-vline { grid-column: 3; background: linear-gradient(to bottom, rgba(255, 255, 255, 0), rgba(255, 255, 255, .32) 20%, rgba(255, 255, 255, .32) 80%, rgba(255, 255, 255, 0)); }
+  .wc-grid > .wc-cell.wc-last { border-bottom: 0; }
+  .wc-grid .wc-txt { text-align: center; }
   .wc-grid > .wc-cell { padding: 9px 0; border-bottom: 1px solid rgba(255, 255, 255, .22); }
   .wc-grid > .wc-cell.wc-r { padding-right: 12px; font-size: 18px; font-weight: 900; line-height: 1.15; }
   .wc-grid > .wc-cell.wc-s { padding-right: 10px; }
-  .wc-grid > .wc-cell.wc-a { padding-left: 10px; }
+  .wc-grid > .wc-cell.wc-a { padding-left: 10px; padding-right: 0; }
   .wc-txt > span { display: block; white-space: nowrap; overflow: hidden; }
   .wc-txt .wc-name { font-size: 14px; line-height: 1.25; }
   .wc-txt .wc-art { font-size: 12px; opacity: .85; line-height: 1.3; }
@@ -5094,20 +5100,23 @@
       if (m.top.length) {
         // top songs and top artists side by side; a name that is too wide gets a smaller font (see fitCardText)
         const grid = pfEl('div', 'wc-grid');
-        grid.append(pfEl('div'), pfEl('div', 'wc-sec wc-s', 'Top songs'), pfEl('div', 'wc-sec wc-a', 'Top artists'));
+        const vl = pfEl('div', 'wc-vline');
+        vl.style.gridRow = '1 / span ' + (m.top.length + 1); // heading row + the five rows
+        grid.append(vl, pfEl('div', 'wc-r'), pfEl('div', 'wc-sec wc-s', 'Top songs'), pfEl('div', 'wc-sec wc-a', 'Top artists'));
         m.top.forEach((t, i) => {
-          const sc = pfEl('div', 'wc-cell wc-s'), stx = pfEl('div', 'wc-txt');
+          const last = i === m.top.length - 1 ? ' wc-last' : '';
+          const sc = pfEl('div', 'wc-cell wc-s' + last), stx = pfEl('div', 'wc-txt');
           stx.append(pfEl('span', 'wc-name wc-fit', t.title));
           if (t.artist) stx.appendChild(pfEl('span', 'wc-art wc-fit', t.artist));
           stx.appendChild(pfEl('span', 'wc-num', plural(t.plays, 'listen')));
           sc.appendChild(stx);
-          const ac = pfEl('div', 'wc-cell wc-a'), at = (m.topArtists || [])[i];
+          const ac = pfEl('div', 'wc-cell wc-a' + last), at = (m.topArtists || [])[i];
           if (at) {
             const atx = pfEl('div', 'wc-txt');
             atx.append(pfEl('span', 'wc-name wc-fit', at.name), pfEl('span', 'wc-num', plural(at.plays, 'listen')));
             ac.appendChild(atx);
           }
-          grid.append(pfEl('div', 'wc-cell wc-r', String(i + 1)), sc, ac);
+          grid.append(pfEl('div', 'wc-cell wc-r' + last, String(i + 1)), sc, ac);
         });
         c.appendChild(grid);
       }
@@ -5210,7 +5219,7 @@
       x.textAlign = 'left';
       if (m.top.length) {
         // top songs and top artists side by side; names shrink to fit their column instead of being cut off
-        const GAP = 40, RW = 54, colW = (W - 2 * P - RW - GAP) / 2, TW = colW, X1 = P + RW, X2 = P + RW + colW + GAP;
+        const GAP = 40, RW = 54, colW = (W - 2 * P - RW - GAP) / 2, TW = colW - 24, X1 = P + RW, X2 = P + RW + colW + GAP;
         const fitFont = (txt, weight, size, min, maxW, alpha) => {
           let sz = size;
           set(weight, sz, alpha);
@@ -5225,22 +5234,28 @@
           rows.forEach((t, i) => {
             const ry = y0 + i * PITCH;
             const nm = withArtist ? t.title : t.name;
-            fitFont(nm, '700', 38, 14, TW); x.fillText(nm, cx, ry);
+            const mid = cx + colW / 2; // everything is centered in its column
+            x.textAlign = 'center';
+            fitFont(nm, '700', 38, 14, TW); x.fillText(nm, mid, ry);
             let ly = ry + 40;
-            if (withArtist && t.artist) { fitFont(t.artist, '500', 28, 12, TW, 0.82); x.fillText(t.artist, cx, ry + 40); ly = ry + 76; }
-            set('500', 26, 0.72); x.fillText(plural(t.plays, 'listen'), cx, ly);
+            if (withArtist && t.artist) { fitFont(t.artist, '500', 28, 12, TW, 0.82); x.fillText(t.artist, mid, ry + 40); ly = ry + 76; }
+            set('500', 26, 0.72); x.fillText(plural(t.plays, 'listen'), mid, ly);
+            x.textAlign = 'left';
           });
         };
         m.top.forEach((_, i) => { // the rank number sits at the left of the whole table, with a line under each row across all three columns
           const ry = y0 + i * PITCH;
           set('900', 50); x.fillText(String(i + 1), P, ry);
-          x.fillStyle = 'rgba(255,255,255,.22)'; x.fillRect(P, ry + PITCH - 34, W - 2 * P, 2);
+          if (i < m.top.length - 1) { x.fillStyle = 'rgba(255,255,255,.22)'; x.fillRect(P, ry + PITCH - 34, W - 2 * P, 2); } // no line under the last row
         });
         drawCol(X1, m.top, true);
         drawCol(X2, m.topArtists || [], false);
         { // the vertical line between the song and artist columns, from the headings down to the last row's line
           const lx = X2 - GAP / 2;
-          x.fillStyle = 'rgba(255,255,255,.22)'; x.fillRect(lx - 1, headY - 34, 2, y0 + (Math.max(m.top.length, 1) - 1) * PITCH + PITCH - 34 - (headY - 34) + 2);
+          const vt = headY - 34, vb = y0 + (Math.max(m.top.length, 1) - 1) * PITCH + 44; // to just under the last row
+          const vg = x.createLinearGradient(0, vt, 0, vb);
+          vg.addColorStop(0, 'rgba(255,255,255,0)'); vg.addColorStop(0.2, 'rgba(255,255,255,.32)'); vg.addColorStop(0.8, 'rgba(255,255,255,.32)'); vg.addColorStop(1, 'rgba(255,255,255,0)');
+          x.fillStyle = vg; x.fillRect(lx - 1, vt, 2, vb - vt);
         }
         y = y0 + (Math.max(m.top.length, 1) - 1) * PITCH + 76;
       }
