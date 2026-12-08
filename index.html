@@ -10993,10 +10993,33 @@
       title: songTitle(s),
       artist: songArtist(s) || (queuePlId !== null ? queueName : 'OXLSP'),
       album: queueName,
-      artwork: (queuePlId !== null && covers.has(queuePlId))
-        ? [{ src: covers.get(queuePlId), sizes: '512x512', type: 'image/jpeg' }]
-        : [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }]
+      artwork: sessionArtwork()
     });
+  }
+  // iOS shows the small lock-screen art fine from a data: URL but often fails (gray) when it re-requests the
+  // image for the big player. A blob: URL (or a full absolute URL) with several advertised sizes is reliable.
+  const artBlobUrls = new Map(); // data URL -> blob: URL
+  function dataUrlToBlobUrl(du) {
+    if (artBlobUrls.has(du)) return artBlobUrls.get(du);
+    try {
+      const i = du.indexOf(',');
+      const mime = (du.slice(5, i).split(';')[0]) || 'image/jpeg';
+      const bin = atob(du.slice(i + 1));
+      const bytes = new Uint8Array(bin.length);
+      for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+      const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+      artBlobUrls.set(du, url);
+      return url;
+    } catch { return du; }
+  }
+  function sessionArtwork() {
+    const sizes = ['96x96', '128x128', '192x192', '256x256', '384x384', '512x512'];
+    if (queuePlId !== null && covers.has(queuePlId)) {
+      const src = dataUrlToBlobUrl(covers.get(queuePlId));
+      return sizes.map((z) => ({ src, sizes: z, type: 'image/jpeg' }));
+    }
+    const src = new URL('icon-512.png', location.href).href;
+    return sizes.map((z) => ({ src, sizes: z, type: 'image/png' }));
   }
   function updatePosition() {
     if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState) return;
