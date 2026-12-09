@@ -13545,7 +13545,11 @@
     const today = themeById(holidayOn(new Date()));
     row('auto', 'Automatic', today ? 'Default: ' + today.name + ' theme today, purple other days' : 'Default: holiday themes turn on by themselves on their days');
     row('off', 'Seasonal themes off', 'Always the usual purple');
-    for (const t of THEMES) row(t.id, t.name, 'Normally ' + t.when);
+    // fixed order for the list: the calendar year as it usually goes; the ones with no set date come last
+    const THEME_MENU_ORDER = ['newyear', 'cny', 'valentine', 'piday', 'stpatrick', 'aprilfools', 'easter', 'maythe4th', 'july4',
+      'halloween', 'dayofdead', 'vets', 'thanksgiving', 'hanukkah', 'christmas', 'friday13', 'birthday'];
+    const menuPos = (id) => { const i = THEME_MENU_ORDER.indexOf(id); return i < 0 ? THEME_MENU_ORDER.length : i; };
+    for (const t of THEMES.slice().sort((a, b) => menuPos(a.id) - menuPos(b.id))) row(t.id, t.name, 'Normally ' + t.when);
     const back = mkButton('pill done', 'Done');
     back.addEventListener('click', () => openMainMenu());
     panel.appendChild(back);
