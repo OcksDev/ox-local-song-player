@@ -2878,6 +2878,7 @@
         empty.classList.remove('hidden');
       }
       const shownIdList = shown.map((x) => x.id);
+      const fullIdList = libIds().filter((id) => songMap.has(id)); // Up next ignores the search: the whole library, in the current sort
       buildRows(list, shown.length, (i) => {
         const s = shown[i];
         const row = mkRow({
@@ -2887,7 +2888,7 @@
           // expanded view only: the artist first, then the size and any sort detail
           meta: (() => { const hint = sortMetaBy(libSort, s.id, s.added); return [songArtist(s), fmtSize(s.size), hint].filter(Boolean).join(' \u00b7 '); })(),
           current: s.id === curId,
-          onPick: selMode ? (e) => toggleSel(s.id, e.currentTarget.closest('li')) : () => startQueue(shownIdList, filtering() ? 'Search results' : 'Library', null, s.id),
+          onPick: selMode ? (e) => toggleSel(s.id, e.currentTarget.closest('li')) : () => startQueue(fullIdList, 'Library', null, s.id),
           actions: selMode ? [] : [
             mkBtn('act plus', '+', 'Add ' + songTitle(s) + ' to a playlist', () => openSheet(s.id)),
             mkBtn('act more', '\u22ef', 'More options for ' + songTitle(s), () => openSongMenu(s.id))
@@ -3034,7 +3035,7 @@
       }
       if (shownIds.length) list.appendChild(mkEl('li', 'ytsep', 'In your library (' + shownIds.length + ')'));
     }
-    buildRows(list, shownIds.length, (i) => mkPlaylistRow(pl, shownIds[i], shownIds, pos.get(shownIds[i]), numCh), firstRows);
+    buildRows(list, shownIds.length, (i) => mkPlaylistRow(pl, shownIds[i], ids, pos.get(shownIds[i]), numCh), firstRows);
     restoreScroll();
   }
 
@@ -3211,7 +3212,7 @@
     acts.append(
       mkBtn('pill primary', '\u25b6 Play all', 'Play all songs by ' + g.name, () => {
         if (!shownIds.length) return;
-        startQueue(shownIds, g.name, null, pickStart(shownIds), 'Artist');
+        startQueue(ids, g.name, null, pickStart(shownIds), 'Artist');
       }),
       mkBtn('pill', 'Stats', 'Stats for ' + g.name, () => openArtistStats(g.name))
     );
@@ -3221,7 +3222,7 @@
       empty.classList.remove('hidden');
     }
     const mainEl = $('main');
-    buildRows(list, shownIds.length, (i) => { const sg = songById(shownIds[i]); return mkSongRowIn(sg, shownIds, g.name, 'Artist', fmtSize(sg.size)); },
+    buildRows(list, shownIds.length, (i) => { const sg = songById(shownIds[i]); return mkSongRowIn(sg, ids, g.name, 'Artist', fmtSize(sg.size)); },
       Math.ceil((mainEl.scrollTop + mainEl.clientHeight * 3) / 30) + 10);
   }
 
