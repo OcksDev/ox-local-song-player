@@ -3015,8 +3015,10 @@
       linked.forEach((svc) => sortRow.appendChild(mkSvcRefreshBtn(pl, svc))); // left of Sort
       linked.forEach((svc) => { if (svc.missing(pl).length) sortRow.appendChild(mkSvcDownloadAllBtn(pl, svc)); }); // only while something is not in the library
     }
-    sortRow.appendChild(sb);
-    if (plSort(pl) === 'random') sortRow.appendChild(mkReshuffleBtn(() => reshufflePlaylist(pl)));
+    if (!pl.dynamic) { // a dynamic playlist is not sortable by itself
+      sortRow.appendChild(sb);
+      if (plSort(pl) === 'random') sortRow.appendChild(mkReshuffleBtn(() => reshufflePlaylist(pl)));
+    }
     if (!selMode && ids.length) sortRow.appendChild(mkSelectBtn());
     pin.appendChild(sortRow);
     // what each linked service has that the library does not
@@ -3291,6 +3293,12 @@
     attachLongPress(li, id);
     li.addEventListener('click', (e) => { if (li._wasDrag) { e.stopPropagation(); e.preventDefault(); li._wasDrag = false; } }, true);
     attachSwipe(li, slide, () => removeFromPlaylist(pl, id));
+    if (pl.dynamic) {
+      // a dynamic playlist cannot be rearranged by hand: no drag handle at all
+      handle.remove();
+      li.classList.add('nohandle');
+      return li;
+    }
     if (filtering()) {
       // row positions no longer match the playlist order, so reordering waits until the search is cleared
       handle.style.opacity = '0.3';
