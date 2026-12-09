@@ -999,6 +999,14 @@
   .homebtns { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
   .homebtns .homesync { margin-top: 0; }
   .homesync.checking { pointer-events: none; opacity: .75; }
+  .homestreak { align-self: center; display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 18px auto 4px; padding: 16px 28px; min-width: 200px; max-width: 100%; border-radius: 22px; background: var(--panel); text-align: center; }
+  .homestreak .hsnum { font-size: 44px; font-weight: 800; line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .homestreak .hslab { font-size: 14px; font-weight: 600; }
+  .homestreak .hssub { font-size: 12px; opacity: .65; }
+  .homestreak .hsdots { display: flex; gap: 7px; margin-top: 4px; }
+  .homestreak .hsdots i { width: 10px; height: 10px; border-radius: 50%; background: rgba(var(--accent-rgb), .22); }
+  .homestreak .hsdots i.on { background: var(--accent); }
+  .homestreak .hsdots i.today { outline: 2px solid rgba(var(--accent-rgb), .5); outline-offset: 2px; }
   .homesync.checking svg { animation: updbob .8s ease-in-out infinite; }
   @keyframes updbob { 0%, 100% { transform: translateY(-2px); } 50% { transform: translateY(2px); } }
   /* artist rows: a round badge with the artist's first letter */
@@ -1586,6 +1594,7 @@
       listen.counted = true;
       const id = curId;
       recordListen(id).then(() => {
+        try { paintHomeStreak(); } catch { /* ignore */ }
         const op = tab === 'playlists' && openPl !== null ? playlists.find((p) => p.id === openPl) : null;
         if (op && plSort(op) !== 'manual' && !document.querySelector('li.plrow.dragging')) {
           if (document.hidden) listDirty = true; else renderList();
@@ -3130,6 +3139,36 @@
     return card;
   }
 
+  // Daily streak: how many days in a row (counting back from today) had at least one listen. Today not yet heard is fine
+  // until the day ends, so the streak only breaks after a whole day without music.
+  function streakInfo() {
+    const dn = (t) => Math.floor((t - new Date(t).getTimezoneOffset() * 60000) / 86400000); // local day number
+    const days = new Set();
+    for (const sg of songs) { const h = statOf(sg.id).hist; if (h) for (const t of h) days.add(dn(t)); }
+    const today = dn(Date.now());
+    let cur = 0, d = days.has(today) ? today : today - 1;
+    while (days.has(d)) { cur++; d--; }
+    let best = 0, run = 0, prev = null;
+    for (const x of [...days].sort((a, b) => a - b)) { run = prev !== null && x === prev + 1 ? run + 1 : 1; if (run > best) best = run; prev = x; }
+    const week = [];
+    for (let i = 6; i >= 0; i--) week.push(days.has(today - i));
+    return { cur, best, week, doneToday: days.has(today) };
+  }
+  function paintHomeStreak() {
+    const el = document.getElementById('homeStreak');
+    if (!el) return;
+    const k = streakInfo();
+    el.replaceChildren();
+    const n = mkEl('div', 'hsnum', String(k.cur));
+    const lab = mkEl('div', 'hslab', 'day streak');
+    const dots = mkEl('div', 'hsdots');
+    k.week.forEach((on, i) => { const dt = document.createElement('i'); if (on) dt.className = 'on'; if (i === 6) dt.classList.add('today'); dots.appendChild(dt); });
+    const sub = mkEl('div', 'hssub', k.cur === 0 ? (k.best ? 'Play a song to start a new streak \u00b7 best ' + plural(k.best, 'day') : 'Play a song to start your streak')
+      : (k.doneToday ? 'Done for today' : 'Listen today to keep it going') + (k.best > k.cur ? ' \u00b7 best ' + plural(k.best, 'day') : ''));
+    el.setAttribute('aria-label', plural(k.cur, 'day') + ' listening streak');
+    el.append(n, lab, dots, sub);
+  }
+
   let homeRecentSnap = null;
   function renderHome() {
     const box = $('#home');
@@ -3181,7 +3220,11 @@
     ub.addEventListener('click', () => { checkForUpdates(); });
     const btns = mkEl('div', 'homebtns');
     btns.append(sb, ub);
-    box.append(brand, jump, row, btns);
+    const streak = mkEl('div', 'homestreak');
+    streak.id = 'homeStreak';
+    streak.setAttribute('role', 'img');
+    box.append(brand, jump, row, btns, streak);
+    paintHomeStreak();
   }
 
   // the pinned row at the top of Songs and Artists: a back button on the left and the title in the middle
