@@ -11907,15 +11907,21 @@
     const pl = r.pl !== null && r.pl !== undefined ? playlists.find((p) => p.id === r.pl) : null;
     const ids = pl ? plIds(pl) : libIds();
     startQueue(ids.includes(r.id) ? ids : libIds(), pl && ids.includes(r.id) ? pl.name : 'Library', pl && ids.includes(r.id) ? pl.id : null, r.id);
-    const seek = () => { try { audio.currentTime = r.t; } catch { /* ignore */ } };
+    const seek = () => { try { if (!onSilence && !userPaused) audio.currentTime = r.t; } catch { /* ignore */ } };
     if (audio.readyState >= 1) seek(); else audio.addEventListener('loadedmetadata', seek, { once: true });
-    // the browser may refuse to start sound right after a reload until the page is touched: if so, start it on the first tap, key press or click
+    // The browser may refuse to start sound right after a reload until the page is touched. If so, put the player into a
+    // proper "paused at the saved spot" state (so the play button resumes from there instead of pausing something that
+    // never played), and start the song on the first real tap, key press or click.
     setTimeout(() => {
-      if (curId !== r.id || !audio.paused || userPaused) return;
-      const evs = ['pointerdown', 'touchend', 'keydown', 'click'];
-      const go = () => {
-        evs.forEach((ev) => document.removeEventListener(ev, go, true));
-        if (curId === r.id && audio.paused && !userPaused && swapping === false) audio.play().then(() => { userPaused = false; setPlaybackState('playing'); }).catch(() => {});
+      if (curId !== r.id || !audio.paused || userPaused || recovering) return; // it started fine, or the person moved on
+      pauseMusic(r.t);
+      const evs = ['touchend', 'click', 'keydown']; // pointerdown / touchstart do not count as a user gesture for play()
+      const stop = () => evs.forEach((ev) => document.removeEventListener(ev, go, true));
+      const go = (e) => {
+        if (curId !== r.id || !userPaused) { stop(); return; } // something else took over: nothing left to do
+        if (e && e.target && e.target.closest && e.target.closest('#playBtn, #fPlay, #alarmResume')) { stop(); return; } // the play button resumes by itself
+        stop();
+        resumeMusic();
       };
       evs.forEach((ev) => document.addEventListener(ev, go, true));
     }, 1200);
