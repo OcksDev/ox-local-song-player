@@ -1005,8 +1005,10 @@
   .homestreak .hsfire.off { opacity: .35; }
   .homestreak .hsfire { overflow: visible; filter: drop-shadow(0 0 6px rgba(var(--accent-rgb), .45)); transform-origin: 50% 92%; }
   .homestreak .hsfire.off { filter: none; }
+  .homestreak .hsfire2 { scale: -1 1; }
   @media (prefers-reduced-motion: no-preference) {
     .homestreak .hsfire:not(.off) { animation: hsFlicker 2.4s ease-in-out infinite; }
+    .homestreak .hsfire2:not(.off) { animation-duration: 3.1s; animation-delay: -1.3s; animation-direction: reverse; }
     @keyframes hsFlicker { 0%, 100% { transform: scale(1, 1) rotate(0); } 25% { transform: scale(.97, 1.04) rotate(-1.5deg); } 55% { transform: scale(1.03, .97) rotate(1deg); } 80% { transform: scale(.98, 1.03) rotate(-.5deg); } }
   }
   .homestreak .hsnum { font-size: 44px; font-weight: 800; line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; }
@@ -3169,11 +3171,12 @@
     const k = streakInfo();
     el.replaceChildren();
     const n = mkEl('div', 'hsrow');
-    n.innerHTML = '<svg class="hsfire' + (k.cur ? '' : ' off') + '" viewBox="0 0 24 24" aria-hidden="true">'
-      + '<path fill-rule="evenodd" d="M12.8 1.2C13.3 4.6 17.6 7.2 18.9 11.6 20.2 16 17.4 22 12 22 6.6 22 3.8 17.6 5 13.2 5.5 11.4 6.6 10 7.6 8.8 7.9 10.4 8.7 11.4 9.7 11.8 9.2 8 10.2 3.8 12.8 1.2ZM12.2 11.2C12.6 13 15 14.2 15 16.8 15 18.9 13.7 20.2 12 20.2 10.3 20.2 9 18.9 9 17 9 15.6 9.7 14.7 10.5 13.8 10.9 14.6 11.4 14.9 11.8 14.9 11.6 13.6 11.7 12.4 12.2 11.2Z"/>'
-      + '</svg>';
+    const fireSvg = (cls) => '<svg class="hsfire' + cls + (k.cur ? '' : ' off') + '" viewBox="0 0 24 24" aria-hidden="true">'
+      + '<path fill-rule="evenodd" d="M12.8 1.2C13.3 4.6 17.6 7.2 18.9 11.6 20.2 16 17.4 22 12 22 6.6 22 3.8 17.6 5 13.2 5.5 11.4 6.6 10 7.6 8.8 7.9 10.4 8.7 11.4 9.7 11.8 9.2 8 10.2 3.8 12.8 1.2ZM12.2 11.2C12.6 13 15 14.2 15 16.8 15 18.9 13.7 20.2 12 20.2 10.3 20.2 9 18.9 9 17 9 15.6 9.7 14.7 10.5 13.8 10.9 14.6 11.4 14.9 11.8 14.9 11.6 13.6 11.7 12.4 12.2 11.2Z"/></svg>';
+    n.innerHTML = fireSvg('');
     const num = mkEl('div', 'hsnum', String(k.cur));
     n.appendChild(num);
+    n.insertAdjacentHTML('beforeend', fireSvg(' hsfire2'));
     const lab = mkEl('div', 'hslab', 'day streak');
     const dots = mkEl('div', 'hsdots');
     k.week.forEach((on, i) => { const dt = document.createElement('i'); if (on) dt.className = 'on'; if (i === 6) dt.classList.add('today'); dots.appendChild(dt); });
