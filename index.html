@@ -762,7 +762,7 @@
   /* Home page: a title in the header and three big buttons (your last played playlist, Songs, Artists) */
   .hometitle { display: none; flex: 1; min-width: 0; height: 42px; align-items: center; padding-left: 4px; font-size: 28px; font-weight: 800; letter-spacing: -.02em; } /* as tall as the search bar, so the header never changes height */
   body.onhome .hometitle { display: flex; }
-  .homepage { display: flex; flex-direction: column; gap: 12px; padding: 8px 2px; }
+  .homepage { display: flex; flex-direction: column; gap: 12px; padding: 8px 2px 140px; } /* the empty space at the bottom keeps the lowest items clear of the player bar */
   .hcard { display: flex; align-items: stretch; min-height: 112px; background: var(--panel); border-radius: 22px; overflow: hidden; }
   .hcard .hmain { flex: 1; min-width: 0; display: flex; align-items: center; gap: 16px; padding: 18px; background: none; border: 0; color: inherit; font: inherit; text-align: left; }
   .hcard .hmain:active { background: rgba(var(--accent-rgb), .14); }
@@ -999,7 +999,7 @@
   .homebtns { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
   .homebtns .homesync { margin-top: 0; }
   .homesync.checking { pointer-events: none; opacity: .75; }
-  .homestreak { align-self: center; display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 18px auto 4px; padding: 16px 28px; min-width: 200px; max-width: 100%; border-radius: 22px; background: var(--panel); text-align: center; }
+  .homestreak { align-self: stretch; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 18px 0 4px; padding: 18px 28px; width: 100%; border-radius: 22px; background: var(--panel); text-align: center; }
   .homestreak .hsnum { font-size: 44px; font-weight: 800; line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; }
   .homestreak .hslab { font-size: 14px; font-weight: 600; }
   .homestreak .hssub { font-size: 12px; opacity: .65; }
