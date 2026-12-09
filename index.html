@@ -1001,10 +1001,8 @@
   .homesync.checking { pointer-events: none; opacity: .75; }
   .homestreak { align-self: stretch; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 18px 0 4px; padding: 18px 28px; width: 100%; border-radius: 22px; background: var(--panel); text-align: center; }
   .homestreak .hsrow { display: flex; align-items: center; justify-content: center; gap: 10px; }
-  .homestreak .hsfire { width: 44px; height: 44px; flex: none; overflow: visible; transform-origin: 50% 90%; animation: hsflick 1.7s ease-in-out infinite; filter: drop-shadow(0 2px 6px rgba(255, 110, 0, .45)); }
-  .homestreak .hsfire.off { animation: none; filter: grayscale(1); opacity: .4; }
-  @keyframes hsflick { 0%, 100% { transform: scale(1, 1) rotate(0deg); } 25% { transform: scale(.96, 1.05) rotate(-1.5deg); } 50% { transform: scale(1.03, .97) rotate(1deg); } 75% { transform: scale(.97, 1.04) rotate(-.5deg); } }
-  @media (prefers-reduced-motion: reduce) { .homestreak .hsfire { animation: none; } }
+  .homestreak .hsfire { width: 40px; height: 40px; fill: var(--accent); flex: none; }
+  .homestreak .hsfire.off { opacity: .35; }
   .homestreak .hsnum { font-size: 44px; font-weight: 800; line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; }
   .homestreak .hslab { font-size: 14px; font-weight: 600; }
   .homestreak .hssub { font-size: 12px; opacity: .65; }
@@ -3165,7 +3163,7 @@
     const k = streakInfo();
     el.replaceChildren();
     const n = mkEl('div', 'hsrow');
-    n.innerHTML = '<svg class="hsfire' + (k.cur ? '' : ' off') + '" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="hsfg1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc21a"/><stop offset=".5" stop-color="#ff7a00"/><stop offset="1" stop-color="#e5300f"/></linearGradient><linearGradient id="hsfg2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff6b0"/><stop offset="1" stop-color="#ffbe2e"/></linearGradient></defs><path fill="url(#hsfg1)" d="M12.4 1.6C12.6 4.4 14 6.2 15.6 8c1.9 2.1 3.4 4.1 3.4 7.2 0 3.8-3.1 6.8-7 6.8s-7-3-7-6.8c0-2.5 1-4.3 2.4-5.8.1 1.7.9 3 2.2 3.5C9.4 8.9 10.2 4.6 12.4 1.6z"/><path fill="url(#hsfg2)" d="M12 21.3c-2.1 0-3.6-1.5-3.6-3.4 0-1.9 1.3-2.9 2.3-4.5.5-.8.8-1.6.9-2.6 1 .9 1.6 1.8 2.2 2.8.6 1 1.8 1.7 1.8 3.2 0 2.5-1.6 4.5-3.6 4.5z"/></svg>';
+    n.innerHTML = '<svg class="hsfire' + (k.cur ? '' : ' off') + '" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 0.67s.74 2.65.74 4.8c0 2.06-1.35 3.73-3.41 3.73-2.07 0-3.63-1.67-3.63-3.73l.03-.36C5.21 7.51 4 10.62 4 14c0 4.42 3.58 8 8 8s8-3.58 8-8C20 8.61 17.41 3.8 13.5.67zM11.71 19c-1.78 0-3.22-1.4-3.22-3.14 0-1.62 1.05-2.76 2.81-3.12 1.77-.36 3.6-1.21 4.62-2.58.39 1.29.59 2.65.59 4.04 0 2.65-2.15 4.8-4.8 4.8z"/></svg>';
     const num = mkEl('div', 'hsnum', String(k.cur));
     n.appendChild(num);
     const lab = mkEl('div', 'hslab', 'day streak');
