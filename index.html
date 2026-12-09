@@ -7443,6 +7443,7 @@
   function autoSyncStart(tries) {
     tries = tries || 0;
     if (syncSess || !autoSyncOn() || !syncKey() || !libraryLoaded) return;
+    try { if (Date.now() - Number(sessionStorage.getItem('oxlsp-updated') || 0) < 120000) return; } catch { /* ignore */ } // the page just reloaded for an update: no auto sync
     if (ioBusy || normBusy) { if (tries < 24) setTimeout(() => autoSyncStart(tries + 1), 5000); return; }
     if (Date.now() - autoAt < 120000) return;
     autoAt = Date.now();
@@ -11921,6 +11922,7 @@
   }
   function applyUpdateNow() {
     updateHeld = false; wantUpdateNow = false;
+    try { sessionStorage.setItem('oxlsp-updated', String(Date.now())); } catch { /* ignore */ }
     saveResume();
     try { flushTime(); } catch { /* ignore */ }
     toast('Updating...', { progress: true });
