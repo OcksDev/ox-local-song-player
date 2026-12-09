@@ -978,6 +978,10 @@
   .randbtn { display: grid; place-items: center; width: 52px; height: 52px; margin: 0 auto 6px; padding: 0; border: 0; border-radius: 50%; background: var(--panel); color: var(--accent); }
   .randbtn svg { width: 30px; height: 30px; }
   .randbtn:active { background: rgba(var(--accent-rgb), .18); }
+  .srcrow { display: flex; align-items: center; gap: 4px; }
+  #sheet .srcrow .opt { flex: 1; width: auto; min-width: 0; }
+  .srcrow .mv { flex: none; width: 40px; height: 40px; border: 0; border-radius: 10px; background: var(--panel-2); color: var(--accent); font: inherit; font-size: 16px; padding: 0; }
+  .srcrow .mv:disabled { opacity: .3; }
   .randrow { display: flex; justify-content: center; align-items: center; gap: 14px; margin: 0 auto 6px; }
   .randrow .randbtn { margin: 0; }
   body.onhome .storage { display: none; }
@@ -2990,9 +2994,10 @@
         btnRow.appendChild(rb);
       }
       if (pl.dynamic) {
-        // Dynamic playlist button, beside the dice. It does nothing yet.
+        // Dynamic playlist button, beside the dice: opens the Sources menu
         const bb = mkButton('randbtn boltbtn');
-        bb.setAttribute('aria-label', 'Dynamic playlist');
+        bb.setAttribute('aria-label', 'Sources for ' + pl.name);
+        bb.addEventListener('click', () => openSourcesMenu(pl));
         bb.innerHTML = boltSvg('', 'currentColor'); // same accent colour as the dice
         btnRow.appendChild(bb);
       }
@@ -5588,6 +5593,7 @@
           sortSeed: p.sortSeed || null,
           createdAt: p.createdAt || null,
           dynamic: p.dynamic ? true : undefined,
+          sources: p.dynamic && Array.isArray(p.sources) && p.sources.length ? cleanSources(p.sources) : undefined,
           youtube: cleanYt(p.youtube, (sid) => (goodIds.has(sid) ? sid : undefined)), // linked YouTube playlist + its videos, or null
           spotify: cleanSp(p.spotify, (sid) => (goodIds.has(sid) ? sid : undefined)) // linked Spotify playlist (link + name + ignored/linked songs), or null
         };
@@ -5781,7 +5787,7 @@
           if (typeof p.sortSeed === 'number' && p.sortSeed > 0) rec.sortSeed = p.sortSeed;
           rec.createdAt = typeof p.createdAt === 'number' && p.createdAt > 0 ? p.createdAt : Date.now();
           if (impYt) rec.youtube = impYt;
-          if (p.dynamic === true) rec.dynamic = true;
+          if (p.dynamic === true) { rec.dynamic = true; rec.sources = cleanSources(p.sources); }
           if (impSp) rec.spotify = impSp;
           const id = await dbRun('playlists', 'readwrite', (s) => s.add(rec));
           byName.set(p.name, { id, ...rec });
@@ -6479,7 +6485,7 @@
       const am = p.addedAt && typeof p.addedAt === 'object' ? p.addedAt : {};
       for (const id of p.songIds || []) { const k = idToKey.get(id); if (!k) continue; ks.push(k); at.push(am[id] || 0); }
       uidToId.set(p.uid, p.id);
-      man.playlists.push({ u: p.uid, n: p.name, mod: p.mod || 0, c: p.createdAt || 0, so: p.sort || 'manual', sd: p.sortSeed || 0, ks, at, yt: cleanYt(p.youtube, (sid) => idToKey.get(sid)), sp: cleanSp(p.spotify, (sid) => idToKey.get(sid)), cv: coverOf.has(p.id) ? 1 : 0, dy: p.dynamic ? 1 : 0 });
+      man.playlists.push({ u: p.uid, n: p.name, mod: p.mod || 0, c: p.createdAt || 0, so: p.sort || 'manual', sd: p.sortSeed || 0, ks, at, yt: cleanYt(p.youtube, (sid) => idToKey.get(sid)), sp: cleanSp(p.spotify, (sid) => idToKey.get(sid)), cv: coverOf.has(p.id) ? 1 : 0, dy: p.dynamic ? 1 : 0, sr: p.dynamic && Array.isArray(p.sources) ? cleanSources(p.sources) : undefined });
     }
     return { man, keyToRec, coverOf, uidToId, tombs, localSongCount: keyToRec.size };
   }
@@ -6800,7 +6806,7 @@
             const rec = { name: R.n, songIds: m.ids, addedAt: m.at, sort: SORTS.some((x) => x.key === R.so) ? R.so : 'manual', createdAt: R.c || Date.now(), uid: R.u, mod: R.mod || Date.now() };
             if (R.sd > 0) rec.sortSeed = R.sd;
             if (yt) rec.youtube = yt;
-            if (R.dy) rec.dynamic = true;
+            if (R.dy) { rec.dynamic = true; rec.sources = cleanSources(R.sr); }
             const spN = mapSp(R);
             if (spN) rec.spotify = spN;
             const id = await dbRun('playlists', 'readwrite', (s) => s.add(rec));
@@ -6819,7 +6825,7 @@
               L.sort = SORTS.some((x) => x.key === R.so) ? R.so : 'manual';
               if (R.sd > 0) L.sortSeed = R.sd; else delete L.sortSeed;
               if (yt) L.youtube = yt; else delete L.youtube;
-              if (R.dy) L.dynamic = true; else delete L.dynamic;
+              if (R.dy) { L.dynamic = true; L.sources = cleanSources(R.sr); } else { delete L.dynamic; delete L.sources; }
               const spT = mapSp(R);
               if (spT) L.spotify = spT; else delete L.spotify;
               L.mod = rm || L.mod || Date.now();
@@ -8035,6 +8041,202 @@
   const SEARCH_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>';
   // a Spotify song that is not in the library also gets a "search YouTube" button
   const mkSpTrackRow = (pl, t) => mkExtRow(pl, SP, t, { extra: [mkIconBtn('', SEARCH_ICON, 'Search YouTube for ' + t.title, () => window.open('https://www.youtube.com/results?search_query=' + encodeURIComponent((t.artist + ' ' + t.title).trim()), '_blank', 'noopener'))] });
+  // ---------- Dynamic playlist: Sources ----------
+  // pl.sources = [{ type: 'library' | 'playlist' | 'artist', ref, name, sort, seed?, count }] in the order they are listed.
+  // ref is a playlist id or an artist key (null for the library); count -1 means every song.
+  const srcSorts = (type) => (type === 'playlist' ? SORTS : LIB_SORTS);
+  const srcSortLabel = (k) => sortInfo(k).label;
+  const srcCountText = (n) => (n === -1 ? 'All songs' : plural(n, 'song'));
+  function cleanSources(a) {
+    if (!Array.isArray(a)) return [];
+    const out = [];
+    for (const x of a) {
+      if (!x || !['library', 'playlist', 'artist'].includes(x.type)) continue;
+      const sort = SORTS.some((o) => o.key === x.sort) ? x.sort : (x.type === 'playlist' ? 'manual' : 'az');
+      const count = Number.isInteger(x.count) && (x.count === -1 || x.count > 0) ? x.count : -1;
+      const e = { type: x.type, ref: x.type === 'library' ? null : x.ref, name: String(x.name || ''), sort, count };
+      if (x.seed) e.seed = x.seed;
+      out.push(e);
+    }
+    return out;
+  }
+  // the playlist / artist a source points at right now (a playlist falls back to its name, e.g. after a sync)
+  function srcTarget(src) {
+    if (src.type === 'playlist') return playlists.find((p) => p.id === src.ref) || playlists.find((p) => p.name === src.name) || null;
+    if (src.type === 'artist') return artistGroups().find((g) => g.key === src.ref) || null;
+    return true;
+  }
+  function srcName(src) {
+    if (src.type === 'library') return 'Entire library';
+    const t = srcTarget(src);
+    return (t ? t.name : src.name) || (src.type === 'playlist' ? 'Playlist' : 'Artist');
+  }
+  const srcKind = (src) => (src.type === 'library' ? 'Library' : src.type === 'playlist' ? 'Playlist' : 'Artist');
+  async function saveSources(pl) { await savePlaylist(pl); }
+  // redraw the open sheet without jumping back to the top
+  function reopenSheet(fn) {
+    const keep = $('#sheetPanel').scrollTop;
+    fn();
+    $('#sheetPanel').scrollTop = keep;
+  }
+
+  function openSourcesMenu(pl) {
+    pl.sources = cleanSources(pl.sources);
+    const panel = sheetStart('Sources');
+    sheetNote(panel, 'Where this dynamic playlist gets its songs. Each source has its own sort and number of songs.');
+    if (!pl.sources.length) sheetNote(panel, 'No sources yet.');
+    pl.sources.forEach((src, i) => {
+      const row = mkEl('div', 'srcrow');
+      const b = mkButton('opt');
+      const label = mkEl('span', 'lbl', srcName(src));
+      const sub = mkEl('span', 'sub', srcKind(src) + ' \u00b7 ' + srcSortLabel(src.sort) + ' \u00b7 ' + srcCountText(src.count) + (srcTarget(src) ? '' : ' \u00b7 not found'));
+      label.appendChild(sub);
+      b.appendChild(label);
+      b.addEventListener('click', () => openSourceEditor(pl, i));
+      const up = mkButton('mv', '\u25b2'); up.setAttribute('aria-label', 'Move up'); up.disabled = i === 0;
+      const dn = mkButton('mv', '\u25bc'); dn.setAttribute('aria-label', 'Move down'); dn.disabled = i === pl.sources.length - 1;
+      up.addEventListener('click', () => moveSource(pl, i, -1));
+      dn.addEventListener('click', () => moveSource(pl, i, 1));
+      row.append(b, up, dn);
+      panel.appendChild(row);
+    });
+    const add = mkButton('opt');
+    add.innerHTML = '<span style="color:var(--accent);font-weight:600">+ Add source</span>';
+    add.addEventListener('click', () => openAddSource(pl));
+    panel.appendChild(add);
+    const done = mkButton('pill primary done', 'Done');
+    done.addEventListener('click', closeSheet);
+    panel.appendChild(done);
+    showSheet();
+  }
+  async function moveSource(pl, i, d) {
+    const j = i + d;
+    if (j < 0 || j >= pl.sources.length) return;
+    [pl.sources[i], pl.sources[j]] = [pl.sources[j], pl.sources[i]];
+    await saveSources(pl);
+    reopenSheet(() => openSourcesMenu(pl));
+  }
+
+  function openAddSource(pl) {
+    const panel = sheetStart('Add source');
+    const push = async (src) => {
+      pl.sources = cleanSources(pl.sources);
+      pl.sources.push(src);
+      await saveSources(pl);
+      openSourcesMenu(pl);
+    };
+    sheetOpt(panel, 'Entire library', () => push({ type: 'library', ref: null, name: 'Entire library', sort: 'az', count: -1 }));
+    sheetOpt(panel, 'A playlist\u2026', () => openPickPlaylist(pl, push));
+    sheetOpt(panel, 'An artist\u2026', () => openPickArtist(pl, push));
+    backButton(panel, () => openSourcesMenu(pl));
+    showSheet();
+  }
+  function openPickPlaylist(pl, push) {
+    const panel = sheetStart('Pick a playlist');
+    const others = playlists.filter((p) => p.id !== pl.id);
+    if (!others.length) sheetNote(panel, 'There are no other playlists yet.');
+    for (const p of others) {
+      const b = mkButton('opt');
+      const label = mkEl('span', 'lbl', p.name);
+      label.appendChild(mkEl('span', 'sub', plural(validIds(p).length, 'song')));
+      b.appendChild(label);
+      b.addEventListener('click', () => push({ type: 'playlist', ref: p.id, name: p.name, sort: plSort(p), count: -1 }));
+      panel.appendChild(b);
+    }
+    backButton(panel, () => openAddSource(pl));
+    showSheet();
+  }
+  function openPickArtist(pl, push) {
+    const panel = sheetStart('Pick an artist');
+    const groups = artistGroups().sort((a, b) => nameCollator.compare(a.name, b.name));
+    if (!groups.length) sheetNote(panel, 'No artists found in your library yet.');
+    for (const g of groups) {
+      const b = mkButton('opt');
+      const label = mkEl('span', 'lbl', g.name);
+      label.appendChild(mkEl('span', 'sub', plural(g.ids.length, 'song')));
+      b.appendChild(label);
+      b.addEventListener('click', () => push({ type: 'artist', ref: g.key, name: g.name, sort: 'az', count: -1 }));
+      panel.appendChild(b);
+    }
+    backButton(panel, () => openAddSource(pl));
+    showSheet();
+  }
+
+  function openSourceEditor(pl, i) {
+    const src = pl.sources[i];
+    if (!src) { openSourcesMenu(pl); return; }
+    const panel = sheetStart(srcName(src));
+    sheetNote(panel, srcKind(src) + (srcTarget(src) ? '' : ' \u00b7 this one no longer exists'));
+    const rows = [
+      ['Sort', srcSortLabel(src.sort), () => openSourceSort(pl, i)],
+      ['Number of songs', srcCountText(src.count), () => editSourceCount(pl, i)]
+    ];
+    for (const [name, val, fn] of rows) {
+      const b = mkButton('opt');
+      b.appendChild(mkEl('span', 'lbl', name));
+      b.appendChild(mkEl('span', 'sub', val));
+      b.lastChild.style.cssText = 'margin:0;color:var(--accent);flex:none;padding-left:12px;text-align:right';
+      b.addEventListener('click', fn);
+      panel.appendChild(b);
+    }
+    sheetOpt(panel, 'Move up', () => moveSourceFromEditor(pl, i, -1)).disabled = i === 0;
+    sheetOpt(panel, 'Move down', () => moveSourceFromEditor(pl, i, 1)).disabled = i === pl.sources.length - 1;
+    sheetOpt(panel, 'Remove source', async () => {
+      pl.sources.splice(i, 1);
+      await saveSources(pl);
+      openSourcesMenu(pl);
+    }, true);
+    backButton(panel, () => openSourcesMenu(pl));
+    showSheet();
+  }
+  async function moveSourceFromEditor(pl, i, d) {
+    const j = i + d;
+    if (j < 0 || j >= pl.sources.length) return;
+    [pl.sources[i], pl.sources[j]] = [pl.sources[j], pl.sources[i]];
+    await saveSources(pl);
+    openSourceEditor(pl, j);
+  }
+  function openSourceSort(pl, i) {
+    const src = pl.sources[i];
+    const panel = sheetStart('Sort \u201c' + srcName(src) + '\u201d');
+    for (const o of srcSorts(src.type)) {
+      if (o.sec) panel.appendChild(mkEl('div', 'sheet-sec', o.sec === 'Added to playlist' && src.type !== 'playlist' ? 'Added' : o.sec));
+      const on = o.key === src.sort;
+      const b = mkButton('opt' + (on ? ' member' : ''));
+      const label = mkEl('span', '', o.label);
+      if (o.sub) label.appendChild(mkEl('span', 'sub', o.sub));
+      b.append(label, mkEl('span', 'tick', on ? '\u2713' : ''));
+      b.addEventListener('click', async () => {
+        src.sort = o.key;
+        if (o.key === 'random' && !src.seed) src.seed = (Math.random() * 4294967295) >>> 0 || 1;
+        await saveSources(pl);
+        openSourceEditor(pl, i);
+      });
+      panel.appendChild(b);
+    }
+    if (src.sort === 'random') {
+      panel.appendChild(mkEl('div', 'sheet-sec', 'Actions'));
+      sheetOpt(panel, 'Reshuffle', async () => {
+        src.seed = (Math.random() * 4294967295) >>> 0 || 1;
+        await saveSources(pl);
+        toast('Reshuffled', { instant: true });
+        openSourceEditor(pl, i);
+      });
+    }
+    backButton(panel, () => openSourceEditor(pl, i));
+    showSheet();
+  }
+  async function editSourceCount(pl, i) {
+    const src = pl.sources[i];
+    const raw = prompt('How many songs from this source?\nUse -1 for all songs.', String(src.count));
+    if (raw === null) return;
+    const n = Number(String(raw).trim());
+    if (!Number.isInteger(n) || (n !== -1 && n < 1)) { toast('Enter a whole number of 1 or more, or -1 for all'); return; }
+    src.count = n;
+    await saveSources(pl);
+    openSourceEditor(pl, i);
+  }
+
   function openNewPlaylistMenu() {
     const panel = sheetStart('New playlist');
     sheetOpt(panel, 'Empty playlist', () => { closeSheet(); newPlaylist(); });
