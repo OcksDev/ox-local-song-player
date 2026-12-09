@@ -999,16 +999,20 @@
   .homebtns { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
   .homebtns .homesync { margin-top: 0; }
   .homesync.checking { pointer-events: none; opacity: .75; }
-  .homestreak { align-self: stretch; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 18px 0 4px; padding: 18px 28px; width: 100%; border-radius: 22px; background: var(--panel); text-align: center; }
+  .homestreak { align-self: stretch; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 18px 0 4px; padding: 12px 24px; width: 100%; border-radius: 22px; background: var(--panel); text-align: center; }
   .homestreak .hsrow { display: flex; align-items: center; justify-content: center; gap: 10px; }
   .homestreak .hsfire { width: 40px; height: 40px; fill: var(--accent); flex: none; }
   .homestreak .hsfire.off { opacity: .35; }
   .homestreak .hsfire { overflow: visible; filter: drop-shadow(0 0 6px rgba(var(--accent-rgb), .45)); transform-origin: 50% 92%; }
   .homestreak .hsfire.off { filter: none; }
   .homestreak .hsfire2 { scale: -1 1; }
+  .homestreak .hssm { width: 24px; height: 24px; filter: drop-shadow(0 0 4px rgba(var(--accent-rgb), .4)); }
+  .homestreak .hssm2 { scale: -1 1; }
   @media (prefers-reduced-motion: no-preference) {
     .homestreak .hsfire:not(.off) { animation: hsFlicker 2.4s ease-in-out infinite; }
     .homestreak .hsfire2:not(.off) { animation-duration: 3.1s; animation-delay: -1.3s; animation-direction: reverse; }
+    .homestreak .hssm:not(.off) { animation-duration: 1.9s; animation-delay: -.7s; }
+    .homestreak .hssm2:not(.off) { animation-duration: 2.6s; animation-delay: -1.9s; animation-direction: reverse; }
     @keyframes hsFlicker { 0%, 100% { transform: scale(1, 1) rotate(0); } 25% { transform: scale(.97, 1.04) rotate(-1.5deg); } 55% { transform: scale(1.03, .97) rotate(1deg); } 80% { transform: scale(.98, 1.03) rotate(-.5deg); } }
   }
   .homestreak .hsnum { font-size: 44px; font-weight: 800; line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; }
@@ -3173,17 +3177,13 @@
     const n = mkEl('div', 'hsrow');
     const fireSvg = (cls) => '<svg class="hsfire' + cls + (k.cur ? '' : ' off') + '" viewBox="0 0 24 24" aria-hidden="true">'
       + '<path fill-rule="evenodd" d="M12.8 1.2C13.3 4.6 17.6 7.2 18.9 11.6 20.2 16 17.4 22 12 22 6.6 22 3.8 17.6 5 13.2 5.5 11.4 6.6 10 7.6 8.8 7.9 10.4 8.7 11.4 9.7 11.8 9.2 8 10.2 3.8 12.8 1.2ZM12.2 11.2C12.6 13 15 14.2 15 16.8 15 18.9 13.7 20.2 12 20.2 10.3 20.2 9 18.9 9 17 9 15.6 9.7 14.7 10.5 13.8 10.9 14.6 11.4 14.9 11.8 14.9 11.6 13.6 11.7 12.4 12.2 11.2Z"/></svg>';
-    n.innerHTML = fireSvg('');
+    const smallSvg = (cls) => '<svg class="hsfire hssm' + cls + (k.cur ? '' : ' off') + '" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C12.4 5.2 16.2 7.6 16.9 11.6 17.7 15.8 15.3 21.6 11.2 21.6 7.5 21.6 5.9 18.5 6.4 15.4 6.7 13.4 7.9 12 8.7 10.6 9.1 12 9.8 12.7 10.5 12.9 10 9 10.4 5 12 2Z"/></svg>';
+    n.innerHTML = smallSvg('') + fireSvg('');
     const num = mkEl('div', 'hsnum', String(k.cur));
     n.appendChild(num);
-    n.insertAdjacentHTML('beforeend', fireSvg(' hsfire2'));
-    const lab = mkEl('div', 'hslab', 'day streak');
-    const dots = mkEl('div', 'hsdots');
-    k.week.forEach((on, i) => { const dt = document.createElement('i'); if (on) dt.className = 'on'; if (i === 6) dt.classList.add('today'); dots.appendChild(dt); });
-    const sub = mkEl('div', 'hssub', k.cur === 0 ? (k.best ? 'Play a song to start a new streak \u00b7 best ' + plural(k.best, 'day') : 'Play a song to start your streak')
-      : (k.doneToday ? 'Done for today' : 'Listen today to keep it going') + (k.best > k.cur ? ' \u00b7 best ' + plural(k.best, 'day') : ''));
+    n.insertAdjacentHTML('beforeend', fireSvg(' hsfire2') + smallSvg(' hssm2'));
     el.setAttribute('aria-label', plural(k.cur, 'day') + ' listening streak');
-    el.append(n, lab, dots, sub);
+    el.append(n);
   }
 
   let homeRecentSnap = null;
