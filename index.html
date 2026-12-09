@@ -5548,7 +5548,9 @@
   // ---------- progress bar for importing, exporting and adding songs ----------
   // ioProg(label, fraction 0..1) shows or updates the bar; ioProgEnd() fades it away.
   let ioBarEl = null, ioBarHide = 0;
+  let ioSyncDead = false; // a sync just failed: late "Syncing: ..." updates must not bring the bar back
   function ioProg(label, frac) {
+    if (ioSyncDead && String(label).startsWith('Syncing')) return;
     if (!ioBarEl) {
       ioBarEl = document.createElement('div');
       ioBarEl.id = 'ioBar';
@@ -5571,6 +5573,12 @@
     ioProg(ioBarEl.querySelector('span').textContent, 1);
     clearTimeout(ioBarHide);
     ioBarHide = setTimeout(() => { if (ioBarEl) ioBarEl.classList.remove('on'); }, 450);
+  }
+
+  // Closes the bar at once (no 100% flash, no fade wait). Used when a sync is interrupted or fails.
+  function ioProgKill() {
+    clearTimeout(ioBarHide);
+    if (ioBarEl) ioBarEl.classList.remove('on');
   }
 
   async function exportLibrary() {
@@ -7314,7 +7322,7 @@
           clearTimeout(s.timer);
           s.open = true;
           homeSyncPaint();
-          ioBusy = true; took = true;
+          ioBusy = true; took = true; ioSyncDead = false;
           s.status = 'Syncing\u2026';
           closeSheet();
           ioProg('Syncing: comparing libraries', 0);
@@ -7323,13 +7331,14 @@
       });
       toast(msg);
     } catch (e) {
+      ioSyncDead = true; ioProgKill(); // the sync failed or was interrupted: force the progress bar closed
       if (syncSess === s) {
         if (!s.open && s.quiet) { slog('auto sync stopped: ' + String(ch.why || (e && e.message) || 'unknown').replace(/\n+/g, ' ')); syncTeardown(); }
         else if (!s.open && ch.why) syncReport(ch.why, 'Could not connect');
         else syncReport('Sync stopped: ' + ((e && e.message) || 'unknown error'));
       }
     } finally {
-      if (took) { ioProgEnd(); ioBusy = false; }
+      if (took) { if (ioSyncDead) ioProgKill(); else ioProgEnd(); ioBusy = false; }
       if (syncSess === s) syncTeardown();
       try { await loadAll(); } catch { /* ignore */ }
     }
