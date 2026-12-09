@@ -1003,6 +1003,12 @@
   .homestreak .hsrow { display: flex; align-items: center; justify-content: center; gap: 10px; }
   .homestreak .hsfire { width: 40px; height: 40px; fill: var(--accent); flex: none; }
   .homestreak .hsfire.off { opacity: .35; }
+  .homestreak .hsfire { overflow: visible; filter: drop-shadow(0 0 6px rgba(var(--accent-rgb), .45)); transform-origin: 50% 92%; }
+  .homestreak .hsfire.off { filter: none; }
+  @media (prefers-reduced-motion: no-preference) {
+    .homestreak .hsfire:not(.off) { animation: hsFlicker 2.4s ease-in-out infinite; }
+    @keyframes hsFlicker { 0%, 100% { transform: scale(1, 1) rotate(0); } 25% { transform: scale(.97, 1.04) rotate(-1.5deg); } 55% { transform: scale(1.03, .97) rotate(1deg); } 80% { transform: scale(.98, 1.03) rotate(-.5deg); } }
+  }
   .homestreak .hsnum { font-size: 44px; font-weight: 800; line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; }
   .homestreak .hslab { font-size: 14px; font-weight: 600; }
   .homestreak .hssub { font-size: 12px; opacity: .65; }
@@ -3163,7 +3169,9 @@
     const k = streakInfo();
     el.replaceChildren();
     const n = mkEl('div', 'hsrow');
-    n.innerHTML = '<svg class="hsfire' + (k.cur ? '' : ' off') + '" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 0.67s.74 2.65.74 4.8c0 2.06-1.35 3.73-3.41 3.73-2.07 0-3.63-1.67-3.63-3.73l.03-.36C5.21 7.51 4 10.62 4 14c0 4.42 3.58 8 8 8s8-3.58 8-8C20 8.61 17.41 3.8 13.5.67zM11.71 19c-1.78 0-3.22-1.4-3.22-3.14 0-1.62 1.05-2.76 2.81-3.12 1.77-.36 3.6-1.21 4.62-2.58.39 1.29.59 2.65.59 4.04 0 2.65-2.15 4.8-4.8 4.8z"/></svg>';
+    n.innerHTML = '<svg class="hsfire' + (k.cur ? '' : ' off') + '" viewBox="0 0 24 24" aria-hidden="true">'
+      + '<path fill-rule="evenodd" d="M12.8 1.2C13.3 4.6 17.6 7.2 18.9 11.6 20.2 16 17.4 22 12 22 6.6 22 3.8 17.6 5 13.2 5.5 11.4 6.6 10 7.6 8.8 7.9 10.4 8.7 11.4 9.7 11.8 9.2 8 10.2 3.8 12.8 1.2ZM12.2 11.2C12.6 13 15 14.2 15 16.8 15 18.9 13.7 20.2 12 20.2 10.3 20.2 9 18.9 9 17 9 15.6 9.7 14.7 10.5 13.8 10.9 14.6 11.4 14.9 11.8 14.9 11.6 13.6 11.7 12.4 12.2 11.2Z"/>'
+      + '</svg>';
     const num = mkEl('div', 'hsnum', String(k.cur));
     n.appendChild(num);
     const lab = mkEl('div', 'hslab', 'day streak');
