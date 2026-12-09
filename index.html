@@ -1000,6 +1000,9 @@
   .homebtns .homesync { margin-top: 0; }
   .homesync.checking { pointer-events: none; opacity: .75; }
   .homestreak { align-self: stretch; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 18px 0 4px; padding: 18px 28px; width: 100%; border-radius: 22px; background: var(--panel); text-align: center; }
+  .homestreak .hsrow { display: flex; align-items: center; justify-content: center; gap: 10px; }
+  .homestreak .hsfire { width: 40px; height: 40px; fill: var(--accent); flex: none; }
+  .homestreak .hsfire.off { opacity: .35; }
   .homestreak .hsnum { font-size: 44px; font-weight: 800; line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; }
   .homestreak .hslab { font-size: 14px; font-weight: 600; }
   .homestreak .hssub { font-size: 12px; opacity: .65; }
@@ -3159,7 +3162,10 @@
     if (!el) return;
     const k = streakInfo();
     el.replaceChildren();
-    const n = mkEl('div', 'hsnum', String(k.cur));
+    const n = mkEl('div', 'hsrow');
+    n.innerHTML = '<svg class="hsfire' + (k.cur ? '' : ' off') + '" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 0.67s.74 2.65.74 4.8c0 2.06-1.35 3.73-3.41 3.73-2.07 0-3.63-1.67-3.63-3.73l.03-.36C5.21 7.51 4 10.62 4 14c0 4.42 3.58 8 8 8s8-3.58 8-8C20 8.61 17.41 3.8 13.5.67zM11.71 19c-1.78 0-3.22-1.4-3.22-3.14 0-1.62 1.05-2.76 2.81-3.12 1.77-.36 3.6-1.21 4.62-2.58.39 1.29.59 2.65.59 4.04 0 2.65-2.15 4.8-4.8 4.8z"/></svg>';
+    const num = mkEl('div', 'hsnum', String(k.cur));
+    n.appendChild(num);
     const lab = mkEl('div', 'hslab', 'day streak');
     const dots = mkEl('div', 'hsdots');
     k.week.forEach((on, i) => { const dt = document.createElement('i'); if (on) dt.className = 'on'; if (i === 6) dt.classList.add('today'); dots.appendChild(dt); });
