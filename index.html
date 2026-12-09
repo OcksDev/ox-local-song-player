@@ -7117,8 +7117,30 @@
       });
       chain = ready;
       ready.catch(fail);
-      ch.onmessage = (e) => { chain = chain.then(() => onMsg(e.data)).catch(fail); };
-      ch.onclose = () => { if (!dead) fail(new Error('Connection lost')); };
+      // keep-alive: each side pings every few seconds and says "bye" when its page closes or reloads, so a device that is
+      // reloaded or updated mid-sync is noticed within seconds instead of leaving the other one stuck on the progress bar
+      let lastRx = Date.now(), peerPings = false;
+      const tell = (t) => { try { if (open()) ch.send('{"t":"' + t + '"}'); } catch { /* ignore */ } };
+      const gone = () => dead || !open();
+      const pingTimer = setInterval(() => {
+        if (gone()) { clearInterval(pingTimer); cleanupWatch(); return; }
+        tell('ping');
+        if (peerPings && Date.now() - lastRx > 20000) { clearInterval(pingTimer); cleanupWatch(); fail(new Error('The other device stopped responding')); try { ch.close(); } catch { /* ignore */ } }
+      }, 4000);
+      const onHide = () => { tell('bye'); };
+      const onShow = () => { if (!document.hidden) lastRx = Date.now(); }; // timers pause while the app is in the background: do not count that as silence
+      const cleanupWatch = () => { window.removeEventListener('pagehide', onHide); document.removeEventListener('visibilitychange', onShow); };
+      window.addEventListener('pagehide', onHide);
+      document.addEventListener('visibilitychange', onShow);
+      ch.onmessage = (e) => {
+        lastRx = Date.now();
+        if (typeof e.data === 'string' && e.data.length < 20) {
+          if (e.data === '{"t":"ping"}') { peerPings = true; return; }
+          if (e.data === '{"t":"bye"}') { cleanupWatch(); clearInterval(pingTimer); fail(new Error('The other device closed or restarted')); try { ch.close(); } catch { /* ignore */ } return; }
+        }
+        chain = chain.then(() => onMsg(e.data)).catch(fail);
+      };
+      ch.onclose = () => { cleanupWatch(); clearInterval(pingTimer); if (!dead) fail(new Error('Connection lost')); };
       ch.onerror = () => {};
       pc.addEventListener('connectionstatechange', () => { if (pc.connectionState === 'failed' && open()) fail(new Error('Connection failed')); });
     });
