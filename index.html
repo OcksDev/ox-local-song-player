@@ -1777,7 +1777,7 @@
   // valid song ids in display (and play) order
   function plIds(pl) {
     const ids = validIds(pl);
-    const mode = plSort(pl);
+    const mode = pl.dynamic ? 'manual' : plSort(pl); // a dynamic playlist's order comes from its sources
     if (mode === 'manual') return ids;
     const pos = new Map(ids.map((id, i) => [id, i]));
     const added = addedMap(pl);
@@ -2853,6 +2853,7 @@
     const firstRows = sameView ? Math.ceil((keepScroll + mainEl.clientHeight * 3) / 30) + 10 : Math.ceil(mainEl.clientHeight / 30) + 20;
     const restoreScroll = () => { if (sameView && mainEl.scrollTop !== keepScroll) mainEl.scrollTop = keepScroll; };
 
+    if (viewChanged && tab === 'playlists') for (const dp of playlists) refreshDynamic(dp); // dynamic playlists gather their songs when opened
     if (tab === 'profile') { renderProfile(); return; }
     if (tab === 'home') { renderHome(); return; }
     if (tab === 'artists') { renderArtists(); return; }
@@ -3027,7 +3028,7 @@
     const extShown = ext.some((e) => e.shown.length);
     if (!ids.length && !ext.some((e) => e.all.length)) {
       const svc = linked[0];
-      empty.innerHTML = !svc ? '<strong>This playlist is empty.</strong><br>Go to <strong>Songs</strong> and tap the <strong>+</strong> next to a song to add it here.'
+      empty.innerHTML = pl.dynamic ? '<strong>No songs yet.</strong><br>Tap the \u26a1 button to choose where this playlist gets its songs.' : !svc ? '<strong>This playlist is empty.</strong><br>Go to <strong>Songs</strong> and tap the <strong>+</strong> next to a song to add it here.'
         : svc.syncing().has(pl.id) ? '<strong>' + svc.getting + '</strong>'
           : '<strong>This playlist is empty.</strong><br>Tap the ' + svc.name + ' button next to <strong>Sort</strong> to get ' + svc.toGet + '.';
       empty.classList.remove('hidden');
@@ -8080,7 +8081,61 @@
     return (t ? t.name : src.name) || (src.type === 'playlist' ? 'Playlist' : 'Artist');
   }
   const srcKind = (src) => (src.type === 'library' ? 'Library' : src.type === 'playlist' ? 'Playlist' : 'Artist');
-  async function saveSources(pl) { await savePlaylist(pl); }
+  // The songs a dynamic playlist holds: each source in listed order, sorted by its own sort, cut to its amount.
+  // A song that an earlier source already gave is skipped, so a later source brings in new songs instead.
+  function computeDynamicIds(pl, visited) {
+    visited = visited || new Set();
+    visited.add(pl.id);
+    const out = [], seen = new Set();
+    let groups = null;
+    for (const src of cleanSources(pl.sources)) {
+      const seed = src.seed || 1;
+      let ids = [];
+      if (src.type === 'library') {
+        ids = sortIdsBy(songs.map((x) => x.id), src.sort, (id) => (songById(id) || {}).added || 0, seed);
+      } else if (src.type === 'artist') {
+        groups = groups || artistGroups();
+        const g = groups.find((x) => x.key === src.ref);
+        if (g) ids = sortIdsBy(g.ids.slice(), src.sort, (id) => (songById(id) || {}).added || 0, seed);
+      } else {
+        const t = srcTarget(src);
+        if (!t || visited.has(t.id)) continue; // missing, or it would loop back to a playlist already being built
+        const base = t.dynamic ? computeDynamicIds(t, new Set(visited)) : validIds(t);
+        if (src.sort === 'manual') ids = base;
+        else {
+          const pos = new Map(base.map((id, i) => [id, i]));
+          const added = addedMap(t);
+          ids = sortIdsBy(base, src.sort, (id) => added[id] || pos.get(id) + 1, seed);
+        }
+      }
+      let take = ids.filter((id) => !seen.has(id));
+      if (src.count > 0) take = take.slice(0, src.count);
+      for (const id of take) { seen.add(id); out.push(id); }
+    }
+    return out;
+  }
+  // puts the computed songs into the playlist; returns true when the playlist changed
+  function refreshDynamic(pl, save) {
+    if (!pl || !pl.dynamic) return false;
+    const ids = computeDynamicIds(pl);
+    const cur = pl.songIds || [];
+    if (ids.length === cur.length && ids.every((id, i) => id === cur[i])) return false;
+    const old = new Set(cur);
+    const am = addedMap(pl);
+    const fresh = ids.filter((id) => !old.has(id));
+    pl.songIds = ids;
+    markAdded(pl, fresh);
+    const keep = new Set(ids.map(String));
+    for (const k of Object.keys(am)) if (!keep.has(k)) delete am[k];
+    if (save !== false) savePlaylist(pl).catch(() => { /* ignore */ });
+    refreshQueue(pl);
+    return true;
+  }
+  async function saveSources(pl) {
+    refreshDynamic(pl, false);
+    await savePlaylist(pl);
+    render();
+  }
   // redraw the open sheet without jumping back to the top
   function reopenSheet(fn) {
     const keep = $('#sheetPanel').scrollTop;
@@ -9573,6 +9628,7 @@
   }
 
   function playPlaylist(pl) {
+    refreshDynamic(pl);
     const ids = plIds(pl);
     if (!ids.length) { toast('Add some songs to this playlist first'); return; }
     startQueue(ids, pl.name, pl.id, pickStart(ids));
@@ -9581,6 +9637,7 @@
   // Random: turn shuffle on (if it is off) and start a random song from this playlist
   let holdScroll = false; // true while Random starts a song: the list must not jump to it
   function playRandom(pl) {
+    refreshDynamic(pl);
     const ids = plIds(pl);
     if (!ids.length) { toast('Add some songs to this playlist first'); return; }
     if (!shuffle) { shuffleMode = 1; shuffle = true; paintToggles(); }
@@ -13795,7 +13852,7 @@
     panel.appendChild(back);
   }
 
-  loadAll().then(() => { libraryLoaded = true; setTimeout(() => { try { autoSyncStart(); } catch { /* ignore */ } }, 3000); return repairSongs(); }).then(() => autoScanArtists()).then(() => inboxStart()).catch(() => toast('Could not open storage'));
+  loadAll().then(() => { libraryLoaded = true; try { if (playlists.map((dp) => refreshDynamic(dp)).some(Boolean)) render(); } catch { /* ignore */ } setTimeout(() => { try { autoSyncStart(); } catch { /* ignore */ } }, 3000); return repairSongs(); }).then(() => autoScanArtists()).then(() => inboxStart()).catch(() => toast('Could not open storage'));
 })();
 </script>
 </body>
