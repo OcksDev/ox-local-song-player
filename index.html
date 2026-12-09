@@ -7425,6 +7425,7 @@
     if (Date.now() - autoAt < 120000) return;
     autoAt = Date.now();
     slog('auto sync: looking for your other device');
+    wakePost();
     syncOpen(AUTO_ROOM, false, null, { key: syncKey(), quiet: true });
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { try { if (wakeStop) wakeStop(); if (libraryLoaded) wakeListen(); } catch { /* ignore */ } setTimeout(() => { try { autoSyncStart(); } catch { /* ignore */ } }, 1500); } });
