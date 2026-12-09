@@ -1725,6 +1725,8 @@
     { key: 'random', label: 'Random', sub: 'A fixed random order you can reshuffle' }
   ];
   const sortInfo = (k) => SORTS.find((x) => x.key === k) || SORTS[0];
+  // a dynamic playlist's own "no sort" option is called None (same key as Manual: the order its sources give)
+  const sortLabelOf = (pl, key) => (pl && pl.dynamic && key === 'manual' ? 'None' : sortInfo(key).label);
   const plSort = (pl) => (pl.sort && SORTS.some((x) => x.key === pl.sort) ? pl.sort : 'manual');
   const addedMap = (pl) => (pl.addedAt && typeof pl.addedAt === 'object' ? pl.addedAt : (pl.addedAt = {}));
   function markAdded(pl, ids) {
@@ -1777,7 +1779,7 @@
   // valid song ids in display (and play) order
   function plIds(pl) {
     const ids = validIds(pl);
-    const mode = pl.dynamic ? 'manual' : plSort(pl); // a dynamic playlist's order comes from its sources
+    const mode = plSort(pl); // for a dynamic playlist 'manual' (shown as None) keeps the order its sources give
     if (mode === 'manual') return ids;
     const pos = new Map(ids.map((id, i) => [id, i]));
     const added = addedMap(pl);
@@ -1823,7 +1825,7 @@
     await savePlaylist(pl);
     refreshQueue(pl);
     render();
-    toast('Sorted: ' + sortInfo(key).label);
+    toast('Sorted: ' + sortLabelOf(pl, key));
   }
 
   function openSortMenu(pl) {
@@ -1838,8 +1840,10 @@
       }
       const b = mkButton('opt' + (o.key === cur ? ' member' : ''));
       const label = document.createElement('span');
-      label.textContent = o.label;
-      if (o.sub) { const s = document.createElement('span'); s.className = 'sub'; s.textContent = o.sub; label.appendChild(s); }
+      const dynNone = pl.dynamic && o.key === 'manual';
+      label.textContent = dynNone ? 'None' : o.label;
+      const subText = dynNone ? 'The order the sources give (default)' : o.sub;
+      if (subText) { const s = document.createElement('span'); s.className = 'sub'; s.textContent = subText; label.appendChild(s); }
       const tick = document.createElement('span'); tick.className = 'tick'; tick.textContent = o.key === cur ? '✓' : '';
       b.append(label, tick);
       b.addEventListener('click', () => { closeSheet(); if (o.key !== cur) setPlaylistSort(pl, o.key); });
@@ -2612,7 +2616,7 @@
     if (pl.createdAt) statRow(panel, 'Created', when(pl.createdAt));
     const adds = ids.map((id) => addedMap(pl)[id]).filter(Boolean);
     if (adds.length) statRow(panel, 'Last song added', when(Math.max(...adds)));
-    statRow(panel, 'Sort', sortInfo(plSort(pl)).label);
+    statRow(panel, 'Sort', sortLabelOf(pl, plSort(pl)));
     statRow(panel, 'Storage', fmtSize(ids.reduce((n, id) => n + (songById(id).size || 0), 0)));
     songList(panel, 'Most listened', byPlays(ids).slice(0, 5), (id) => plural(statOf(id).plays, 'listen'), self, 'No listens yet');
     songList(panel, 'Recently heard', recent.slice(0, 5), (id) => ago(statOf(id).lastPlayed), self, 'No listens yet');
@@ -3006,9 +3010,9 @@
     }
     const sortRow = mkEl('div', 'sortrow');
     const sb = mkButton('sortbtn');
-    sb.setAttribute('aria-label', 'Sort: ' + sortInfo(plSort(pl)).label + '. Change sort');
+    sb.setAttribute('aria-label', 'Sort: ' + sortLabelOf(pl, plSort(pl)) + '. Change sort');
     sb.innerHTML = 'Sort: <b></b> ▾';
-    sb.querySelector('b').textContent = sortInfo(plSort(pl)).label;
+    sb.querySelector('b').textContent = sortLabelOf(pl, plSort(pl));
     sb.addEventListener('click', () => openSortMenu(pl));
     sortRow.appendChild(mkCompactBtn()); // left of Sort
     const linked = linkedServices(pl);
@@ -3016,10 +3020,8 @@
       linked.forEach((svc) => sortRow.appendChild(mkSvcRefreshBtn(pl, svc))); // left of Sort
       linked.forEach((svc) => { if (svc.missing(pl).length) sortRow.appendChild(mkSvcDownloadAllBtn(pl, svc)); }); // only while something is not in the library
     }
-    if (!pl.dynamic) { // a dynamic playlist is not sortable by itself
-      sortRow.appendChild(sb);
-      if (plSort(pl) === 'random') sortRow.appendChild(mkReshuffleBtn(() => reshufflePlaylist(pl)));
-    }
+    sortRow.appendChild(sb);
+    if (plSort(pl) === 'random') sortRow.appendChild(mkReshuffleBtn(() => reshufflePlaylist(pl)));
     if (!selMode && ids.length) sortRow.appendChild(mkSelectBtn());
     pin.appendChild(sortRow);
     // what each linked service has that the library does not
