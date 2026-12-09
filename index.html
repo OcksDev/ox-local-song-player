@@ -11907,24 +11907,25 @@
     const pl = r.pl !== null && r.pl !== undefined ? playlists.find((p) => p.id === r.pl) : null;
     const ids = pl ? plIds(pl) : libIds();
     startQueue(ids.includes(r.id) ? ids : libIds(), pl && ids.includes(r.id) ? pl.name : 'Library', pl && ids.includes(r.id) ? pl.id : null, r.id);
-    const seek = () => { try { if (!onSilence && !userPaused) audio.currentTime = r.t; } catch { /* ignore */ } };
+    const seek = () => { try { if (!onSilence && curId === r.id) audio.currentTime = r.t; } catch { /* ignore */ } };
     if (audio.readyState >= 1) seek(); else audio.addEventListener('loadedmetadata', seek, { once: true });
-    // The browser may refuse to start sound right after a reload until the page is touched. If so, put the player into a
-    // proper "paused at the saved spot" state (so the play button resumes from there instead of pausing something that
-    // never played), and start the song on the first real tap, key press or click.
-    setTimeout(() => {
-      if (curId !== r.id || !audio.paused || userPaused || recovering) return; // it started fine, or the person moved on
-      pauseMusic(r.t);
-      const evs = ['touchend', 'click', 'keydown']; // pointerdown / touchstart do not count as a user gesture for play()
-      const stop = () => evs.forEach((ev) => document.removeEventListener(ev, go, true));
-      const go = (e) => {
-        if (curId !== r.id || !userPaused) { stop(); return; } // something else took over: nothing left to do
-        if (e && e.target && e.target.closest && e.target.closest('#playBtn, #fPlay, #alarmResume')) { stop(); return; } // the play button resumes by itself
-        stop();
-        resumeMusic();
-      };
-      evs.forEach((ev) => document.addEventListener(ev, go, true));
-    }, 1200);
+    // Phones refuse to start sound after a reload until the page is touched, and the refusal can arrive late (while the song
+    // file is still loading), so no timer is used: the first real tap / key press / click starts the song from the saved spot.
+    // The listeners go away as soon as the song really plays, or when something else takes over.
+    const evs = ['touchend', 'click', 'keydown']; // pointerdown / touchstart do not count as a user gesture for play()
+    const stop = () => { evs.forEach((ev) => document.removeEventListener(ev, go, true)); audio.removeEventListener('playing', onPlaying); };
+    const onPlaying = () => { if (!userPaused && !onSilence) stop(); };
+    const go = (e) => {
+      if (curId !== r.id) { stop(); return; } // another song was picked: nothing left to do
+      if (!userPaused && !audio.paused) { stop(); return; } // it is playing
+      if (userPaused && pausePos < 1) pausePos = r.t; // a hard stop that landed before the song loaded would otherwise resume from 0:00
+      if (e && e.target && e.target.closest && e.target.closest('#playBtn, #fPlay, #alarmResume')) { stop(); return; } // the play button resumes by itself
+      stop();
+      if (userPaused) resumeMusic(); // the phone's watchdog had already put it in "paused"
+      else audio.play().then(() => { userPaused = false; setPlaybackState('playing'); }).catch(() => {});
+    };
+    evs.forEach((ev) => document.addEventListener(ev, go, true));
+    audio.addEventListener('playing', onPlaying);
   }
   function applyUpdateNow() {
     updateHeld = false; wantUpdateNow = false;
