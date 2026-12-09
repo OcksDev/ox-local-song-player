@@ -978,6 +978,10 @@
   .randbtn { display: grid; place-items: center; width: 52px; height: 52px; margin: 0 auto 6px; padding: 0; border: 0; border-radius: 50%; background: var(--panel); color: var(--accent); }
   .randbtn svg { width: 30px; height: 30px; }
   .randbtn:active { background: rgba(var(--accent-rgb), .18); }
+  .randrow { display: flex; justify-content: center; align-items: center; gap: 14px; margin: 0 auto 6px; }
+  .randrow .randbtn { margin: 0; }
+  .boltbtn { color: #ffd60a; } /* Dynamic playlist button: same look as the dice, in the bolt's yellow */
+  .boltbtn:active { background: rgba(255, 214, 10, .18); }
   body.onhome .storage { display: none; }
   .hrow { display: flex; gap: 12px; }
   .hrow .hcard { flex: 1; min-width: 0; min-height: 150px; }
@@ -2934,6 +2938,12 @@
           row.querySelector('.title').prepend(mkSvcIcon(SP));
           row.querySelector('.art').appendChild(mkCornerIcon(SP, !!pl.youtube)); // both links: YouTube keeps the right corner
         }
+        if (pl.dynamic) {
+          row.querySelector('.title').prepend(mkSvcIcon(DYN, 'Dynamic playlist'));
+          const artEl = row.querySelector('.art');
+          if (covers.has(pl.id)) artEl.appendChild(mkCornerIcon(DYN)); // with a cover: a bolt on its corner
+          else artEl.innerHTML = boltSvg();                            // no cover: the bolt is the picture
+        }
         list.appendChild(row);
       }
       return;
@@ -2969,15 +2979,26 @@
       big.addEventListener('click', () => openCoverMenu(pl));
       head.appendChild(big);
     }
-    if (ids.length && !selMode) {
+    if ((ids.length || pl.dynamic) && !selMode) {
       // Random: shuffle on, plays a random song from this playlist (sits below the cover art)
       head.classList.remove('hidden');
-      const rb = mkButton('randbtn');
-      rb.setAttribute('aria-label', 'Random: play a random song from ' + pl.name + ' with shuffle on');
-      rb.innerHTML = diceSvg();
-      rb.addEventListener('click', () => { spinDice(rb, 'pl:' + pl.id); playRandom(pl); });
-      resumeDiceSpin(rb, 'pl:' + pl.id);
-      head.appendChild(rb);
+      const btnRow = mkEl('div', 'randrow');
+      if (ids.length) {
+        const rb = mkButton('randbtn');
+        rb.setAttribute('aria-label', 'Random: play a random song from ' + pl.name + ' with shuffle on');
+        rb.innerHTML = diceSvg();
+        rb.addEventListener('click', () => { spinDice(rb, 'pl:' + pl.id); playRandom(pl); });
+        resumeDiceSpin(rb, 'pl:' + pl.id);
+        btnRow.appendChild(rb);
+      }
+      if (pl.dynamic) {
+        // Dynamic playlist button, beside the dice. It does nothing yet.
+        const bb = mkButton('randbtn boltbtn');
+        bb.setAttribute('aria-label', 'Dynamic playlist');
+        bb.innerHTML = boltSvg();
+        btnRow.appendChild(bb);
+      }
+      head.appendChild(btnRow);
     }
     const sortRow = mkEl('div', 'sortrow');
     const sb = mkButton('sortbtn');
@@ -3049,6 +3070,10 @@
     chev: 'M8.59 16.59 13.17 12 8.59 7.41 10 6l6 6-6 6z',
     sync: 'M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z'
   };
+  // Dynamic playlist: a yellow thunderbolt. DYN looks like a service entry so mkSvcIcon can draw it as a badge.
+  const BOLT_PATH = 'M13.2 2 4.6 13.4h5.7L9.4 22l9.2-12h-5.9L13.2 2z';
+  const boltSvg = (cls) => '<svg' + (cls ? ' class="' + cls + '"' : '') + ' viewBox="0 0 24 24" aria-hidden="true"><path d="' + BOLT_PATH + '" fill="#ffd60a" stroke="#ffd60a" stroke-width="1.2" stroke-linejoin="round"/></svg>';
+  const DYN = { name: 'Dynamic', icon: boltSvg('yt') };
   // a tilted die: rounded outline with five pips
   const diceSvg = (cls) => '<svg' + (cls ? ' class="' + cls + '"' : '') + ' viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(-12 12 12)"><rect x="3.8" y="3.8" width="16.4" height="16.4" rx="4.2" fill="none" stroke="currentColor" stroke-width="1.9"/><circle cx="8.6" cy="8.6" r="1.55" fill="currentColor"/><circle cx="15.4" cy="8.6" r="1.55" fill="currentColor"/><circle cx="12" cy="12" r="1.55" fill="currentColor"/><circle cx="8.6" cy="15.4" r="1.55" fill="currentColor"/><circle cx="15.4" cy="15.4" r="1.55" fill="currentColor"/></g></svg>';
   // the die spins when pressed; if the screen redraws mid-spin, the new die carries on from where the old one was
@@ -3933,7 +3958,7 @@
       if (n) sheetOpt(panel, 'Ignored ' + svc.noun + 's (' + n + ')\u2026', () => { closeSheet(); afterSheet(() => openIgnoredSheet(pl, svc)); });
       sheetOpt(panel, 'Unlink from ' + svc.name, () => { closeSheet(); unlinkPlaylist(pl, svc); });
     }
-    if (!pl.youtube || !pl.spotify) sheetOpt(panel, 'Link\u2026', () => { closeSheet(); afterSheet(() => openLinkMenu(pl)); });
+    if (!pl.dynamic && (!pl.youtube || !pl.spotify)) sheetOpt(panel, 'Link\u2026', () => { closeSheet(); afterSheet(() => openLinkMenu(pl)); });
     sheetOpt(panel, 'Delete playlist', () => { closeSheet(); deletePlaylist(pl); }, true);
     sheetCancel(panel, 'Cancel');
     showSheet();
@@ -5564,6 +5589,7 @@
           sort: plSort(p),
           sortSeed: p.sortSeed || null,
           createdAt: p.createdAt || null,
+          dynamic: p.dynamic ? true : undefined,
           youtube: cleanYt(p.youtube, (sid) => (goodIds.has(sid) ? sid : undefined)), // linked YouTube playlist + its videos, or null
           spotify: cleanSp(p.spotify, (sid) => (goodIds.has(sid) ? sid : undefined)) // linked Spotify playlist (link + name + ignored/linked songs), or null
         };
@@ -5757,6 +5783,7 @@
           if (typeof p.sortSeed === 'number' && p.sortSeed > 0) rec.sortSeed = p.sortSeed;
           rec.createdAt = typeof p.createdAt === 'number' && p.createdAt > 0 ? p.createdAt : Date.now();
           if (impYt) rec.youtube = impYt;
+          if (p.dynamic === true) rec.dynamic = true;
           if (impSp) rec.spotify = impSp;
           const id = await dbRun('playlists', 'readwrite', (s) => s.add(rec));
           byName.set(p.name, { id, ...rec });
@@ -6454,7 +6481,7 @@
       const am = p.addedAt && typeof p.addedAt === 'object' ? p.addedAt : {};
       for (const id of p.songIds || []) { const k = idToKey.get(id); if (!k) continue; ks.push(k); at.push(am[id] || 0); }
       uidToId.set(p.uid, p.id);
-      man.playlists.push({ u: p.uid, n: p.name, mod: p.mod || 0, c: p.createdAt || 0, so: p.sort || 'manual', sd: p.sortSeed || 0, ks, at, yt: cleanYt(p.youtube, (sid) => idToKey.get(sid)), sp: cleanSp(p.spotify, (sid) => idToKey.get(sid)), cv: coverOf.has(p.id) ? 1 : 0 });
+      man.playlists.push({ u: p.uid, n: p.name, mod: p.mod || 0, c: p.createdAt || 0, so: p.sort || 'manual', sd: p.sortSeed || 0, ks, at, yt: cleanYt(p.youtube, (sid) => idToKey.get(sid)), sp: cleanSp(p.spotify, (sid) => idToKey.get(sid)), cv: coverOf.has(p.id) ? 1 : 0, dy: p.dynamic ? 1 : 0 });
     }
     return { man, keyToRec, coverOf, uidToId, tombs, localSongCount: keyToRec.size };
   }
@@ -6775,6 +6802,7 @@
             const rec = { name: R.n, songIds: m.ids, addedAt: m.at, sort: SORTS.some((x) => x.key === R.so) ? R.so : 'manual', createdAt: R.c || Date.now(), uid: R.u, mod: R.mod || Date.now() };
             if (R.sd > 0) rec.sortSeed = R.sd;
             if (yt) rec.youtube = yt;
+            if (R.dy) rec.dynamic = true;
             const spN = mapSp(R);
             if (spN) rec.spotify = spN;
             const id = await dbRun('playlists', 'readwrite', (s) => s.add(rec));
@@ -6793,6 +6821,7 @@
               L.sort = SORTS.some((x) => x.key === R.so) ? R.so : 'manual';
               if (R.sd > 0) L.sortSeed = R.sd; else delete L.sortSeed;
               if (yt) L.youtube = yt; else delete L.youtube;
+              if (R.dy) L.dynamic = true; else delete L.dynamic;
               const spT = mapSp(R);
               if (spT) L.spotify = spT; else delete L.spotify;
               L.mod = rm || L.mod || Date.now();
@@ -8011,6 +8040,7 @@
   function openNewPlaylistMenu() {
     const panel = sheetStart('New playlist');
     sheetOpt(panel, 'Empty playlist', () => { closeSheet(); newPlaylist(); });
+    { const b = sheetOpt(panel, 'Dynamic playlist', () => { closeSheet(); newPlaylist({ dynamic: true }).then((pl) => { if (pl) { openPl = pl.id; render(); } }); }); b.prepend(mkSvcIcon(DYN, '')); }
     for (const svc of SERVICES) sheetSvcOpt(panel, svc, 'From a ' + svc.name + ' playlist link…', () => newLinkedPlaylist(svc).then((pl) => { if (pl) { openPl = pl.id; render(); } }));
     sheetCancel(panel, 'Cancel');
     showSheet();
@@ -9241,10 +9271,12 @@
   }
 
   // ---------- playlists ----------
-  async function newPlaylist() {
+  async function newPlaylist(opts) {
     const name = (prompt('Playlist name') || '').trim();
     if (!name) return null;
-    const id = await dbRun('playlists', 'readwrite', (s) => s.add({ name, songIds: [], addedAt: {}, createdAt: Date.now() }));
+    const rec = { name, songIds: [], addedAt: {}, createdAt: Date.now() };
+    if (opts && opts.dynamic) rec.dynamic = true;
+    const id = await dbRun('playlists', 'readwrite', (s) => s.add(rec));
     await loadAll();
     return playlists.find((p) => p.id === id) || null;
   }
