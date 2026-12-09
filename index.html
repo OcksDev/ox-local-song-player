@@ -6203,6 +6203,60 @@
     return stop;
   }
   // ==DIRECT-END==
+  // ---------- wake-up: pressing Sync on one device makes the other device start syncing too ----------
+  let wakeStop = null, wakeLast = 'latest';
+  const wakeSeen = new Set();
+  async function wakePost() {
+    try {
+      const k = syncKey();
+      if (!k) return;
+      const km = await keyMaterial(k);
+      await sigPost(km, await seal(km, { k: 'wake', dev: DEV_ID }));
+      slog('sent a wake-up to the other device');
+    } catch (e) { slog('could not send the wake-up (' + ((e && e.message) || 'network') + ')'); }
+  }
+  function onWake() {
+    if (syncSess || ioBusy || normBusy || !libraryLoaded) return;
+    slog('wake-up received: starting sync');
+    autoAt = Date.now();
+    syncOpen(AUTO_ROOM, false, null, { key: syncKey(), quiet: true, wait: 3 * 60 * 1000 });
+  }
+  function wakeListen() {
+    if (wakeStop || !syncKey() || !autoSyncOn()) return;
+    let stopped = false, ctl = null;
+    wakeStop = () => { stopped = true; wakeStop = null; try { if (ctl) ctl.abort(); } catch { /* ignore */ } };
+    (async () => {
+      let km;
+      try { km = await keyMaterial(syncKey()); } catch { wakeStop = null; return; }
+      while (!stopped) {
+        ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 120000);
+        try {
+          const r = await fetch(NTFY + '/' + km.sig + '/json?since=' + wakeLast, { cache: 'no-store', signal: ctl.signal });
+          if (r.ok && r.body) {
+            const rd = r.body.getReader(), dec = new TextDecoder();
+            let buf = '';
+            for (;;) {
+              const { value, done } = await rd.read();
+              if (done) break;
+              buf += dec.decode(value, { stream: true });
+              const lines = buf.split('\n'); buf = lines.pop();
+              for (const line of lines) {
+                let m; try { m = JSON.parse(line); } catch { continue; }
+                if (!m || m.event !== 'message') continue;
+                if (m.id) wakeLast = m.id;
+                if (wakeSeen.has(m.id)) continue;
+                wakeSeen.add(m.id);
+                const o = await unseal(km, m.message);
+                if (o && o.k === 'wake' && o.dev !== DEV_ID && Date.now() / 1000 - m.time < 60) onWake();
+              }
+            }
+          }
+        } catch { /* reconnect */ } finally { clearTimeout(timer); }
+        if (!stopped) await new Promise((r2) => setTimeout(r2, 1500));
+      }
+    })();
+  }
   // A channel that looks like the one relayChannel gives. Two ways to reach the other device are tried AT THE SAME TIME, with no waiting
   // for one before the other: (1) a direct connection (offer/answer through the sync key's mailbox), (2) the relay on your PC, found
   // through the sync key (the relay announces its current address, encrypted, in the key's mailbox). Both devices run both, so there
@@ -7279,7 +7333,7 @@
     };
     const ch = key
       ? keyRelayChannel(key, { onPhase: (p) => { s.phase = p; setStatus(s, waitText(s)); }, onWait, onRetry, log: slog,
-          starting: !!opts.starting, quiet: !!opts.quiet, localPort: (window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches) ? relayPort() : 0 }, opts.quiet ? 0 : (opts.starting ? 4 : 2) * 60 * 1000)
+          starting: !!opts.starting, quiet: !!opts.quiet && !opts.wait, localPort: (window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches) ? relayPort() : 0 }, opts.wait || (opts.quiet ? 0 : (opts.starting ? 4 : 2) * 60 * 1000))
       : relayChannel(base, code, onWait, onRetry, auto);
     s.ch = ch;
     armConnect(s, (opts.quiet ? 10 : 15) * 60 * 1000);
@@ -7291,6 +7345,7 @@
   // one tap on each device: both join the same fixed room on the relay and the sync starts by itself, no code to read out or type
   function syncAuto(starting, dir) {
     const key = syncKey();
+    if (key) wakePost();
     syncOpen(AUTO_ROOM, false, (panel, s) => {
       syncHead(panel, 'Syncing\u2026');
       s.statusEl = syncNote(panel, s.status);
@@ -7338,9 +7393,9 @@
         const box = syncInput(panel, showKey(k), '');
         box.readOnly = true;
         syncBtn(panel, 'Copy key', async () => { try { await navigator.clipboard.writeText(showKey(k)); toast('Key copied'); } catch { toast('Could not copy. Select the key and copy it by hand.'); } });
-        syncBtn(panel, 'Sync automatically when the app opens: ' + (autoSyncOn() ? 'ON' : 'OFF'), () => { try { localStorage.setItem(AUTO_KEY, autoSyncOn() ? '0' : '1'); } catch { /* ignore */ } openKeyMenu(); });
+        syncBtn(panel, 'Sync automatically when the app opens: ' + (autoSyncOn() ? 'ON' : 'OFF'), () => { try { localStorage.setItem(AUTO_KEY, autoSyncOn() ? '0' : '1'); } catch { /* ignore */ } if (autoSyncOn()) wakeListen(); else if (wakeStop) wakeStop(); openKeyMenu(); });
         syncBtn(panel, 'Direct connection between devices: ' + (directOn() ? 'ON' : 'OFF'), () => { try { localStorage.setItem(DIRECT_KEY, localStorage.getItem(DIRECT_KEY) === '0' ? '1' : '0'); } catch { /* ignore */ } openKeyMenu(); });
-        syncBtn(panel, 'Remove key', () => { try { localStorage.removeItem(KEY_KEY); } catch { /* ignore */ } slog('sync key removed'); toast('Sync key removed'); openSyncMenu(); });
+        syncBtn(panel, 'Remove key', () => { try { localStorage.removeItem(KEY_KEY); } catch { /* ignore */ } if (wakeStop) wakeStop(); slog('sync key removed'); toast('Sync key removed'); openSyncMenu(); });
       } else {
         syncNote(panel, 'No account needed. Create a key here, then enter the same key once on your other device. The two devices then find each other by themselves (the key is only used to scramble their messages and to name a private mailbox).');
         syncBtn(panel, 'Create a new key', () => { try { localStorage.setItem(KEY_KEY, newSyncKey()); } catch { /* ignore */ } slog('sync key created'); openKeyMenu('Key created. Now enter it on your other device.'); }, true);
@@ -7372,7 +7427,7 @@
     slog('auto sync: looking for your other device');
     syncOpen(AUTO_ROOM, false, null, { key: syncKey(), quiet: true });
   }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(() => { try { autoSyncStart(); } catch { /* ignore */ } }, 1500); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { try { if (wakeStop) wakeStop(); if (libraryLoaded) wakeListen(); } catch { /* ignore */ } setTimeout(() => { try { autoSyncStart(); } catch { /* ignore */ } }, 1500); } });
 
   function openCodeMenu() {
     syncPanel((panel) => {
@@ -13852,7 +13907,7 @@
     panel.appendChild(back);
   }
 
-  loadAll().then(() => { libraryLoaded = true; try { if (playlists.map((dp) => refreshDynamic(dp)).some(Boolean)) render(); } catch { /* ignore */ } setTimeout(() => { try { autoSyncStart(); } catch { /* ignore */ } }, 3000); return repairSongs(); }).then(() => autoScanArtists()).then(() => inboxStart()).catch(() => toast('Could not open storage'));
+  loadAll().then(() => { libraryLoaded = true; try { wakeListen(); } catch { /* ignore */ } try { if (playlists.map((dp) => refreshDynamic(dp)).some(Boolean)) render(); } catch { /* ignore */ } setTimeout(() => { try { autoSyncStart(); } catch { /* ignore */ } }, 3000); return repairSongs(); }).then(() => autoScanArtists()).then(() => inboxStart()).catch(() => toast('Could not open storage'));
 })();
 </script>
 </body>
