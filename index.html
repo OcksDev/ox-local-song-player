@@ -11904,7 +11904,7 @@
   function saveResume() {
     try {
       if (curId === null || userPaused || audio.paused) return;
-      localStorage.setItem('oxlsp-resume', JSON.stringify({ id: curId, t: audio.currentTime || 0, pl: queuePlId, at: Date.now() }));
+      localStorage.setItem('oxlsp-resume', JSON.stringify({ id: curId, t: audio.currentTime || 0, pl: queuePlId, at: Date.now(), sh: shuffleMode, lp: loop, ord: order.slice() }));
       audio.pause();
     } catch { /* ignore */ }
   }
@@ -11915,7 +11915,16 @@
     if (!r || Date.now() - r.at > 60000 || !songById(r.id)) return;
     const pl = r.pl !== null && r.pl !== undefined ? playlists.find((p) => p.id === r.pl) : null;
     const ids = pl ? plIds(pl) : libIds();
+    // shuffle and repeat come back as they were (set before the queue starts, so the song itself already loops if it should)
+    if (typeof r.sh === 'number') { shuffleMode = r.sh; shuffle = r.sh > 0; }
+    if (typeof r.lp === 'boolean') loop = r.lp;
     startQueue(ids.includes(r.id) ? ids : libIds(), pl && ids.includes(r.id) ? pl.name : 'Library', pl && ids.includes(r.id) ? pl.id : null, r.id);
+    // keep the very same play order too, if it still fits the queue
+    if (shuffle && Array.isArray(r.ord) && r.ord.length === queue.length && r.ord.includes(r.id)) {
+      const qs = new Set(queue);
+      if (r.ord.every((x) => qs.has(x)) && new Set(r.ord).size === r.ord.length) order = r.ord.slice();
+    }
+    try { paintToggles(); } catch { /* ignore */ }
     const seek = () => { try { if (!onSilence && curId === r.id) audio.currentTime = r.t; } catch { /* ignore */ } };
     if (audio.readyState >= 1) seek(); else audio.addEventListener('loadedmetadata', seek, { once: true });
     // Phones refuse to start sound after a reload until the page is touched, and the refusal can arrive late (while the song
