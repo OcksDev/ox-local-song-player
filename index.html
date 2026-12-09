@@ -11869,8 +11869,27 @@
   let updateHeld = false;     // a newer version is installed, but this page still runs the old one (a song was playing)
   let wantUpdateNow = false;  // the person tapped "Check for updates" and a new version is on its way: apply it as soon as it is in
   // Reload into the new version. Only ever used when the running page really is older than the installed version.
+  function saveResume() {
+    try {
+      if (curId === null || userPaused || audio.paused) return;
+      localStorage.setItem('oxlsp-resume', JSON.stringify({ id: curId, t: audio.currentTime || 0, pl: queuePlId, at: Date.now() }));
+      audio.pause();
+    } catch { /* ignore */ }
+  }
+  // after an update reload: carry on with the song that was playing, from where it stopped
+  function resumeAfterUpdate() {
+    let r = null;
+    try { r = JSON.parse(localStorage.getItem('oxlsp-resume') || 'null'); localStorage.removeItem('oxlsp-resume'); } catch { /* ignore */ }
+    if (!r || Date.now() - r.at > 60000 || !songById(r.id)) return;
+    const pl = r.pl !== null && r.pl !== undefined ? playlists.find((p) => p.id === r.pl) : null;
+    const ids = pl ? plIds(pl) : libIds();
+    startQueue(ids.includes(r.id) ? ids : libIds(), pl && ids.includes(r.id) ? pl.name : 'Library', pl && ids.includes(r.id) ? pl.id : null, r.id);
+    const seek = () => { try { audio.currentTime = r.t; } catch { /* ignore */ } };
+    if (audio.readyState >= 1) seek(); else audio.addEventListener('loadedmetadata', seek, { once: true });
+  }
   function applyUpdateNow() {
     updateHeld = false; wantUpdateNow = false;
+    saveResume();
     try { flushTime(); } catch { /* ignore */ }
     toast('Updating...', { progress: true });
     setTimeout(() => location.reload(), 350);
@@ -11890,9 +11909,7 @@
       const live = await readSwVersion();
       if (live && appVersion && live === appVersion) { updateHeld = false; return; }
       if (wantUpdateNow) { applyUpdateNow(); return; }
-      if (curId === null || userPaused || audio.paused) { location.reload(); return; }
-      updateHeld = true; // keep the music going; "Check for updates" applies it on request
-      toast('Update installed. Tap Check for updates to apply it (this stops the music).');
+      applyUpdateNow(); // pauses the music, reloads into the new version and carries on from the same spot
     });
   }
   let updChecking = false;
@@ -13908,7 +13925,7 @@
     panel.appendChild(back);
   }
 
-  loadAll().then(() => { libraryLoaded = true; try { wakeListen(); } catch { /* ignore */ } try { if (playlists.map((dp) => refreshDynamic(dp)).some(Boolean)) render(); } catch { /* ignore */ } setTimeout(() => { try { autoSyncStart(); } catch { /* ignore */ } }, 3000); return repairSongs(); }).then(() => autoScanArtists()).then(() => inboxStart()).catch(() => toast('Could not open storage'));
+  loadAll().then(() => { libraryLoaded = true; try { wakeListen(); } catch { /* ignore */ } try { resumeAfterUpdate(); } catch { /* ignore */ } try { if (playlists.map((dp) => refreshDynamic(dp)).some(Boolean)) render(); } catch { /* ignore */ } setTimeout(() => { try { autoSyncStart(); } catch { /* ignore */ } }, 3000); return repairSongs(); }).then(() => autoScanArtists()).then(() => inboxStart()).catch(() => toast('Could not open storage'));
 })();
 </script>
 </body>
