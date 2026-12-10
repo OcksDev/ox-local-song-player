@@ -10292,6 +10292,7 @@
     stopAlarm(false); // play, pause or the on-screen button all resume the song and end the alarm
     clearTimeout(silenceTimer);
     const pos = pausePos;
+    outputGone = false;
     userPaused = false;
     silenceStopped = false;
     swapping = true; swapAt = Date.now();
@@ -10351,6 +10352,7 @@
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     objectUrl = URL.createObjectURL(s.blob);
     curId = id;
+    outputGone = false;
     userPaused = false;
     silenceStopped = false;
     onSilence = false;
@@ -11377,11 +11379,13 @@
   }
   // Stops all sound, including the silent loop, the alarm and any timer that could start sound again.
   // The song and position are kept, so play resumes where it was.
+  let outputGone = false; // set by a hard stop; cleared when the person starts the music from inside the app
   let routeLostAt = 0; // when the last hard stop happened; a late "pause" or "play" command from the system right after it is only an echo
   let stopEpoch = 0;   // counts hard stops, so work that started before one (a recovery, a bounce through silence) can tell it was overtaken
   function hardStop(why) {
     if (curId === null) return;
     routeLostAt = Date.now(); stopEpoch++;
+    outputGone = true;
     try { logMsg('[audio] hard stop (' + (why || 'unknown') + ')'); } catch { /* ignore */ }
     if (!userPaused) {
       pausePos = audio.currentTime || 0;
@@ -11481,12 +11485,18 @@
     set('play', () => {
       // a stray "play" from a Bluetooth device right after the output was lost must not blast the song from the speaker
       if (userPaused && silenceStopped && Date.now() - routeLostAt < 1500) return;
+      // headphones that reconnect (or go back in the ears) send "play" by themselves: after the output was lost,
+      // only a tap inside the app starts the music again
+      if (userPaused && outputGone) return;
       if (userPaused) resumeMusic();
       else if (audio.paused) audio.play().catch(() => {});
     });
     set('pause', () => {
       // While we play silence, iOS may still show a "playing" state, so a tap there means "resume".
       if (userPaused) {
+        // We told the system "paused", so its button shows Play and would send "play". A "pause" now is a redundant
+        // command from the headphones (ear removal, reconnect, a double press) and must never start the music.
+        try { if (navigator.mediaSession.playbackState === 'paused') return; } catch { /* ignore */ }
         // After a hard stop nothing is playing, so a "pause" command can only be a late echo of the headphones leaving
         // (iOS sends one too): turning it into a resume played the song out of the phone's speaker.
         if (silenceStopped || Date.now() - routeLostAt < 5000) return;
