@@ -10273,7 +10273,8 @@
         try { audio.pause(); } catch { /* ignore */ }
       }, 30 * 60 * 1000);
     };
-    if (document.hidden || !audioUnlocked) {
+    // Phones never mute: a muted element drops out of the system's Now Playing, and putting it back on resume made the first tap fail.
+    if (document.hidden || !audioUnlocked || isMobile) {
       // Screen locked / app in the background: exactly the original order (swap first, then the state),
       // and no muting, because iOS can drop a muted element out of the lock screen's media session.
       swap();
