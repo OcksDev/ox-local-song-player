@@ -10220,6 +10220,7 @@
   }
 
   function setPlaybackState(state) {
+    try { logMsg('[remote] state -> ' + state); } catch { /* ignore */ }
     if ('mediaSession' in navigator) { try { navigator.mediaSession.playbackState = state; } catch { /* ignore */ } }
   }
   function clearPosition() {
@@ -11483,6 +11484,7 @@
   if ('mediaSession' in navigator) {
     const set = (a, h) => { try { navigator.mediaSession.setActionHandler(a, h); } catch { /* unsupported */ } };
     set('play', () => {
+      try { logMsg('[remote] play command (paused=' + userPaused + ', gone=' + outputGone + ')'); } catch { /* ignore */ }
       // a stray "play" from a Bluetooth device right after the output was lost must not blast the song from the speaker
       if (userPaused && silenceStopped && Date.now() - routeLostAt < 1500) return;
       // headphones that reconnect (or go back in the ears) send "play" by themselves: after the output was lost,
@@ -11496,7 +11498,8 @@
       if (userPaused) {
         // We told the system "paused", so its button shows Play and would send "play". A "pause" now is a redundant
         // command from the headphones (ear removal, reconnect, a double press) and must never start the music.
-        try { if (navigator.mediaSession.playbackState === 'paused') return; } catch { /* ignore */ }
+        try { logMsg('[remote] pause ignored while paused'); } catch { /* ignore */ }
+        return;
         // After a hard stop nothing is playing, so a "pause" command can only be a late echo of the headphones leaving
         // (iOS sends one too): turning it into a resume played the song out of the phone's speaker.
         if (silenceStopped || Date.now() - routeLostAt < 5000) return;
