@@ -10220,7 +10220,6 @@
   }
 
   function setPlaybackState(state) {
-    try { logMsg('[remote] state -> ' + state); } catch { /* ignore */ }
     if ('mediaSession' in navigator) { try { navigator.mediaSession.playbackState = state; } catch { /* ignore */ } }
   }
   function clearPosition() {
@@ -11498,8 +11497,9 @@
       if (userPaused) {
         // We told the system "paused", so its button shows Play and would send "play". A "pause" now is a redundant
         // command from the headphones (ear removal, reconnect, a double press) and must never start the music.
-        try { logMsg('[remote] pause ignored while paused'); } catch { /* ignore */ }
-        return;
+        // Phones only: the lock screen already shows Play (it sends "play"), so a "pause" here is the headphones.
+        // On desktop the media key sends "pause" while our silent loop plays, and that has to resume.
+        if (isMobile) { try { logMsg('[remote] pause ignored while paused'); } catch { /* ignore */ } return; }
         // After a hard stop nothing is playing, so a "pause" command can only be a late echo of the headphones leaving
         // (iOS sends one too): turning it into a resume played the song out of the phone's speaker.
         if (silenceStopped || Date.now() - routeLostAt < 5000) return;
