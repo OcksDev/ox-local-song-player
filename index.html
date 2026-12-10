@@ -8344,35 +8344,62 @@
     backButton(panel, () => openSourcesMenu(pl));
     showSheet();
   }
-  function openPickPlaylist(pl, push) {
-    const panel = sheetStart('Pick a playlist');
-    const others = playlists.filter((p) => p.id !== pl.id);
-    if (!others.length) sheetNote(panel, 'There are no other playlists yet.');
-    for (const p of others) {
-      const b = mkButton('opt');
-      const label = mkEl('span', 'lbl', p.name);
-      label.appendChild(mkEl('span', 'sub', plural(validIds(p).length, 'song')));
-      b.appendChild(label);
-      b.addEventListener('click', () => push({ type: 'playlist', ref: p.id, name: p.name, sort: plSort(p), count: -1 }));
-      panel.appendChild(b);
-    }
+  // A searchable picker. Rows are added in small batches as you scroll: building (and animating) hundreds at once can crash phones.
+  function openSourcePicker(pl, title, what, items, emptyText) {
+    const panel = sheetStart(title);
+    const wrap = mkEl('div', 'sheetsearch-wrap');
+    const input = mkEl('input', 'sheetsearch');
+    input.type = 'search';
+    input.placeholder = 'Search ' + what;
+    input.setAttribute('aria-label', 'Search ' + what);
+    input.setAttribute('enterkeyhint', 'search');
+    input.setAttribute('autocomplete', 'off');
+    input.setAttribute('autocorrect', 'off');
+    input.spellcheck = false;
+    wrap.appendChild(input);
+    const list = mkEl('div');
+    list.style.minHeight = '45vh'; // the sheet keeps its height while the results narrow, so the search box stays above the keyboard
+    let shown = [], at = 0, busy = false;
+    const more = () => {
+      for (const it of shown.slice(at, at + 40)) {
+        const b = mkButton('opt');
+        const label = mkEl('span', 'lbl', it.name);
+        label.appendChild(mkEl('span', 'sub', plural(it.count, 'song')));
+        b.appendChild(label);
+        b.addEventListener('click', () => { if (busy) return; busy = true; it.pick(); }); // a double tap adds it once
+        list.appendChild(b);
+      }
+      at += 40;
+    };
+    const fill = () => {
+      const q = norm(input.value).trim();
+      shown = q ? items.filter((it) => norm(it.name).includes(q)) : items;
+      at = 0;
+      list.textContent = '';
+      if (!shown.length) sheetNote(list, items.length ? 'No ' + what + ' match.' : emptyText);
+      more();
+    };
+    input.addEventListener('input', () => { panel.scrollTop = 0; fill(); });
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') input.blur(); });
+    panel.onscroll = () => { if (list.isConnected && at < shown.length && panel.scrollTop + panel.clientHeight > panel.scrollHeight - 300) more(); };
+    if (items.length) panel.appendChild(wrap);
+    panel.appendChild(list);
+    fill();
     backButton(panel, () => openAddSource(pl));
     showSheet();
   }
+  function openPickPlaylist(pl, push) {
+    const items = playlists.filter((p) => p.id !== pl.id).map((p) => ({
+      name: p.name, count: validIds(p).length,
+      pick: () => push({ type: 'playlist', ref: p.id, name: p.name, sort: plSort(p), count: -1 })
+    }));
+    openSourcePicker(pl, 'Pick a playlist', 'playlists', items, 'There are no other playlists yet.');
+  }
   function openPickArtist(pl, push) {
-    const panel = sheetStart('Pick an artist');
-    const groups = artistGroups().sort((a, b) => nameCollator.compare(a.name, b.name));
-    if (!groups.length) sheetNote(panel, 'No artists found in your library yet.');
-    for (const g of groups) {
-      const b = mkButton('opt');
-      const label = mkEl('span', 'lbl', g.name);
-      label.appendChild(mkEl('span', 'sub', plural(g.ids.length, 'song')));
-      b.appendChild(label);
-      b.addEventListener('click', () => push({ type: 'artist', ref: g.key, name: g.name, sort: 'az', count: -1 }));
-      panel.appendChild(b);
-    }
-    backButton(panel, () => openAddSource(pl));
-    showSheet();
+    const items = artistGroups()
+      .sort((a, b) => (b.ids.length - a.ids.length) || nameCollator.compare(a.name, b.name)) // most songs first, like the Artists page
+      .map((g) => ({ name: g.name, count: g.ids.length, pick: () => push({ type: 'artist', ref: g.key, name: g.name, sort: 'az', count: -1 }) }));
+    openSourcePicker(pl, 'Pick an artist', 'artists', items, 'No artists found in your library yet.');
   }
 
   function openSourceEditor(pl, i) {
