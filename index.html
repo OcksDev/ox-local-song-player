@@ -2504,6 +2504,15 @@
   const SPLIT_MAIN = /\s*,\s*|\s*;\s*|\s+\/\s+|\s+(?:&|\+|and|with|vs\.?|versus)\s+|\s+(?:feat\.?|ft\.?|featuring)\s+/i;
   const SPLIT_X = /\s+(?:[x\u00d7]|X(?=\s+[A-Z]))\s+/; // " x " in lowercase; a capital " X " only before another capitalised name ("Lil Nas X" stays whole)
   const splitCache = new Map();
+  // Tags like [Dubstep] or [Remix] before or after a name are not part of it. A name that is itself in brackets, like [die!], stays.
+  const COMMON_TAG = /^\[[^\]]*\b(?:remix|mix|edit|dubstep|house|trap|dnb|drum|bass|electro|trance|techno|nightcore|official|lyrics?|release|ncs|monstercat|vip|hd|hq)\b[^\]]*\]$/i;
+  function stripTags(name) {
+    const groups = name.match(/\[[^\[\]]*\]/g);
+    if (!groups) return name;
+    const plain = name.replace(/^(?:\s*\[[^\[\]]*\])+|(?:\[[^\[\]]*\]\s*)+$/g, '').trim();
+    if (plain) return plain;
+    return groups.find((g) => !COMMON_TAG.test(g)) || groups[0]; // only bracketed parts: the one that does not look like a tag
+  }
   function splitArtists(raw) {
     const r = typeof raw === 'string' ? raw : '';
     let hit = splitCache.get(r);
@@ -2512,9 +2521,11 @@
     const keep = [];
     t = t.replace(NO_SPLIT_RE, (m, pre, name) => { keep.push(name); return pre + '\u0001' + (keep.length - 1) + '\u0001'; });
     t = t.replace(/[(\[]\s*(?:feat\.?|ft\.?|featuring|with)\s+([^)\]]*)[)\]]/gi, ', $1'); // "Artist (feat. B)"
+    t = t.replace(/\[[^\[\]]*\]/g, (m) => { keep.push(m); return '\u0001' + (keep.length - 1) + '\u0001'; }); // a comma or & inside brackets must not split
+    const restore = (x) => x.replace(/\u0001(\d+)\u0001/g, (m, i) => restore(keep[+i]));
     const seen = new Set(), out = [];
     t.split(SPLIT_MAIN).flatMap((x) => (x || '').split(SPLIT_X)).forEach((x) => {
-      const name = (x || '').replace(/\u0001(\d+)\u0001/g, (m, i) => keep[+i]).replace(/\s+/g, ' ').trim().slice(0, 200);
+      const name = stripTags(restore(x || '').replace(/\s+/g, ' ').trim()).slice(0, 200);
       const k = name ? artistKey(name) : '';
       if (k && !seen.has(k)) { seen.add(k); out.push(name); }
     });
@@ -8219,10 +8230,11 @@
     }
     return out;
   }
+  const artistRef = (ref) => artistKey(splitArtists(ref)[0] || ''); // older sources may still hold a tagged name
   // the playlist / artist a source points at right now (a playlist falls back to its name, e.g. after a sync)
   function srcTarget(src) {
     if (src.type === 'playlist') return playlists.find((p) => p.id === src.ref) || playlists.find((p) => p.name === src.name) || null;
-    if (src.type === 'artist') return artistGroups().find((g) => g.key === src.ref) || null;
+    if (src.type === 'artist') return artistGroups().find((g) => g.key === artistRef(src.ref)) || null;
     return true;
   }
   function srcName(src) {
@@ -8245,7 +8257,7 @@
         ids = sortIdsBy(songs.map((x) => x.id), src.sort, (id) => (songById(id) || {}).added || 0, seed);
       } else if (src.type === 'artist') {
         groups = groups || artistGroups();
-        const g = groups.find((x) => x.key === src.ref);
+        const g = groups.find((x) => x.key === artistRef(src.ref));
         if (g) ids = sortIdsBy(g.ids.slice(), src.sort, (id) => (songById(id) || {}).added || 0, seed);
       } else {
         const t = srcTarget(src);
