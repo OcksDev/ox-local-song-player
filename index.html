@@ -6300,7 +6300,10 @@
     if (syncSess || ioBusy || normBusy || !libraryLoaded) return;
     slog('wake-up received: starting sync');
     autoAt = Date.now();
-    syncOpen(AUTO_ROOM, false, null, { key: syncKey(), quiet: true, wait: 3 * 60 * 1000 });
+    // on a PC the relay may not be running yet (the sync was started on another device): start it here, same as the Sync button does
+    const desktop = !!(window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches);
+    if (desktop) launchRelay();
+    syncOpen(AUTO_ROOM, false, null, { key: syncKey(), quiet: true, wait: 3 * 60 * 1000, starting: desktop });
   }
   function wakeListen() {
     if (wakeStop || !syncKey() || !autoSyncOn()) return;
@@ -7463,14 +7466,20 @@
   // If it is already running, nothing changes. The sync then waits for the relay to announce itself through the sync key.
   function startRelayHere(dir) {
     if (!syncKey()) { openKeyMenu('Set a sync key first, then set up "Start relay" on your PC with it.'); return; }
-    slog('asking this PC to start the relay (oxlsp-relay://start)');
-    const a = document.createElement('a');
-    a.href = 'oxlsp-relay://start';
-    a.style.display = 'none';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    launchRelay();
     syncAuto(true, dir);
+  }
+  // opens the oxlsp-relay:// link, which makes the PC's launcher start the relay (nothing happens if it is already running)
+  function launchRelay() {
+    try {
+      slog('asking this PC to start the relay (oxlsp-relay://start)');
+      const a = document.createElement('a');
+      a.href = 'oxlsp-relay://start';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch (e) { slog('could not ask this PC to start the relay (' + ((e && e.message) || 'error') + ')'); }
   }
   function openLauncherMenu() {
     syncPanel((panel) => {
