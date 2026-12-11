@@ -10381,8 +10381,42 @@
       audio.addEventListener('loadedmetadata', onMeta);
       audio.play().catch((err) => handlePlayError(err, s)).finally(() => { if (gen === pauseGen) { swapping = false; if (!userPaused) setPlaybackState('playing'); } });
     };
-    if (document.hidden || !audioUnlocked) { play(); ui(); } // lock screen: original order
+    // Locked phone after a long pause: iOS has usually let go of the audio session (the element is paused), and loading a new
+    // source into a dead session "plays" without any sound until the phone is unlocked. So first claim the session with the
+    // silent loop (started right here, inside the lock-screen command), then swap to the song, the swap that is known to work.
+    const start = () => {
+      if (document.hidden && audio.paused) {
+        try { onSilence = true; audio.loop = true; audio.src = silentUrl; } catch { /* ignore */ }
+        let went = false;
+        const go = () => { if (went) return; went = true; if (gen === pauseGen && !userPaused) play(); };
+        audio.play().catch(() => {}).finally(go);
+        setTimeout(go, 600); // in case the promise never settles while locked
+      } else play();
+    };
+    if (document.hidden || !audioUnlocked) { start(); ui(); } // lock screen: original order
     else { ui(); afterFrame(play); }
+    armResumeWatchdog(gen, s, pos);
+  }
+
+  // After a resume the song must really move. If the position is stuck (the "playing but silent" case on a locked iPhone),
+  // try again in steps: play() again, then reload the song at the saved spot, then rebuild the audio element.
+  function armResumeWatchdog(gen, s, pos) {
+    const alive = () => gen === pauseGen && !userPaused && curId === s.id && !outputGone;
+    const moved = () => !audio.paused && !onSilence && audio.currentTime > pos + 0.4 && audio.readyState >= 3;
+    [1800, 4000, 7000].forEach((ms, n) => setTimeout(() => {
+      if (!alive() || audio.ended || moved()) return;
+      try { logMsg('[audio] resume stuck, retry ' + (n + 1)); } catch { /* ignore */ }
+      if (n === 0) { audio.play().catch(() => {}); return; }
+      if (n === 1) {
+        onSilence = false;
+        if (!objectUrl) objectUrl = URL.createObjectURL(s.blob);
+        audio.src = pos > 0.5 ? objectUrl + '#t=' + pos.toFixed(2) : objectUrl;
+        audio.loop = loop;
+        audio.play().catch(() => {});
+        return;
+      }
+      recoverAndPlay(s, 'stuck on resume', pos);
+    }, ms));
   }
 
   function startQueue(ids, name, plId, startId, kind) {
@@ -10794,7 +10828,7 @@
   }
 
   // Rebuild the audio element and copy the song into memory, in case iOS handed us a stale handle.
-  async function recoverAndPlay(s, why) {
+  async function recoverAndPlay(s, why, at) {
     if (recovering) return;
     // the output was just lost (headphones gone): the element failing or stalling is part of that, not a reason to start the song again on the speaker
     if (Date.now() - routeLostAt < 5000) { logMsg('[audio] recovery skipped: output was just lost'); return; }
@@ -10810,7 +10844,7 @@
       if (curId !== s.id || epoch !== stopEpoch) return; // a hard stop (headphones gone) happened while this was working
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       objectUrl = URL.createObjectURL(new Blob([buf], { type: s.type || 'audio/mpeg' }));
-      audio.src = objectUrl;
+      audio.src = at > 0.5 ? objectUrl + '#t=' + at.toFixed(2) : objectUrl; // `at`: carry on from where a stuck resume was
       audio.loop = loop;
       await audio.play();
       if (epoch !== stopEpoch) { try { audio.pause(); } catch { /* ignore */ } }
