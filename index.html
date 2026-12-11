@@ -1474,6 +1474,15 @@
   const statOf = (id) => stats.get(id) || { id, plays: 0, skips: 0, lastPlayed: 0, firstPlayed: 0, dur: 0, time: 0 };
   // includes listening time not saved yet, so the stats viewers are always current
   const timeOf = (id) => (statOf(id).time || 0) + (pendTime.get(id) || 0);
+  // Listening time is kept per device so syncing can ADD what each device heard instead of keeping the bigger total:
+  //   td = { deviceId: seconds that device heard } (each counter only ever grows, so merging by max per device is safe to repeat)
+  //   tb = time recorded before per-device tracking existed (merged by max, the best that can be done for old data)
+  //   time = tb + sum(td), the total everything else reads
+  const tdClean = (o) => { const r = {}; if (o && typeof o === 'object') { let n = 0; for (const k of Object.keys(o)) { const v = Number(o[k]); if (Number.isFinite(v) && v > 0 && n++ < 50) r[String(k).slice(0, 40)] = v; } } return r; };
+  const tdRound = (td) => { const r = {}; for (const k in td) r[k] = Math.round(td[k] * 10) / 10; return r; };
+  const tdSum = (tb, td) => (tb || 0) + Object.values(td || {}).reduce((a, b) => a + b, 0);
+  const tdBase = (st) => (st.td || st.tb != null ? { tb: st.tb || 0, td: tdClean(st.td) } : { tb: st.time || 0, td: {} }); // an old record's whole time becomes the base
+  const tdSig = (tb, td) => (tb || 0) + '/' + Object.keys(td || {}).sort().map((k) => k + '=' + Math.round(td[k] * 10)).join(',');
   async function putStat(st) {
     stats.set(st.id, st);
     try { await dbRun('stats', 'readwrite', (s) => s.put(st)); } catch { /* ignore */ }
@@ -1483,6 +1492,9 @@
   // so another device (or an old backup) can never bring reset stats back.
   async function mergeStat(id, m) {
     const plays = Number(m.plays) || 0, last = Number(m.lastPlayed) || 0, first = Number(m.firstPlayed) || 0, dur = Number(m.dur) || 0, time = Number(m.listenTime) || 0, skips = Number(m.skips) || 0, rrs = Number(m.rs) || 0;
+    // per-device listening time when the other side has it; an older export only has one total, which counts as base time
+    const mHasTd = !!(m.td && typeof m.td === 'object');
+    const mtb = mHasTd ? (Number(m.tb) || 0) : time, mtd = mHasTd ? tdClean(m.td) : {};
     const cleanTs = (a) => (Array.isArray(a) ? a.filter((x) => Number.isFinite(x) && x > 0).slice(-20000) : []);
     const cur = statOf(id), lrs = cur.rs || 0;
     const R = Math.max(lrs, rrs);
@@ -1490,16 +1502,19 @@
     // one side's numbers, cut down to what happened after the newest reset when that side has not seen it yet
     const side = (o, stale) => {
       const h = cleanTs(o.hist), sh = cleanTs(o.shist);
-      if (!stale) return { plays: o.plays, skips: o.skips, last: o.last, first: o.first, time: o.time, h, sh };
+      if (!stale) return { plays: o.plays, skips: o.skips, last: o.last, first: o.first, tb: o.tb, td: o.td, h, sh };
       const h2 = h.filter((x) => x > R), sh2 = sh.filter((x) => x > R);
       return {
-        plays: h2.length, skips: sh2.length, time: 0, h: h2, sh: sh2,
+        plays: h2.length, skips: sh2.length, tb: 0, td: {}, h: h2, sh: sh2,
         last: o.last > R ? o.last : (h2.length ? h2[h2.length - 1] : 0),
         first: o.first > R ? o.first : (h2.length ? h2[0] : 0)
       };
     };
-    const L = side({ plays: cur.plays || 0, skips: cur.skips || 0, last: cur.lastPlayed || 0, first: cur.firstPlayed || 0, time: cur.time || 0, hist: cur.hist, shist: cur.shist }, lrs < R);
-    const M = side({ plays, skips, last, first, time, hist: m.hist, shist: m.shist }, rrs < R);
+    const L = side({ plays: cur.plays || 0, skips: cur.skips || 0, last: cur.lastPlayed || 0, first: cur.firstPlayed || 0, ...tdBase(cur), hist: cur.hist, shist: cur.shist }, lrs < R);
+    const M = side({ plays, skips, last, first, tb: mtb, td: mtd, hist: m.hist, shist: m.shist }, rrs < R);
+    // listening time: each device's own counter keeps its biggest value, then the devices are added together
+    const tb = Math.max(L.tb || 0, M.tb || 0), td = {};
+    for (const k of new Set([...Object.keys(L.td || {}), ...Object.keys(M.td || {})])) td[k] = Math.max((L.td || {})[k] || 0, (M.td || {})[k] || 0);
     const firsts = [L.first, M.first].filter((x) => x > 0);
     // dated listens and skips are merged as sets, so re-importing a backup never doubles them
     const union = (a, b) => (a.length || b.length ? [...new Set([...a, ...b])].sort((x, y) => x - y) : null);
@@ -1511,7 +1526,7 @@
       lastPlayed: Math.max(L.last || 0, M.last || 0),
       firstPlayed: firsts.length ? Math.min(...firsts) : 0,
       dur: cur.dur || dur,
-      time: Math.max(L.time || 0, M.time || 0)
+      tb, td, time: tdSum(tb, td)
     };
     if (h) rec.hist = h;
     if (sh) rec.shist = sh;
@@ -1583,7 +1598,8 @@
     for (const [id, sec] of pendTime) {
       if (sec < 0.5 || !songById(id)) continue;
       const st = statOf(id);
-      putStat({ ...st, time: (st.time || 0) + sec });
+      const b = tdBase(st), td = { ...b.td, [DEV_ID]: (b.td[DEV_ID] || 0) + sec };
+      putStat({ ...st, tb: b.tb, td, time: tdSum(b.tb, td) });
     }
     pendTime.clear();
   }
@@ -5710,7 +5726,7 @@
           return {
             id: s.id, name: s.name, title: s.title || null, artist: s.artist || undefined, norm: s.norm ? 1 : undefined, nt: s.nt || undefined, dd: s.dd ? 1 : undefined, type: s.type || s.blob.type || 'audio/mpeg', size: s.blob.size, added: s.added || null,
             plays: st.plays || 0, skips: st.skips || 0, lastPlayed: st.lastPlayed || null, firstPlayed: st.firstPlayed || null, dur: st.dur || null,
-            listenTime: Math.round(timeOf(s.id)) || 0,
+            listenTime: Math.round(timeOf(s.id)) || 0, tb: tdBase(st).tb || undefined, td: Object.keys(tdBase(st).td).length ? tdRound(tdBase(st).td) : undefined,
             hist: st.hist && st.hist.length ? st.hist : undefined, shist: st.shist && st.shist.length ? st.shist : undefined,
             rs: st.rs || undefined
           };
@@ -6623,7 +6639,7 @@
       if (m.dt) { e.dd = m.dd ? 1 : 0; e.dt = m.dt; } // intentional-duplicate mark, and when it last changed
       if (Array.isArray(m.rp) && m.rp.length) e.rp = m.rp;
       e.y = s.type || (s.blob && s.blob.type) || 'audio/mpeg';
-      if (st) e.st = { p: st.plays || 0, s: st.skips || 0, l: st.lastPlayed || 0, f: st.firstPlayed || 0, d: st.dur || 0, tm: Math.round(st.time || 0), h: st.hist, sh: st.shist, rs: st.rs || 0 };
+      if (st) e.st = { p: st.plays || 0, s: st.skips || 0, l: st.lastPlayed || 0, f: st.firstPlayed || 0, d: st.dur || 0, tm: Math.round(st.time || 0), tb: tdBase(st).tb, td: tdRound(tdBase(st).td), h: st.hist, sh: st.shist, rs: st.rs || 0 };
       man.songs.push(e);
     }
     const uidToId = new Map();
@@ -6835,7 +6851,7 @@
           repl.push({ old, nid });
           for (const oid of old) {
             const c = stats.get(oid);
-            if (c) { try { await mergeStat(nid, { plays: c.plays, skips: c.skips, lastPlayed: c.lastPlayed, firstPlayed: c.firstPlayed, dur: c.dur, listenTime: Math.round(c.time || 0), hist: c.hist, shist: c.shist, rs: c.rs }); } catch { /* ignore */ } }
+            if (c) { try { await mergeStat(nid, { plays: c.plays, skips: c.skips, lastPlayed: c.lastPlayed, firstPlayed: c.firstPlayed, dur: c.dur, listenTime: Math.round(c.time || 0), ...tdBase(c), hist: c.hist, shist: c.shist, rs: c.rs }); } catch { /* ignore */ } }
           }
         }
 
@@ -6893,9 +6909,9 @@
           const st = s.st;
           if (st) {
             const c = stats.get(id);
-            const sig = (p, sk, l, f, tm, d, h, sh, rs) => [rs || 0, p, sk, l, f, tm, d, h ? h.length : 0, h && h.length ? h[0] + ':' + h[h.length - 1] : '', sh ? sh.length : 0, sh && sh.length ? sh[0] + ':' + sh[sh.length - 1] : ''].join('|');
-            if (!c || sig(st.p, st.s, st.l, st.f, st.tm, st.d, st.h, st.sh, st.rs) !== sig(c.plays || 0, c.skips || 0, c.lastPlayed || 0, c.firstPlayed || 0, Math.round(c.time || 0), c.dur || 0, c.hist, c.shist, c.rs)) {
-              try { await mergeStat(id, { plays: st.p, skips: st.s, lastPlayed: st.l, firstPlayed: st.f, dur: st.d, listenTime: st.tm, hist: st.h, shist: st.sh, rs: st.rs }); } catch { /* ignore */ }
+            const sig = (p, sk, l, f, tm, d, h, sh, rs, tds) => [rs || 0, p, sk, l, f, tm, tds || '', d, h ? h.length : 0, h && h.length ? h[0] + ':' + h[h.length - 1] : '', sh ? sh.length : 0, sh && sh.length ? sh[0] + ':' + sh[sh.length - 1] : ''].join('|');
+            if (!c || sig(st.p, st.s, st.l, st.f, st.tm, st.d, st.h, st.sh, st.rs, st.td ? tdSig(Number(st.tb) || 0, tdClean(st.td)) : tdSig(Number(st.tm) || 0, {})) !== sig(c.plays || 0, c.skips || 0, c.lastPlayed || 0, c.firstPlayed || 0, Math.round(c.time || 0), c.dur || 0, c.hist, c.shist, c.rs, tdSig(tdBase(c).tb, tdBase(c).td))) {
+              try { await mergeStat(id, { plays: st.p, skips: st.s, lastPlayed: st.l, firstPlayed: st.f, dur: st.d, listenTime: st.tm, tb: st.tb, td: st.td, hist: st.h, shist: st.sh, rs: st.rs }); } catch { /* ignore */ }
             }
           }
         }
