@@ -2931,12 +2931,13 @@
     if (reduceMotion()) return;
     const rank = (k) => (k === 'profile' ? -2 : k === 'home' ? -1 : k === 'artists' || k === 'songs' ? -0.8 : k.startsWith('artist:') ? -0.6 : k === 'pl:null' ? 1 : 2);
     const dir = rank(toKey) >= rank(fromKey) ? 1 : -1;
-    const slideIn = (el) => {
+    // bar: a top-bar piece that sits next to the Add songs button. Sliding in from the right it is cut off at its own edge
+    // (the cut moves along with it), so it never runs over that button.
+    const slideIn = (el, bar) => {
       if (el && el.animate) {
-        el.animate(
-          [{ opacity: 0, transform: 'translateX(' + dir * 36 + 'px)' }, { opacity: 1, transform: 'translateX(0)' }],
-          { duration: 380, easing: 'cubic-bezier(.2, .85, .25, 1)' }
-        );
+        const from = { opacity: 0, transform: 'translateX(' + dir * 36 + 'px)' }, to = { opacity: 1, transform: 'translateX(0)' };
+        if (bar && dir > 0) { from.clipPath = 'inset(0 36px 0 0 round 21px)'; to.clipPath = 'inset(0 0 0 0 round 21px)'; }
+        el.animate([from, to], { duration: 380, easing: 'cubic-bezier(.2, .85, .25, 1)' });
       }
     };
     slideIn(document.querySelector('.scrollin'));
@@ -2945,7 +2946,7 @@
     const mode = (k) => (k === 'profile' ? 'profile' : k === 'home' ? 'home' : 'search');
     const main = (k) => k === 'profile' || k === 'home' || k === 'artists' || k === 'songs' || k === 'pl:null';
     if (mode(fromKey) !== mode(toKey) || (main(fromKey) && main(toKey))) {
-      slideIn(mode(toKey) === 'profile' ? $('#pfBar') : mode(toKey) === 'home' ? $('#homeTitle') : $('#search'));
+      slideIn(mode(toKey) === 'profile' ? $('#pfBar') : mode(toKey) === 'home' ? $('#homeTitle') : $('#search'), true);
     }
     // the pinned back / title row is built a moment later in this same render, so slide it once it is there
     requestAnimationFrame(() => { const pin = $('#pinHead'); if (!pin.classList.contains('hidden')) slideIn(pin); });
