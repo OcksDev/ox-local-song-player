@@ -117,6 +117,14 @@
   .ytsub b { color: var(--accent); font-weight: 600; }
   .ytsub { position: relative; }
   .ytsub::after { content: ''; position: absolute; inset: -10px -8px; } /* a bigger area to tap, without moving anything */
+  .plnamerow .alias { justify-self: end; background: none; border: 0; padding: 8px 0; font: inherit; font-size: 15px; font-weight: 600; color: var(--accent); white-space: nowrap; }
+  .alrow { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto; gap: 8px; align-items: center; margin: 0 10px 8px; }
+  .alin { box-sizing: border-box; width: 100%; min-width: 0; background: var(--panel-2); color: var(--text); border: 1px solid transparent; border-radius: 10px; padding: 10px 12px; font: inherit; font-size: 16px; }
+  .alin:focus { outline: none; border-color: var(--accent); }
+  .alarrow { color: var(--muted); font-size: 18px; }
+  .aldel { background: none; border: 0; color: var(--muted); font: inherit; font-size: 16px; padding: 8px 4px; }
+  .alactions { display: flex; gap: 8px; margin: 6px 10px 8px; }
+  .alactions .pill { flex: 1; }
   .plnamerow .more { padding: 8px 0; text-align: center; justify-self: end; width: 44px; }
   .idx { flex: none; text-align: right; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; padding-right: 2px; }
   li.plrow.current .idx { color: var(--accent); }
@@ -2529,6 +2537,46 @@
     if (plain) return plain;
     return groups.find((g) => !COMMON_TAG.test(g)) || groups[0]; // only bracketed parts: the one that does not look like a tag
   }
+  // ---------- artist aliases ----------
+  // "Pretence Gaming" -> "Pretence": every credit with the name on the left is counted as the name on the right. Kept on this device.
+  const ALIAS_KEY = 'oxlsp-artist-aliases';
+  let artistAliases = [];      // [{ from, to }] in the order they are shown
+  let aliasMap = new Map();    // artistKey(from) -> to
+  let aliasLoaded = false;
+  function loadAliases() {
+    aliasLoaded = true;
+    try {
+      const a = JSON.parse(localStorage.getItem(ALIAS_KEY) || '[]');
+      if (Array.isArray(a)) artistAliases = a.filter((x) => x && typeof x.from === 'string' && typeof x.to === 'string');
+    } catch { /* ignore */ }
+    aliasMap = new Map(artistAliases.map((x) => [artistKey(x.from), x.to]));
+  }
+  function aliasOf(n) {
+    if (!aliasLoaded) loadAliases();
+    if (!aliasMap.size) return n;
+    let cur = n;
+    for (let i = 0; i < 6; i++) { const to = aliasMap.get(artistKey(cur)); if (!to) break; cur = to; }
+    return cur;
+  }
+  // rows: [[from, to], ...]. Empty rows, rows that rename a name to itself and rows that would loop back are left out.
+  function saveAliases(rows) {
+    const list = [], map = new Map();
+    let loops = 0;
+    rows.forEach(([f, t]) => {
+      f = cleanArtist(f); t = cleanArtist(t);
+      const fk = artistKey(f);
+      if (!fk || !t || fk === artistKey(t)) return;
+      let cur = t, loop = false;
+      for (let i = 0; i < 8; i++) { if (artistKey(cur) === fk) { loop = true; break; } const nx = map.get(artistKey(cur)); if (!nx) break; cur = nx; }
+      if (loop) { loops++; return; }
+      if (map.has(fk)) list.splice(list.findIndex((x) => artistKey(x.from) === fk), 1);
+      map.set(fk, t); list.push({ from: f, to: t });
+    });
+    artistAliases = list; aliasMap = map; aliasLoaded = true;
+    try { localStorage.setItem(ALIAS_KEY, JSON.stringify(list)); } catch { /* ignore */ }
+    splitCache.clear(); titleCache.clear();
+    return loops;
+  }
   function splitArtists(raw) {
     const r = typeof raw === 'string' ? raw : '';
     let hit = splitCache.get(r);
@@ -2541,11 +2589,11 @@
     const restore = (x) => x.replace(/\u0001(\d+)\u0001/g, (m, i) => restore(keep[+i]));
     const seen = new Set(), out = [];
     t.split(SPLIT_MAIN).flatMap((x) => (x || '').split(SPLIT_X)).forEach((x) => {
-      const name = stripTags(restore(x || '').replace(/\s+/g, ' ').trim()).slice(0, 200);
+      const name = aliasOf(stripTags(restore(x || '').replace(/\s+/g, ' ').trim())).slice(0, 200);
       const k = name ? artistKey(name) : '';
       if (k && !seen.has(k)) { seen.add(k); out.push(name); }
     });
-    if (!out.length && t.trim()) out.push(r.trim().slice(0, 200));
+    if (!out.length && t.trim()) out.push(aliasOf(r.trim()).slice(0, 200));
     if (splitCache.size > 5000) splitCache.clear();
     splitCache.set(r, out);
     return out;
@@ -3321,11 +3369,11 @@
   }
 
   // the pinned row at the top of Songs and Artists: a back button on the left and the title in the middle
-  function pinTitleRow(backText, backLabel, backFn, titleText) {
+  function pinTitleRow(backText, backLabel, backFn, titleText, rightEl) {
     const row = mkEl('div', 'plnamerow');
     const h = mkEl('h2', '', titleText);
     const back = mkBtn('back', backText, backLabel, backFn);
-    row.append(back, h, document.createElement('span'));
+    row.append(back, h, rightEl || document.createElement('span'));
     return row;
   }
 
@@ -3343,6 +3391,50 @@
     });
   }
 
+  // the Aliases sheet: one line per alias, "name" -> "counts as"
+  function openAliasEditor(prefill) {
+    const panel = sheetStart('Artist aliases');
+    sheetNote(panel, 'Every song credited to the name on the left is counted as the artist on the right. Capitals and accents don\u2019t matter.');
+    const box = mkEl('div', 'alrows');
+    panel.appendChild(box);
+    const addRow = (from, to) => {
+      const row = mkEl('div', 'alrow');
+      const a = mkEl('input', 'alin'), b = mkEl('input', 'alin');
+      [[a, from, 'Name'], [b, to, 'Counts as']].forEach(([el, v, ph]) => {
+        el.type = 'text'; el.value = v || ''; el.placeholder = ph; el.maxLength = 200;
+        el.autocomplete = 'off'; el.autocapitalize = 'off'; el.spellcheck = false;
+        el.setAttribute('aria-label', ph === 'Name' ? 'Artist name' : 'Counted as');
+      });
+      const del = mkButton('aldel', '\u2715');
+      del.setAttribute('aria-label', 'Remove alias');
+      del.addEventListener('click', () => row.remove());
+      row.append(a, mkEl('span', 'alarrow', '\u2192'), b, del);
+      box.appendChild(row);
+      return row;
+    };
+    if (!aliasLoaded) loadAliases();
+    artistAliases.forEach((x) => addRow(x.from, x.to));
+    let focusEl = null;
+    if (prefill && !aliasMap.has(artistKey(prefill))) focusEl = addRow(prefill, '').querySelectorAll('input')[1];
+    else if (!box.children.length) addRow('', '');
+    const add = mkButton('pill', '+ Add alias');
+    add.addEventListener('click', () => addRow('', '').querySelector('input').focus());
+    const save = mkButton('pill primary', 'Save');
+    save.addEventListener('click', () => {
+      const rows = Array.from(box.children).map((r) => { const i = r.querySelectorAll('input'); return [i[0].value, i[1].value]; });
+      const loops = saveAliases(rows);
+      closeSheet();
+      render();
+      toast(loops ? 'Aliases saved (' + plural(loops, 'loop') + ' skipped)' : 'Aliases saved');
+    });
+    const acts = mkEl('div', 'alactions');
+    acts.append(add, save);
+    panel.appendChild(acts);
+    sheetCancel(panel, 'Cancel');
+    showSheet();
+    if (focusEl) setTimeout(() => focusEl.focus(), 300);
+  }
+
   function renderArtists() {
     const list = $('#list'), pin = $('#pinHead'), empty = $('#empty'), count = $('#count');
     const groups = artistGroups().sort((a, b) => (b.ids.length - a.ids.length) || nameCollator.compare(a.name, b.name)); // most songs first
@@ -3350,7 +3442,7 @@
     if (openArtist === null) {
       const shown = groups.filter((g) => matchesQuery(g.name));
       count.textContent = groups.length ? (filtering() ? shown.length + ' of ' : '') + plural(groups.length, 'artist') : '';
-      pin.appendChild(pinTitleRow('\u2039 Home', 'Back to Home', () => { tab = 'home'; render(); }, 'Artists'));
+      pin.appendChild(pinTitleRow('\u2039 Home', 'Back to Home', () => { tab = 'home'; render(); }, 'Artists', mkBtn('alias', 'Aliases', 'Artist aliases', () => openAliasEditor())));
       if (!groups.length) {
         empty.innerHTML = '<strong>No artists yet.</strong><br>Artists come from your songs\u2019 info. To set one yourself, tap <strong>\u22ef</strong> next to a song and choose <strong>Add artist</strong>.';
         empty.classList.remove('hidden');
@@ -3376,7 +3468,7 @@
     const ids = g.ids.slice().sort((a, b) => nameCollator.compare(songTitle(songById(a)), songTitle(songById(b))));
     const shownIds = ids.filter((id) => matchesQuery(songSearchText(songById(id))));
     count.textContent = (filtering() ? shownIds.length + ' of ' : '') + plural(ids.length, 'song');
-    pin.appendChild(pinTitleRow('\u2039 Artists', 'Back to artists', () => { openArtist = null; render(); }, g.name));
+    pin.appendChild(pinTitleRow('\u2039 Artists', 'Back to artists', () => { openArtist = null; render(); }, g.name, mkBtn('alias', 'Aliases', 'Artist aliases', () => openAliasEditor(g.name))));
     const acts = mkEl('div', 'sortrow');
     acts.append(
       mkBtn('pill primary', '\u25b6 Play all', 'Play all songs by ' + g.name, () => {
