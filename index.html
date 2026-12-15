@@ -1298,6 +1298,8 @@
   let recoveredFor = null;
   let recovering = false;
   let listCompact = false; // song lists start expanded; pinching in (or the button left of Sort) compacts them
+  const ALIAS_KEY = 'oxlsp-artist-aliases'; // only read once, to move aliases saved by an earlier version into the 'meta' store
+  let artistAliases = [], aliasMap = new Map(), aliasAt = 0; // artist aliases: [{ from, to }], artistKey(from) -> to, and when they last changed. Stored in the 'meta' store (id 'aliases') and synced like the playlist order
   let plListSort = 'az', plListSortAt = 0; // order of the playlist list: az | za | recent | songs. Stored in the 'meta' store (id 'plSort') and synced like the birthday
   const PL_SORTS = [['az', 'A to Z'], ['za', 'Z to A'], ['recent', 'Recently listened (at top)'], ['songs', 'Most songs (at top)']];
   const validPlSort = (v) => PL_SORTS.some((o) => o[0] === v);
@@ -1416,6 +1418,20 @@
     const psm = metas.find((m) => m.id === 'plSort');
     plListSort = psm && validPlSort(psm.v) ? psm.v : 'az';
     plListSortAt = psm && Number.isFinite(psm.mt) ? psm.mt : 0;
+    const alm = metas.find((m) => m.id === 'aliases');
+    let alList = alm && Array.isArray(alm.v) ? alm.v.filter(validAlias).map((x) => ({ from: x.from, to: x.to })) : [];
+    let alAt = alm && Number.isFinite(alm.mt) ? alm.mt : 0;
+    if (!alm) { // an earlier version kept them in localStorage
+      try {
+        const old = JSON.parse(localStorage.getItem(ALIAS_KEY) || '[]');
+        if (Array.isArray(old) && old.filter(validAlias).length) {
+          alList = old.filter(validAlias).map((x) => ({ from: x.from, to: x.to })); alAt = Date.now();
+          await dbRun('meta', 'readwrite', (st) => st.put({ id: 'aliases', v: alList, mt: alAt }));
+        }
+        localStorage.removeItem(ALIAS_KEY);
+      } catch { /* ignore */ }
+    }
+    setAliases(alList, alAt);
     try { applyTheme(false); setTimeout(greetTheme, 800); } catch { /* the theme code is not ready yet; it picks the birthday up when it starts */ }
     songsNow.forEach((s) => {
       const m = metaById.get(s.id);
@@ -2539,27 +2555,21 @@
   }
   // ---------- artist aliases ----------
   // "Pretence Gaming" -> "Pretence": every credit with the name on the left is counted as the name on the right. Kept on this device.
-  const ALIAS_KEY = 'oxlsp-artist-aliases';
-  let artistAliases = [];      // [{ from, to }] in the order they are shown
-  let aliasMap = new Map();    // artistKey(from) -> to
-  let aliasLoaded = false;
-  function loadAliases() {
-    aliasLoaded = true;
-    try {
-      const a = JSON.parse(localStorage.getItem(ALIAS_KEY) || '[]');
-      if (Array.isArray(a)) artistAliases = a.filter((x) => x && typeof x.from === 'string' && typeof x.to === 'string');
-    } catch { /* ignore */ }
-    aliasMap = new Map(artistAliases.map((x) => [artistKey(x.from), x.to]));
+  const validAlias = (x) => x && typeof x.from === 'string' && typeof x.to === 'string' && x.from && x.to;
+  function setAliases(list, at) {
+    artistAliases = list; aliasAt = at;
+    aliasMap = new Map(list.map((x) => [artistKey(x.from), x.to]));
+    splitCache.clear(); titleCache.clear();
   }
   function aliasOf(n) {
-    if (!aliasLoaded) loadAliases();
     if (!aliasMap.size) return n;
     let cur = n;
     for (let i = 0; i < 6; i++) { const to = aliasMap.get(artistKey(cur)); if (!to) break; cur = to; }
     return cur;
   }
   // rows: [[from, to], ...]. Empty rows, rows that rename a name to itself and rows that would loop back are left out.
-  function saveAliases(rows) {
+  // mt: when the change was made (sync passes the other device's time so both devices end up with the same stamp)
+  async function saveAliases(rows, mt) {
     const list = [], map = new Map();
     let loops = 0;
     rows.forEach(([f, t]) => {
@@ -2572,9 +2582,9 @@
       if (map.has(fk)) list.splice(list.findIndex((x) => artistKey(x.from) === fk), 1);
       map.set(fk, t); list.push({ from: f, to: t });
     });
-    artistAliases = list; aliasMap = map; aliasLoaded = true;
-    try { localStorage.setItem(ALIAS_KEY, JSON.stringify(list)); } catch { /* ignore */ }
-    splitCache.clear(); titleCache.clear();
+    const at = Number.isFinite(mt) ? mt : Date.now();
+    setAliases(list, at);
+    try { await dbRun('meta', 'readwrite', (st) => st.put({ id: 'aliases', v: list, mt: at })); } catch { /* ignore */ }
     return loops;
   }
   function splitArtists(raw) {
@@ -2921,13 +2931,24 @@
     if (reduceMotion()) return;
     const rank = (k) => (k === 'profile' ? -2 : k === 'home' ? -1 : k === 'artists' || k === 'songs' ? -0.8 : k.startsWith('artist:') ? -0.6 : k === 'pl:null' ? 1 : 2);
     const dir = rank(toKey) >= rank(fromKey) ? 1 : -1;
-    const el = document.querySelector('.scrollin');
-    if (el && el.animate) {
-      el.animate(
-        [{ opacity: 0, transform: 'translateX(' + dir * 36 + 'px)' }, { opacity: 1, transform: 'translateX(0)' }],
-        { duration: 380, easing: 'cubic-bezier(.2, .85, .25, 1)' }
-      );
+    const slideIn = (el) => {
+      if (el && el.animate) {
+        el.animate(
+          [{ opacity: 0, transform: 'translateX(' + dir * 36 + 'px)' }, { opacity: 1, transform: 'translateX(0)' }],
+          { duration: 380, easing: 'cubic-bezier(.2, .85, .25, 1)' }
+        );
+      }
+    };
+    slideIn(document.querySelector('.scrollin'));
+    // the top bar slides in with the page: the profile bar, the Home title or the search box, whichever the new page shows.
+    // Opening a playlist or an artist from its list keeps the same search box, so that one stays put.
+    const mode = (k) => (k === 'profile' ? 'profile' : k === 'home' ? 'home' : 'search');
+    const main = (k) => k === 'profile' || k === 'home' || k === 'artists' || k === 'songs' || k === 'pl:null';
+    if (mode(fromKey) !== mode(toKey) || (main(fromKey) && main(toKey))) {
+      slideIn(mode(toKey) === 'profile' ? $('#pfBar') : mode(toKey) === 'home' ? $('#homeTitle') : $('#search'));
     }
+    // the pinned back / title row is built a moment later in this same render, so slide it once it is there
+    requestAnimationFrame(() => { const pin = $('#pinHead'); if (!pin.classList.contains('hidden')) slideIn(pin); });
   }
 
   // Long lists are built in pieces: the rows you can see right away first, the rest a few at a time on the
@@ -3412,7 +3433,6 @@
       box.appendChild(row);
       return row;
     };
-    if (!aliasLoaded) loadAliases();
     artistAliases.forEach((x) => addRow(x.from, x.to));
     let focusEl = null;
     if (prefill && !aliasMap.has(artistKey(prefill))) focusEl = addRow(prefill, '').querySelectorAll('input')[1];
@@ -3420,9 +3440,9 @@
     const add = mkButton('pill', '+ Add alias');
     add.addEventListener('click', () => addRow('', '').querySelector('input').focus());
     const save = mkButton('pill primary', 'Save');
-    save.addEventListener('click', () => {
+    save.addEventListener('click', async () => {
       const rows = Array.from(box.children).map((r) => { const i = r.querySelectorAll('input'); return [i[0].value, i[1].value]; });
-      const loops = saveAliases(rows);
+      const loops = await saveAliases(rows);
       closeSheet();
       render();
       toast(loops ? 'Aliases saved (' + plural(loops, 'loop') + ' skipped)' : 'Aliases saved');
@@ -5861,7 +5881,7 @@
         app: 'OXLSP',
         version: 2,
         exported: new Date().toISOString(),
-        profile: (profileName || picBlob || birthday || plListSortAt) ? { plSort: plListSortAt ? plListSort : undefined, name: profileName || undefined, birthday: birthday || undefined, birthYear: birthYear || undefined, picType: picBlob ? picBlob.type : undefined, picSize: picBlob ? picBlob.size : undefined } : undefined,
+        profile: (profileName || picBlob || birthday || plListSortAt || artistAliases.length) ? { aliases: artistAliases.length ? artistAliases.map((x) => [x.from, x.to]) : undefined, plSort: plListSortAt ? plListSort : undefined, name: profileName || undefined, birthday: birthday || undefined, birthYear: birthYear || undefined, picType: picBlob ? picBlob.type : undefined, picSize: picBlob ? picBlob.size : undefined } : undefined,
         songs: good.map((s) => {
           const st = statOf(s.id);
           return {
@@ -6057,6 +6077,9 @@
       if (impName && !profileName) { await saveProfileName(impName); nameAdded = true; }
       const impBday = header.profile && typeof header.profile.birthday === 'string' && BDAY_RE.test(header.profile.birthday) ? header.profile.birthday : '';
       if (impBday && !birthday) await saveBirthday(impBday, undefined, header.profile.birthYear);
+      if (header.profile && Array.isArray(header.profile.aliases) && !artistAliases.length) { // aliases you already made here are kept
+        try { await saveAliases(header.profile.aliases.filter((x) => Array.isArray(x)).slice(0, 2000)); } catch { /* ignore */ }
+      }
       if (header.profile && validPlSort(header.profile.plSort) && !plListSortAt) await savePlListSort(header.profile.plSort); // an order you already chose here is kept
       // the profile picture sits right after the last playlist cover in the file; an existing picture is kept
       let picAdded = false;
@@ -6763,7 +6786,7 @@
       const mem = playlists.find((x) => x.id === p.id);
       if (mem) mem.uid = p.uid;
     }
-    const man = { songs: [], playlists: [], tombs: { songs: tombs.songs, pls: tombs.pls }, profile: { n: profileName || '', nt: profileNameAt || 0, pic: profilePic ? 1 : 0, pt: profilePicAt || 0, b: birthday || '', bt: birthdayAt || 0, by: birthYear || 0, ps: plListSortAt ? plListSort : '', pst: plListSortAt || 0 } };
+    const man = { songs: [], playlists: [], tombs: { songs: tombs.songs, pls: tombs.pls }, profile: { n: profileName || '', nt: profileNameAt || 0, pic: profilePic ? 1 : 0, pt: profilePicAt || 0, b: birthday || '', bt: birthdayAt || 0, by: birthYear || 0, ps: plListSortAt ? plListSort : '', pst: plListSortAt || 0, al: artistAliases.map((x) => [x.from, x.to]), alt: aliasAt || 0 } };
     { // the playlists played most recently on this device (by their hidden ids) so the other device can show them too
       const uidOfId = new Map(pls.map((p) => [p.id, p.uid]));
       man.recent = recentPls.filter((id) => uidOfId.get(id)).map((id) => [uidOfId.get(id), recentAt[id] || 0]);
@@ -7192,6 +7215,14 @@
         const rps = validPlSort(rp.ps) ? rp.ps : '', rpst = Number(rp.pst) || 0; // the playlist order follows the same newest-wins rule
         if (rps && rps !== plListSort && (role === 'mirror' ? true : rpst > plListSortAt)) {
           try { await savePlListSort(rps, rpst); } catch { /* ignore */ }
+        }
+        // artist aliases: the newest change wins, as for the playlist order (a device without alias support sends none and is left alone)
+        if (rp.alt !== undefined && Array.isArray(rp.al)) {
+          const ral = rp.al.filter((x) => Array.isArray(x) && typeof x[0] === 'string' && typeof x[1] === 'string' && x[0] && x[1]).slice(0, 2000), ralt = Number(rp.alt) || 0;
+          const same = JSON.stringify(ral) === JSON.stringify(artistAliases.map((x) => [x.from, x.to]));
+          if (!same && (role === 'mirror' ? true : ralt > aliasAt)) {
+            try { await saveAliases(ral, ralt); } catch { /* ignore */ }
+          }
         }
         const picNewer = role === 'mirror' ? rpt !== profilePicAt : rpt > profilePicAt;
         let wantPic = false;
