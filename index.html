@@ -11704,11 +11704,39 @@
       return url;
     } catch { return du; }
   }
+  // The lock screen asks for the artwork again when the big viewer opens, possibly long after this page was frozen or reloaded.
+  // A blob: URL only lives as long as the page, so that second request can fail (gray, then nothing). The cover is therefore also
+  // stored in Cache Storage and handed out under a real address that the service worker answers (see sw.js), whether or not the page is awake.
+  const ART_CACHE = 'oxlsp-art';
+  const artReady = new Map();   // data URL -> address the service worker serves it from
+  const artPending = new Set();
+  const artHash = (du) => { let h = du.length; for (let k = 0; k < du.length; k += 61) h = (Math.imul(h, 31) + du.charCodeAt(k)) | 0; return (h >>> 0).toString(36); };
+  function swArtUrl(du, plId) {
+    if (artReady.has(du)) return artReady.get(du);
+    if (!window.caches || !navigator.serviceWorker || !navigator.serviceWorker.controller) return null;
+    if (!artPending.has(du)) {
+      artPending.add(du);
+      const url = new URL('__art/' + plId + '-' + artHash(du) + '.jpg', location.href).href;
+      (async () => {
+        try {
+          const blob = await (await fetch(dataUrlToBlobUrl(du))).blob();
+          const c = await caches.open(ART_CACHE);
+          await c.put(url, new Response(blob, { headers: { 'Content-Type': blob.type || 'image/jpeg', 'Cache-Control': 'max-age=31536000' } }));
+          for (const k of await c.keys()) if (k.url.includes('__art/' + plId + '-') && k.url !== url) await c.delete(k); // older versions of this cover
+          artReady.set(du, url);
+          if (queuePlId === plId && covers.get(plId) === du) refreshSessionMeta(); // from now on the lock screen gets the lasting address
+        } catch { /* keep using the blob: URL */ } finally { artPending.delete(du); }
+      })();
+    }
+    return null;
+  }
   function sessionArtwork() {
     const sizes = ['96x96', '128x128', '192x192', '256x256', '384x384', '512x512'];
     if (queuePlId !== null && covers.has(queuePlId)) {
-      const src = dataUrlToBlobUrl(covers.get(queuePlId));
-      return sizes.map((z) => ({ src, sizes: z, type: 'image/jpeg' }));
+      const du = covers.get(queuePlId);
+      const src = swArtUrl(du, queuePlId) || dataUrlToBlobUrl(du);
+      const type = (du.slice(5, du.indexOf(';')) || 'image/jpeg');
+      return sizes.map((z) => ({ src, sizes: z, type }));
     }
     const src = new URL('icon-512.png', location.href).href;
     return sizes.map((z) => ({ src, sizes: z, type: 'image/png' }));

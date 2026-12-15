@@ -1,5 +1,6 @@
 // Bump this version string whenever you change any app file. The app's footer shows it too.
-const CACHE = 'OXLSP - v310';
+const CACHE = 'OXLSP - v311';
+const ART_CACHE = 'oxlsp-art'; // playlist covers for the lock screen, written by the page and kept across versions
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -20,7 +21,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== ART_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -29,6 +30,13 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  // lock-screen artwork: always answered from the art cache (never the network), with the app icon as a fallback so it is never blank
+  if (new URL(req.url).pathname.includes('/__art/')) {
+    e.respondWith(
+      caches.open(ART_CACHE).then((c) => c.match(req.url)).then((hit) => hit || caches.match('./icon-512.png'))
+    );
+    return;
+  }
   e.respondWith(
     fetch(req, { cache: 'no-cache' })
       .then((res) => {
