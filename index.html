@@ -2550,10 +2550,59 @@
     splitCache.set(r, out);
     return out;
   }
+  // ---------- artists credited inside a song's title ----------
+  // "Song (Pretence Remix)", "Song [CoolMusic22 Flip]", "Song (Feat. Bananaman)" and "Song - Pretence Remix" credit more artists on the song.
+  // They get the song too, next to the artist(s) in the artist field. Plain descriptions like "Radio Edit" or "Acoustic Version" are not artists.
+  const TITLE_KIND = '(?:remix|rmx|flip|edit|bootleg|rework|refix|remake|cover|mashup|re-?edit|re-?work|rerub)';
+  const TITLE_KIND_RE = new RegExp('\\b' + TITLE_KIND + '\\b', 'i');
+  const TITLE_KIND_BY_RE = new RegExp('\\b' + TITLE_KIND + '\\s+by\\s+(.+)$', 'i');
+  const TITLE_FEAT_RE = /^(?:feat\.?|ft\.?|featuring)\s+(.+)$/i;
+  const TITLE_GENERIC = new Set(('original radio extended club vip instrumental acoustic live remastered remaster album single short long full official video audio ' +
+    'lyric lyrics deluxe bonus explicit clean edited uncut uncensored alternate alternative alt demo studio session unplugged stripped piano guitar orchestral ' +
+    'strings vocal karaoke lofi lo-fi slowed reverb sped up nightcore bass boosted 8d dance spanish latin tropical chill house trap dnb dubstep techno trance ' +
+    'edm festival party us uk new old classic official mono stereo version mix dub extended').split(' '));
+  const isGenericWord = (w) => { const x = w.toLowerCase().replace(/^[^\w]+|[^\w]+$/g, ''); return !x || TITLE_GENERIC.has(x) || /^\d+s?$/.test(x); };
+  function phraseCredits(p) {
+    p = p.replace(/\s+/g, ' ').trim();
+    let m = p.match(TITLE_FEAT_RE);
+    if (m) return splitArtists(m[1]);
+    m = p.match(TITLE_KIND_BY_RE);
+    if (m) return splitArtists(m[1]);
+    m = TITLE_KIND_RE.exec(p);
+    if (!m) return [];
+    const words = p.slice(0, m.index).trim().replace(/['\u2019]s$/i, '').split(' ').filter(Boolean);
+    while (words.length && isGenericWord(words[words.length - 1])) words.pop();
+    while (words.length && isGenericWord(words[0])) words.shift();
+    return words.length ? splitArtists(words.join(' ')) : [];
+  }
+  const titleCache = new Map();
+  function titleCredits(title) {
+    const t = typeof title === 'string' ? title : '';
+    let hit = titleCache.get(t);
+    if (hit) return hit;
+    const phrases = [];
+    const rest = t.replace(/[(\[]([^()\[\]]*)[)\]]/g, (m, inner) => { phrases.push(inner); return ' '; }); // (…) and […] parts
+    const parts = rest.split(/\s+[-\u2013\u2014]\s+/);
+    parts.slice(1).forEach((x) => phrases.push(x)); // "Song - Pretence Remix"
+    const f = parts[0].match(/\s(?:feat\.?|ft\.?|featuring)\s+(.+)$/i); // "Song feat. X" without brackets
+    if (f) phrases.push('feat. ' + f[1]);
+    const seen = new Set(), out = [];
+    phrases.forEach((p) => phraseCredits(p).forEach((n) => { const k = artistKey(n); if (k && !seen.has(k)) { seen.add(k); out.push(n); } }));
+    if (titleCache.size > 5000) titleCache.clear();
+    titleCache.set(t, out);
+    return out;
+  }
+  // everyone credited on a song: the artist field first, then the names found in the title
+  function creditNames(title, artist) {
+    const out = [], seen = new Set();
+    splitArtists(artist).concat(titleCredits(title)).forEach((n) => { const k = artistKey(n); if (k && !seen.has(k)) { seen.add(k); out.push(n); } });
+    return out;
+  }
+  const songCredits = (s) => creditNames(songTitle(s), songArtist(s));
   function artistGroups() {
     const g = new Map();
     songs.forEach((s) => {
-      const names = splitArtists(songArtist(s));
+      const names = songCredits(s);
       if (!names.length) return;
       const plays = statOf(s.id).plays || 0, tm = timeOf(s.id);
       for (const a of names) { // a song with several artists counts for each of them
@@ -2587,7 +2636,7 @@
       [fmtLong(timeOf(id)), 'listened'],
       [st.dur ? fmtTime(st.dur) : '—', 'length']
     ]);
-    splitArtists(songArtist(s)).forEach((a) => statRow(panel, 'Artist', a, () => openArtistStats(a, () => openSongStats(id, back))));
+    songCredits(s).forEach((a) => statRow(panel, 'Artist', a, () => openArtistStats(a, () => openSongStats(id, back))));
     statSec(panel, 'Listening');
     statRow(panel, 'Last heard', when(st.lastPlayed));
     statRow(panel, 'First heard', when(st.firstPlayed));
@@ -3310,7 +3359,7 @@
         empty.classList.remove('hidden');
       }
       const cs = curId !== null ? songById(curId) : null;
-      const curKeys = cs ? splitArtists(songArtist(cs)).map(artistKey) : [];
+      const curKeys = cs ? songCredits(cs).map(artistKey) : [];
       for (const g of shown) {
         const open = () => { openArtist = g.key; render(); };
         const row = mkRow({ title: g.name, meta: plural(g.ids.length, 'song'), current: curKeys.includes(g.key), onPick: open });
@@ -4899,7 +4948,7 @@
     // artists ranked by their songs' listens in the last 12 months
     const am = new Map();
     heard.forEach((r) => {
-      splitArtists(r.artist).forEach((a) => {
+      creditNames(r.title, r.artist).forEach((a) => {
         const k = artistKey(a);
         if (!k) return;
         let e = am.get(k);
@@ -11936,7 +11985,7 @@
   // full screen player: tap the artist to open their page (a picker when the song has several)
   $('#fArtist').addEventListener('click', () => {
     const cs = curId !== null ? songById(curId) : null;
-    const names = cs ? splitArtists(songArtist(cs)) : [];
+    const names = cs ? songCredits(cs) : [];
     if (!names.length) return;
     haptic('light');
     if (names.length === 1) { openArtistPage(artistKey(names[0])); return; }
