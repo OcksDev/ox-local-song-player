@@ -1781,8 +1781,8 @@
     { key: 'leastPlayedYear', label: 'Least listens first (year)', sub: 'Only the last 12 months count' },
     { key: 'recent', label: 'Recently listened to', sub: 'Last heard at the top' },
     { key: 'obscure', label: 'Obscure', sub: 'Not heard in the longest time at the top' },
-    { key: 'stinkers', label: 'Potential Stinkers', sub: 'Most skipped songs at the top' },
-    { key: 'stinkersYear', label: 'Potential Stinkers (year)', sub: 'Most skipped in the last 12 months at the top' },
+    { key: 'stinkers', label: 'Potential Stinkers', sub: 'Songs skipped most often compared to listens at the top' },
+    { key: 'stinkersYear', label: 'Potential Stinkers (year)', sub: 'Same, only counting the last 12 months' },
     { key: 'libNew', label: 'Newest in library first', sec: 'Other' },
     { key: 'longest', label: 'Longest first' },
     { key: 'shortest', label: 'Shortest first' },
@@ -1807,6 +1807,9 @@
     return (h ^ (h >>> 16)) >>> 0;
   }
 
+  // Potential Stinkers score: the share of a song's plays that ended in a skip, with one extra listen counted so a single
+  // skip doesn't outrank a long history. 28 listens + 2 skips scores far lower than 0 listens + 1 skip. Never skipped = 0.
+  const stink = (skips, plays) => { skips = skips || 0; return skips ? skips / (skips + (plays || 0) + 1) : 0; };
   // listens and skips of a song in the last 12 months (same figures Wrapped uses); looked up once per sort
   function yearStatFn() {
     const W = Date.now() - 365 * 86400000, memo = new Map();
@@ -1838,10 +1841,10 @@
       obscure: (a, b) => (st(a).lastPlayed || 0) - (st(b).lastPlayed || 0),
       mostPlayedYear: (a, b) => yr(b).plays - yr(a).plays || (st(b).lastPlayed || 0) - (st(a).lastPlayed || 0),
       leastPlayedYear: (a, b) => yr(a).plays - yr(b).plays || (st(a).lastPlayed || 0) - (st(b).lastPlayed || 0),
-      // most skips in the last 12 months first; among skipped songs, the ones listened to least that year come first
-      stinkersYear: (a, b) => yr(b).skips - yr(a).skips || (yr(a).skips > 0 ? yr(a).plays - yr(b).plays : 0),
-      // most skips first; among skipped songs, the ones you listen to least come first
-      stinkers: (a, b) => (st(b).skips || 0) - (st(a).skips || 0) || ((st(a).skips || 0) > 0 ? (st(a).plays || 0) - (st(b).plays || 0) : 0),
+      // the same, counting only the last 12 months
+      stinkersYear: (a, b) => stink(yr(b).skips, yr(b).plays) - stink(yr(a).skips, yr(a).plays) || yr(b).skips - yr(a).skips || yr(a).plays - yr(b).plays,
+      // how often a song gets skipped compared to how often it gets listened to; ties: more skips, then fewer listens
+      stinkers: (a, b) => stink(st(b).skips, st(b).plays) - stink(st(a).skips, st(a).plays) || (st(b).skips || 0) - (st(a).skips || 0) || (st(a).plays || 0) - (st(b).plays || 0),
       libNew: (a, b) => ((songById(b).added || 0) - (songById(a).added || 0)),
       // songs whose length isn't known yet (never played) go to the bottom
       longest: (a, b) => (st(b).dur || -1) - (st(a).dur || -1),
