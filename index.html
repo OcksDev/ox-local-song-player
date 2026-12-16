@@ -2960,10 +2960,12 @@
     };
     slideIn(document.querySelector('.scrollin'));
     // the top bar slides in with the page: the profile bar, the Home title or the search box, whichever the new page shows.
-    // Opening a playlist or an artist from its list keeps the same search box, so that one stays put.
+    // Opening an artist from the artist list keeps the same search box, so that one stays put.
     const mode = (k) => (k === 'profile' ? 'profile' : k === 'home' ? 'home' : 'search');
     const main = (k) => k === 'profile' || k === 'home' || k === 'artists' || k === 'songs' || k === 'pl:null';
-    if (mode(fromKey) !== mode(toKey) || (main(fromKey) && main(toKey))) {
+    // the playlist list and a single playlist share the search box but it does something different in each, so that switch slides too
+    const plSwitch = fromKey !== toKey && fromKey.startsWith('pl:') && toKey.startsWith('pl:') && (fromKey === 'pl:null' || toKey === 'pl:null');
+    if (mode(fromKey) !== mode(toKey) || (main(fromKey) && main(toKey)) || plSwitch) {
       slideIn(mode(toKey) === 'profile' ? $('#pfBar') : mode(toKey) === 'home' ? $('#homeTitle') : $('#search'), true);
     }
     // the pinned back / title row is built a moment later in this same render, so slide it once it is there
