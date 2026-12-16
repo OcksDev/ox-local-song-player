@@ -657,18 +657,6 @@
      compact (pinch in, or the button beside New playlist) brings back the dense rows with the mark next to the name */
   li.plitem .art { position: relative; width: 72px; height: 72px; border-radius: 29%; }
   li.plitem .art > svg { width: 30px; height: 30px; }
-  /* playlist overview: two cards per row, scrolling down */
-  #list.plgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 4px 14px 16px; align-items: start; }
-  #list.plgrid li.plitem { position: relative; flex-direction: column; align-items: stretch; margin: 0; padding: 8px; border-radius: 18px; min-width: 0; }
-  #list.plgrid li.plitem .art { width: 100%; height: auto; aspect-ratio: 1; margin: 0; border-radius: 14px; }
-  #list.plgrid li.plitem .art > svg { width: 34%; height: 34%; }
-  #list.plgrid li.plitem .pick { width: 100%; box-sizing: border-box; padding: 8px 4px 2px; }
-  #list.plgrid li.plitem .title { font-size: 15px; }
-  #list.plgrid li.plitem .meta { font-size: 12px; }
-  #list.plgrid li.plitem .title .ytbadge { max-width: 0; margin-right: 0; opacity: 0; transform: scale(0); overflow: hidden; }
-  #list.plgrid li.plitem .art .ytbadge.corner { opacity: 1; transform: none; }
-  #list.plgrid li.plitem .act.more { position: absolute; top: 14px; right: 14px; width: 32px; height: 32px; padding: 0; display: grid; place-items: center; border-radius: 50%; background: rgba(0, 0, 0, 0.55); color: #fff; }
-  #list.plgrid li.plitem.current { background: rgba(var(--accent-rgb), 0.14); }
   li.plitem { margin-bottom: 10px; }
   li.plitem .pick { padding-top: 10px; padding-bottom: 10px; }
   li.plitem .title { font-size: 20px; }
@@ -3032,7 +3020,6 @@
     const empty = $('#empty');
     const count = $('#count');
     list.innerHTML = '';
-    list.classList.remove('plgrid');
     head.innerHTML = '';
     head.classList.add('hidden');
     pin.innerHTML = '';
@@ -3122,8 +3109,7 @@
       const shownPl = sortPlaylistList(playlists.filter((p) => matchesQuery(p.name)));
       count.textContent = playlists.length ? countText(shownPl.length, playlists.length, 'playlist') : '';
       const bar = mkEl('div', 'plbar');
-      bar.append(mkBtn('newpl', '+ New playlist', null, openNewPlaylistMenu), mkPlSortBtn()); // above the count
-      list.classList.add('plgrid'); // two playlists per row
+      bar.append(mkCompactBtn(), mkBtn('newpl', '+ New playlist', null, openNewPlaylistMenu), mkPlSortBtn()); // above the count
       head.appendChild(bar);
       head.classList.remove('hidden');
       if (!playlists.length) {
