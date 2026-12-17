@@ -3485,14 +3485,6 @@
     try { songs.forEach((x) => set.add(norm(songTitle(x)) + '|' + artistKey(songArtist(x)))); } catch { /* ignore */ }
     return set;
   }
-  // live check against the current library (cached per songs array, so it follows every add / delete)
-  let discHaveSongs = null, discHaveIdx = null, discHaveKeys = null;
-  function discHave(t) {
-    if (discHaveSongs !== songs) { discHaveSongs = songs; discHaveIdx = buildTitleIndex(songs); discHaveKeys = discLib(); }
-    if (discHaveKeys.has(norm(t.title) + '|' + artistKey(t.artist))) return true;
-    try { return !!sameSongIn(discHaveIdx, [], t.title, t.artist); } catch { return false; }
-  }
-  const discJunk = /karaoke|tribute|made famous|originally performed|in the style of|8d audio|sped up|slowed|nightcore|lullaby|piano version|instrumental version|cover version|backing track/i;
   // 16-bit WAV of a decoded preview with the gain applied (a WAV plays everywhere, also with the screen locked)
   function discWav(ab, gain) {
     const ch = Math.min(2, ab.numberOfChannels), n = ab.length, rate = ab.sampleRate, bytes = n * ch * 2;
@@ -3674,28 +3666,20 @@
   }
   function discFresh(R, t) {
     const k = norm(t.title) + '|' + artistKey(t.artist);
-    if (!t.preview || R.seen.has(k) || R.seenId.has(t.id) || !discAllowed(t) || discHave(t) || discJunk.test(t.title + ' ' + (t.album || '') + ' ' + t.artist)) return false;
+    if (!t.preview || R.seen.has(k) || R.seenId.has(t.id) || !discAllowed(t)) return false;
     R.seen.add(k); R.seenId.add(t.id);
     return true;
   }
   async function discRecInit(randomize) {
     const lib = discLib(), w = new Map();
-    const nowMs = Date.now();
     for (const x of songs) {
-      const st = statOf(x.id);
-      let rec = 0; // recent listens count more (half-life about 4 months)
-      for (const ts of (st.hist || [])) rec += Math.pow(0.5, Math.max(0, nowMs - ts) / (120 * 864e5));
-      const skipRate = (st.skips || 0) / Math.max(1, (st.plays || 0) + (st.skips || 0));
-      const val = 0.3 + (st.plays || 0) * 0.5 + rec + (st.time || 0) / 400 - 1.5 * skipRate * Math.min(4, st.skips || 0);
-      const names = (() => { try { return songCredits(x); } catch { return [songArtist(x)]; } })().filter(Boolean);
-      names.forEach((a, ix) => {
-        const k = artistKey(a);
-        if (!k) return;
-        const e = w.get(k) || { key: k, name: a, w: 0, n: 0 };
-        e.w += ix === 0 ? val : val * 0.5;
-        e.n++;
-        w.set(k, e);
-      });
+      const a = songArtist(x);
+      if (!a) continue;
+      const st = statOf(x.id), k = artistKey(a);
+      const e = w.get(k) || { key: k, name: a, w: 0, n: 0 };
+      e.w += (st.plays || 0) + (st.time || 0) / 400 - 0.7 * (st.skips || 0);
+      e.n++;
+      w.set(k, e);
     }
     let order = [...w.values()].filter((e) => e.w > 0).sort((a, b) => b.w - a.w);
     if (!order.length) order = [...w.values()].sort((a, b) => b.n - a.n); // nothing played yet: the artists you have most songs of
@@ -3703,7 +3687,7 @@
       const head = order.slice(0, 18).map((e) => ({ e, r: Math.pow(Math.random(), 1 / Math.max(e.w, 0.3)) })).sort((a, b) => b.r - a.r).map((x) => x.e);
       order = head.concat(order.slice(18));
     }
-    const R = { seen: new Set(lib), libN: songs.length, seenId: new Set(), sources: [], queue: [], shown: [], order, aPos: 0, genreUsed: new Set(), done: false, fails: 0 };
+    const R = { seen: new Set(lib), seenId: new Set(), sources: [], queue: [], shown: [], order, aPos: 0, genreUsed: new Set(), done: false, fails: 0 };
     if (!order.length) { R.done = true; return R; }
     await discRecExpand(R, 6, 2);
     return R;
@@ -3742,13 +3726,8 @@
     });
     const items = [];
     for (let i = 0; batches.some((b) => i < b.length); i++) batches.forEach((b) => { if (i < b.length) items.push(b[i]); });
-    const cnt = new Map();
-    R.shown.concat(R.queue).forEach((t) => { const k = artistKey(t.artist); cnt.set(k, (cnt.get(k) || 0) + 1); });
-    const jit = new Map(items.map((t) => [t, Math.random() * 0.8]));
-    items.sort((x, y) => (discScore(y) + jit.get(y)) - (discScore(x) + jit.get(x)));
-    const kept = []; // at most 2 per artist per batch, and 6 in all, keeps the mix varied
-    for (const t of items) { const k = artistKey(t.artist), c = cnt.get(k) || 0; if (c >= 6) continue; cnt.set(k, c + 1); kept.push(t); }
-    R.queue.push(...kept);
+    items.sort((x, y) => discScore(y) - discScore(x));
+    R.queue.push(...items);
   }
   // moves up to n songs from the queue to the list (finding more first when needed); returns the ones added
   async function discRecLoad(R, n) {
@@ -3789,7 +3768,6 @@
     R.busy = false;
     if (discRec !== R || !discRecUl) return;
     const lib = discLib();
-    add = add.filter((t) => !discHave(t));
     add.forEach((t) => discRecUl.appendChild(mkDiscRow(t, lib, R.shown, true)));
     discPaintPlay();
     if (discRecSent) {
@@ -3803,12 +3781,12 @@
     if (!R) return;
     for (let i = R.shown.length - 1; i >= 0; i--) {
       const t = R.shown[i];
-      if (discAllowed(t) && !discHave(t)) continue;
+      if (discAllowed(t)) continue;
       R.shown.splice(i, 1);
       const li = document.querySelector('li.discrow[data-pid="' + t.id + '"]');
       if (li) li.remove();
     }
-    R.queue = R.queue.filter((t) => discAllowed(t) && !discHave(t)).sort((x, y) => discScore(y) - discScore(x));
+    R.queue = R.queue.filter(discAllowed).sort((x, y) => discScore(y) - discScore(x));
   }
   // "more like this": the same genre from the same era, one song per artist, from other artists, placed right below the song
   async function discRecMoreLike(t) {
@@ -3908,7 +3886,6 @@
     const list = (arr, heading) => {
       if (heading) box.appendChild(mkEl('div', 'discsub', heading));
       const ul = mkEl('ul', 'disclist'), lib = discLib();
-      arr = arr.filter((t) => !discHave(t));
       arr.forEach((t) => ul.appendChild(mkDiscRow(t, lib, arr)));
       box.appendChild(ul);
       discPaintPlay();
@@ -3916,15 +3893,14 @@
     if (q.length >= 2) {
       if (discFail) note('Could not reach the music search. Check your connection and try again.');
       else if (discBusy && !discResults) note('Searching\u2026');
-      else if (discResults && !discResults.filter((t) => !discHave(t)).length) note('No songs found for \u201c' + q + '\u201d.');
-      else if (discResults) list(discResults, plural(discResults.filter((t) => !discHave(t)).length, 'result') + ' \u00b7 tap a song for a 30 second preview');
+      else if (discResults && !discResults.length) note('No songs found for \u201c' + q + '\u201d.');
+      else if (discResults) list(discResults, plural(discResults.length, 'result') + ' \u00b7 tap a song for a 30 second preview');
       return;
     }
     if (discGenre === '__rec') {
       pin.classList.remove('hidden');
       pin.appendChild(pinTitleRow('\u2039 Discovery', 'Back to Discovery', discBack, 'Recommended', mkBtn('alias', 'Refresh', 'Refresh recommendations', () => { $('main').scrollTop = 0; discOpenRec(true); })));
       const R = discRec;
-      if (R && R.libN !== songs.length) { R.libN = songs.length; discRecPrune(); if (discRecExhausted(R) || R.shown.length < 12) R.done = false; }
       if (discFail && !R) note('Could not reach the music search. Check your connection and try again.');
       else if (!R) note('Finding songs you might like\u2026');
       else if (!R.shown.length) note('Nothing to recommend yet. Add and play some songs, then check back.');
@@ -3950,7 +3926,7 @@
       const shown = discShown.get(g[0]);
       if (discFail && !discCache.has(g[0])) note('Could not reach the music search. Check your connection and try again.');
       else if (!shown) note(isRec ? 'Finding songs you might like\u2026' : 'Loading\u2026');
-      else if (!shown.filter((t) => !discHave(t)).length) note(isRec ? 'Nothing to recommend yet. Add and play some songs, then check back.' : 'No songs found for this genre.');
+      else if (!shown.length) note(isRec ? 'Nothing to recommend yet. Add and play some songs, then check back.' : 'No songs found for this genre.');
       else list(shown, isRec ? 'Picked from what you listen to \u00b7 tap a song for a 30 second preview' : 'Tap a song for a 30 second preview');
       return;
     }
