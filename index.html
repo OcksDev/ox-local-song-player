@@ -996,7 +996,7 @@
   /* Discovery: search songs online (30 second previews) and browse by genre */
   .discoverypage { padding: 8px 2px 140px; }
   .discgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding-top: 4px; }
-  .discchips { display: flex; gap: 8px; overflow-x: auto; padding: 4px 6px 10px; scrollbar-width: none; }
+  .discchips { touch-action: pan-x; overscroll-behavior-x: contain; display: flex; gap: 8px; overflow-x: auto; padding: 4px 6px 10px; scrollbar-width: none; }
   .discchips::-webkit-scrollbar { display: none; }
   .discchip { flex: none; border: 1px solid var(--line, rgba(128,128,128,.35)); background: transparent; color: inherit; border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; }
   .discchip.on { background: var(--accent, #7c5cff); border-color: transparent; color: #fff; }
@@ -3489,7 +3489,40 @@
     const j = await fetchJson(url, 12000);
     if (!j || !Array.isArray(j.results)) return null;
     const seen = new Set();
-    return j.results.filter((r) => r && r.trackName && r.trackId && !seen.has(r.trackId) && seen.add(r.trackId)).map(discMap);
+    const out = j.results.filter((r) => r && r.trackName && r.trackId && !seen.has(r.trackId) && seen.add(r.trackId)).map(discMap);
+    discLearnGenres(out);
+    return out;
+  }
+  // which broad genre each of YOUR artists sits in (learned from search results, kept on this device), so genres can be ordered by what you listen to
+  let discArtGen = {};
+  try { discArtGen = JSON.parse(localStorage.getItem('oxlsp-disc-artgen')) || {}; } catch { /* ignore */ }
+  function discLearnGenres(list) {
+    let own = null, add = false;
+    try { own = new Set(songs.map((x) => artistKey(songArtist(x)))); } catch { return; }
+    for (const t of list) {
+      const k = artistKey(t.artist);
+      if (!t.genre || !k || !own.has(k)) continue;
+      const m = discArtGen[k] || (discArtGen[k] = {});
+      if (!m[t.genre]) { m[t.genre] = 1; add = true; }
+    }
+    if (add) { try { localStorage.setItem('oxlsp-disc-artgen', JSON.stringify(discArtGen)); } catch { /* ignore */ } }
+  }
+  const DISC_PARENT = { Electronic: 'Dubstep|Brostep|Riddim|Drum & Bass|House|Deep House|Techno|Trance|Psytrance|Hardstyle|Future Bass|Synthwave|Lo-fi|Ambient|Chillout|Breakbeat|UK Garage|Vaporwave|Eurodance',
+    Metal: 'Groove Metal|Thrash Metal|Death Metal|Black Metal|Metalcore|Deathcore|Nu Metal|Power Metal|Progressive Metal|Doom Metal', Rock: 'Punk|Pop Punk|Emo|Post-Hardcore|Hardcore|Indie Rock|Shoegaze|Grunge|Classic Rock|Hard Rock',
+    'Hip-Hop/Rap': 'Trap|Phonk|Drill|Grime|Boom Bap', 'R&B/Soul': 'Funk|Disco|Neo Soul|Gospel|Afrobeats', Pop: 'Hyperpop|J-Pop|City Pop', Latin: 'Reggaeton', Jazz: 'Bossa Nova', Country: 'Bluegrass|Folk', Soundtrack: 'Anime|Video Game Music', Reggae: 'Ska|Dancehall' };
+  // how much you listen to each genre: plays of the songs of artists seen in it (niche genres borrow part of their broad genre's share)
+  function discGenreRank() {
+    const broad = {};
+    try {
+      const per = new Map();
+      for (const x of songs) { const k = artistKey(songArtist(x)); per.set(k, (per.get(k) || 0) + 1 + (statOf(x.id).plays || 0)); }
+      for (const [k, w] of per) { const m = discArtGen[k]; if (!m) continue; const gs = Object.keys(m); gs.forEach((g) => { broad[g] = (broad[g] || 0) + w / gs.length; }); }
+    } catch { /* ignore */ }
+    const parent = {};
+    for (const [p, v] of Object.entries(DISC_PARENT)) v.split('|').forEach((n) => { parent[n.trim()] = p; });
+    const sc = {};
+    DISC_GENRES.forEach((g) => { sc[g[0]] = (broad[g[1]] || 0) + (g[3] ? 0 : 0) + (g[3] ? 0.5 * (broad[parent[g[0]]] || 0) : 0) + 2 * (discPrefs.lg[g[1]] || 0); });
+    return sc;
   }
   function discLib() { // which online songs you already have
     const set = new Set();
@@ -3810,12 +3843,20 @@
     if (!R || (!R.sources.length && R.fails)) { discFail = true; discRec = null; discRecSig = ''; } else discRec = R;
     if (tab === 'discovery' && discGenre === '__rec') renderDiscovery();
   }
+  let discGenSeeded = false;
   function discGenreBar() {
     const bar = mkEl('div', 'discchips');
     const set = (list) => { discRecGen = list; try { localStorage.setItem('oxlsp-disc-recgen', JSON.stringify(list)); } catch { /* ignore */ } discOpenRec(true); };
     const chip = (label, on, fn) => { const b = mkButton('discchip' + (on ? ' on' : ''), label); b.addEventListener('click', fn); bar.appendChild(b); };
     chip('For you', !discRecGen.length, () => { if (discRecGen.length) set([]); });
-    const order = DISC_GENRES.map((g) => g[0]).sort((a, b) => (discRecGen.includes(b) ? 1 : 0) - (discRecGen.includes(a) ? 1 : 0));
+    const rk = discGenreRank();
+    const order = DISC_GENRES.map((g, i) => [g[0], i]).sort((a, b) => ((discRecGen.includes(b[0]) ? 1e9 : 0) + rk[b[0]]) - ((discRecGen.includes(a[0]) ? 1e9 : 0) + rk[a[0]]) || a[1] - b[1]).map((x) => x[0]);
+    bar.addEventListener('wheel', (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { bar.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
+    if (Object.keys(discArtGen).length < 3 && !discGenSeeded) { // first time: look up the genres of your top artists once
+      discGenSeeded = true;
+      const top = {}; songs.forEach((x) => { const a = songArtist(x); if (a) top[a] = (top[a] || 0) + 1 + (statOf(x.id).plays || 0); });
+      Promise.all(Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 8).map((e) => discFetch(e[0], 'artist', 25))).then(() => { if (tab === 'discovery' && discGenre === '__rec') renderDiscovery(); });
+    }
     order.forEach((n) => chip(n, discRecGen.includes(n), () => set(discRecGen.includes(n) ? discRecGen.filter((x) => x !== n) : discRecGen.concat(n))));
     return bar;
   }
@@ -12617,7 +12658,7 @@
     const main = $('main');
     let sx = 0, sy = 0, st = 0, tracking = false;
     main.addEventListener('touchstart', (e) => {
-      tracking = e.touches.length === 1 && !e.target.closest('input, textarea, .handle');
+      tracking = e.touches.length === 1 && !e.target.closest('input, textarea, .handle, .discchips');
       if (!tracking) return;
       sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = e.timeStamp;
     }, { passive: true });
