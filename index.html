@@ -100,7 +100,7 @@
   .search:focus { background-color: var(--panel-2); }
   .search::placeholder { color: var(--muted); }
   .hright { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
-  body.onprofile .search, body.onhome .search, body.ondiscovery .search { display: none; }
+  body.onprofile .search, body.onhome .search { display: none; }
   .menu-btn { background: var(--panel-2); color: var(--text); border: 0; border-radius: 999px; width: 40px; height: 40px; display: grid; place-items: center; }
   .menu-btn svg { width: 22px; height: 22px; fill: currentColor; }
   .art { width: 44px; height: 44px; border-radius: 8px; background: var(--panel-2); flex: none; margin-left: 6px; overflow: hidden; display: grid; place-items: center; }
@@ -769,7 +769,7 @@
   #list.reordering > li:not(.dragging), #fList.reordering > li:not(.dragging) { transition: transform .15s ease !important; }
   /* Home page: a title in the header and three big buttons (your last played playlist, Songs, Artists) */
   .hometitle { display: none; flex: 1; min-width: 0; height: 42px; align-items: center; padding-left: 4px; font-size: 28px; font-weight: 800; letter-spacing: -.02em; } /* as tall as the search bar, so the header never changes height */
-  body.onhome .hometitle, body.ondiscovery .hometitle { display: flex; }
+  body.onhome .hometitle { display: flex; }
   .homepage { display: flex; flex-direction: column; gap: 12px; padding: 8px 2px 140px; } /* the empty space at the bottom keeps the lowest items clear of the player bar */
   .hcard { display: flex; align-items: stretch; min-height: 112px; background: var(--panel); border-radius: 22px; overflow: hidden; }
   .hcard .hmain { flex: 1; min-width: 0; display: flex; align-items: center; gap: 16px; padding: 18px; background: none; border: 0; color: inherit; font: inherit; text-align: left; }
@@ -993,6 +993,23 @@
   .randrow { display: flex; justify-content: center; align-items: center; gap: 14px; margin: 0 auto 6px; }
   .randrow .randbtn { margin: 0; }
   body.onhome .storage, body.ondiscovery .storage { display: none; }
+  /* Discovery: search songs online (30 second previews) and browse by genre */
+  .discoverypage { padding: 8px 2px 140px; }
+  .discgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding-top: 4px; }
+  .discsub { margin: 6px 6px 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .discgenre { min-height: 84px; border: 0; border-radius: 18px; padding: 12px 14px; color: #fff; font: inherit; font-size: 18px; font-weight: 800;
+    letter-spacing: -.01em; text-align: left; display: flex; align-items: flex-end; }
+  .discgenre:active { transform: scale(.97); }
+  .discnote { text-align: center; color: var(--muted); font-size: 14px; padding: 36px 20px; line-height: 1.5; }
+  .disclist { list-style: none; margin: 0; padding: 0; }
+  li.discrow .art { width: 52px; height: 52px; border-radius: 8px; margin-left: 4px; }
+  li.discrow .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  li.discrow .inlib { color: var(--accent); font-weight: 600; }
+  li.discrow .act { display: grid; place-items: center; padding: 8px 10px; color: var(--muted); }
+  li.discrow .act svg { width: 24px; height: 24px; fill: currentColor; }
+  li.discrow .act.discplay { color: var(--accent); }
+  li.discrow .act:disabled { opacity: .25; }
+  li.discrow.playing { background: var(--panel); }
   .hrow { display: flex; gap: 12px; }
   .hrow .hcard { flex: 1; min-width: 0; min-height: 150px; }
   .hrow .hcard .hmain { flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 16px; }
@@ -1229,6 +1246,9 @@
   let shuffle = false;     // true for both shuffle modes
   let shuffleMode = 0;     // 0 off, 1 random, 2 weighted (songs nearer the top of the list come up more)
   let loop = false; // true = the current song restarts when it ends, ignoring the queue
+  let discQ = '', discGenre = null, discResults = null, discBusy = false, discFail = false, discTimer = 0, discToken = 0; // Discovery: search text, open genre, results, state
+  const discCache = new Map(), discShown = new Map(); // genre -> songs found / the ones showing now (Shuffle deals a new set without a new request)
+  let discAud = null, discPid = ''; // the 30 second preview that is playing, and which song it is
   let tab = 'home';        // 'discovery' | 'home' | 'songs' | 'artists' | 'profile' (those three are under Home) | 'playlists'
   let openPl = null;
   let lastPlayedPl = null; // the playlist you last started playing (not just opened), kept on this device
@@ -2923,14 +2943,14 @@
   function render() {
     $('#tabDiscovery').classList.toggle('on', tab === 'discovery');
     document.body.classList.toggle('ondiscovery', tab === 'discovery');
-    $('#homeTitle').textContent = tab === 'discovery' ? 'Discovery' : 'Home';
+    $('#search').placeholder = tab === 'discovery' ? 'Search songs online' : 'Search';
     document.body.classList.toggle('onprofile', tab === 'profile');
     if (tab === 'profile') paintProfileHeader();
     $('#tabHome').classList.toggle('on', tab === 'home' || tab === 'artists' || tab === 'songs' || tab === 'profile');
     document.body.classList.toggle('onhome', tab === 'home');
     $('#tabPlaylists').classList.toggle('on', tab === 'playlists');
     $('#addBtn').setAttribute('aria-label', (tab === 'playlists' && openPl !== null) ? 'Add songs to this playlist' : 'Add songs');
-    $('#search').setAttribute('aria-label', tab === 'profile' || tab === 'home' || tab === 'discovery' ? 'Search' : tab === 'artists' ? (openArtist === null ? 'Search artists' : 'Search this artist') : tab === 'songs' ? 'Search songs' : openPl === null ? 'Search playlists' : 'Search this playlist');
+    $('#search').setAttribute('aria-label', tab === 'profile' || tab === 'home' ? 'Search' : tab === 'discovery' ? 'Search songs online' : tab === 'artists' ? (openArtist === null ? 'Search artists' : 'Search this artist') : tab === 'songs' ? 'Search songs' : openPl === null ? 'Search playlists' : 'Search this playlist');
     updateNowLabel();
     renderList();
     updateStorage();
@@ -2967,7 +2987,7 @@
     slideIn(document.querySelector('.scrollin'));
     // the top bar slides in with the page: the profile bar, the Home title or the search box, whichever the new page shows.
     // Opening an artist from the artist list keeps the same search box, so that one stays put.
-    const mode = (k) => (k === 'profile' ? 'profile' : k === 'home' || k === 'discovery' ? 'home' : 'search');
+    const mode = (k) => (k === 'profile' ? 'profile' : k === 'home' ? 'home' : 'search');
     const main = (k) => k === 'profile' || k === 'discovery' || k === 'home' || k === 'artists' || k === 'songs' || k === 'pl:null';
     // the playlist list and a single playlist share the search box but it does something different in each, so that switch slides too
     const plSwitch = fromKey !== toKey && fromKey.startsWith('pl:') && toKey.startsWith('pl:') && (fromKey === 'pl:null' || toKey === 'pl:null');
@@ -3030,7 +3050,7 @@
     empty.classList.add('hidden');
     count.textContent = '';
     if (tab !== 'profile') { const pf = $('#profile'); pf.classList.add('hidden'); pf.innerHTML = ''; pfPaint = null; }
-    if (tab !== 'discovery') $('#discovery').classList.add('hidden');
+    if (tab !== 'discovery') { const dv = $('#discovery'); dv.classList.add('hidden'); dv.innerHTML = ''; if (discPid) discStop(); }
     if (tab !== 'home') { const hm = $('#home'); hm.classList.add('hidden'); hm.innerHTML = ''; homeRecentSnap = null; }
     if (tab === 'artists' && openArtist !== null && !artistGroups().some((g) => g.key === openArtist)) openArtist = null; // that artist is gone
 
@@ -3055,7 +3075,11 @@
     const restoreScroll = () => { if (sameView && mainEl.scrollTop !== keepScroll) mainEl.scrollTop = keepScroll; };
 
     if (viewChanged && tab === 'playlists') for (const dp of playlists) refreshDynamic(dp); // dynamic playlists gather their songs when opened
-    if (tab === 'discovery') { $('#discovery').classList.remove('hidden'); return; } // an empty page for now
+    if (tab === 'discovery') {
+      if (viewChanged) { $('#search').value = discQ; query = discQ; } // coming back keeps your search
+      renderDiscovery();
+      return;
+    }
     if (tab === 'profile') {
       pin.classList.remove('hidden');
       pin.appendChild(pinTitleRow('\u2039 Home', 'Back to Home', () => { tab = 'home'; render(); }, 'Profile'));
@@ -3425,6 +3449,162 @@
     pb.addEventListener('click', () => { tab = 'profile'; openPl = null; openArtist = null; render(); });
     box.append(brand, jump, row, btns, streak, pb);
     paintHomeStreak();
+  }
+
+  // ---------- Discovery: search songs online and browse by genre ----------
+  // Uses Apple's public iTunes Search API (no key needed): covers, 30 second previews, and a button to look the song up on YouTube.
+  // Nothing found here is added to the library.
+  const DISC_GENRES = [['Pop', 'Pop', 330], ['Rock', 'Rock', 5], ['Hip-Hop / Rap', 'Hip-Hop/Rap', 270], ['R&B / Soul', 'R&B/Soul', 300], ['Electronic', 'Electronic', 190], ['Dance', 'Dance', 215],
+    ['Alternative', 'Alternative', 150], ['Country', 'Country', 35], ['Latin', 'Latin', 20], ['K-Pop', 'K-Pop', 345], ['Metal', 'Metal', 240], ['Jazz', 'Jazz', 45],
+    ['Classical', 'Classical', 60], ['Reggae', 'Reggae', 120], ['Blues', 'Blues', 225], ['Soundtrack', 'Soundtrack', 170]];
+  const DISC_PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7L8 5z"/></svg>';
+  const DISC_PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>';
+  const discMap = (r) => ({ id: String(r.trackId), title: r.trackName, artist: r.artistName || '', album: r.collectionName || '', art: String(r.artworkUrl100 || '').replace('100x100', '200x200'), preview: r.previewUrl || '' });
+  // returns the songs found, or null when the service could not be reached
+  async function discFetch(term, byGenre, limit) {
+    let url = 'https://itunes.apple.com/search?media=music&entity=song&limit=' + limit + '&term=' + encodeURIComponent(term);
+    if (byGenre) url += '&attribute=genreIndex';
+    const j = await fetchJson(url, 12000);
+    if (!j || !Array.isArray(j.results)) return null;
+    const seen = new Set();
+    return j.results.filter((r) => r && r.trackName && r.trackId && !seen.has(r.trackId) && seen.add(r.trackId)).map(discMap);
+  }
+  function discLib() { // which online songs you already have
+    const set = new Set();
+    try { songs.forEach((x) => set.add(norm(songTitle(x)) + '|' + artistKey(songArtist(x)))); } catch { /* ignore */ }
+    return set;
+  }
+  function discPaintPlay() {
+    document.querySelectorAll('li.discrow').forEach((li) => {
+      const on = discPid !== '' && li.dataset.pid === discPid;
+      li.classList.toggle('playing', on);
+      const b = li.querySelector('.discplay');
+      if (b) { b.innerHTML = on ? DISC_PAUSE : DISC_PLAY; b.setAttribute('aria-label', (on ? 'Stop preview of ' : 'Preview ') + li.dataset.title); }
+    });
+  }
+  function discStop() {
+    if (discAud) { try { discAud.pause(); } catch { /* ignore */ } discAud = null; }
+    discPid = '';
+    discPaintPlay();
+  }
+  function discToggle(t) {
+    if (discPid === t.id) { discStop(); return; }
+    discStop();
+    if (!t.preview) { toast('No preview for this song'); return; }
+    try { document.getElementById('audio').pause(); } catch { /* ignore */ } // the song you were playing pauses
+    const a = new Audio(t.preview);
+    discAud = a; discPid = t.id;
+    a.addEventListener('ended', () => { if (discAud === a) discStop(); });
+    a.addEventListener('error', () => { if (discAud === a) { discStop(); toast('Could not play that preview'); } });
+    a.play().catch(() => { if (discAud === a) { discStop(); toast('Could not play that preview'); } });
+    discPaintPlay();
+  }
+  function mkDiscRow(t, lib) {
+    const li = mkEl('li', 'discrow');
+    li.dataset.pid = t.id; li.dataset.title = t.title;
+    const art = mkEl('div', 'art');
+    const note = () => { art.innerHTML = homeSvg(HOME_ICON.songs); };
+    if (t.art) {
+      const im = mkEl('img');
+      im.alt = ''; im.loading = 'lazy'; im.draggable = false; im.src = t.art;
+      im.addEventListener('error', () => { im.remove(); note(); });
+      art.appendChild(im);
+    } else note();
+    const pick = mkButton('pick');
+    const meta = mkEl('span', 'meta', [t.artist, t.album].filter(Boolean).join(' \u00b7 '));
+    if (lib.has(norm(t.title) + '|' + artistKey(t.artist))) meta.appendChild(mkEl('span', 'inlib', ' \u00b7 In your library'));
+    pick.append(mkEl('span', 'title', t.title), meta);
+    const toggle = () => discToggle(t);
+    pick.addEventListener('click', toggle);
+    art.addEventListener('click', toggle);
+    const play = mkBtn('act discplay', '', 'Preview ' + t.title, toggle);
+    play.innerHTML = DISC_PLAY; play.disabled = !t.preview;
+    const yt = mkBtn('act', '', 'Search YouTube for ' + t.title, () => window.open('https://www.youtube.com/results?search_query=' + encodeURIComponent((t.artist + ' ' + t.title).trim()), '_blank', 'noopener'));
+    yt.innerHTML = SEARCH_ICON;
+    li.append(art, pick, play, yt);
+    return li;
+  }
+  function discDeal(name) { // a fresh random set of the genre's songs
+    const a = (discCache.get(name) || []).slice();
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    discShown.set(name, a.slice(0, 30));
+  }
+  function discBack() { discStop(); discGenre = null; $('main').scrollTop = 0; renderDiscovery(); }
+  async function discOpenGenre(name) {
+    const g = DISC_GENRES.find((x) => x[0] === name);
+    if (!g) return;
+    discGenre = name; discFail = false;
+    $('main').scrollTop = 0;
+    renderDiscovery();
+    if (discCache.has(name)) return;
+    let r = await discFetch(g[1], true, 100);
+    if (r && !r.length) r = await discFetch(g[1], false, 100); // nothing filed under that genre: fall back to a plain search
+    if (r === null) discFail = true;
+    else { const withPrev = r.filter((x) => x.preview); discCache.set(name, withPrev.length >= 10 ? withPrev : r); discDeal(name); }
+    if (tab === 'discovery' && discGenre === name) renderDiscovery();
+  }
+  function discOnInput(v) {
+    discQ = v;
+    clearTimeout(discTimer);
+    if (v.trim().length < 2) { discToken++; discBusy = false; discFail = false; discResults = null; renderDiscovery(); return; }
+    discGenre = null; // searching leaves the genre view
+    discBusy = true; discFail = false;
+    renderDiscovery();
+    discTimer = setTimeout(discRunSearch, 450);
+  }
+  async function discRunSearch() {
+    const q = discQ.trim();
+    if (q.length < 2) return;
+    const tok = ++discToken;
+    discBusy = true; discFail = false;
+    const r = await discFetch(q, false, 40);
+    if (tok !== discToken) return; // you typed something newer
+    discBusy = false;
+    if (r === null) { discFail = true; discResults = null; } else discResults = r;
+    if (tab === 'discovery') renderDiscovery();
+  }
+  function renderDiscovery() {
+    const box = $('#discovery'), pin = $('#pinHead');
+    box.classList.remove('hidden');
+    box.innerHTML = '';
+    pin.innerHTML = ''; pin.classList.add('hidden');
+    const q = discQ.trim();
+    const note = (txt) => box.appendChild(mkEl('div', 'discnote', txt));
+    const list = (arr, heading) => {
+      if (heading) box.appendChild(mkEl('div', 'discsub', heading));
+      const ul = mkEl('ul', 'disclist'), lib = discLib();
+      arr.forEach((t) => ul.appendChild(mkDiscRow(t, lib)));
+      box.appendChild(ul);
+      discPaintPlay();
+    };
+    if (q.length >= 2) {
+      if (discFail) note('Could not reach the music search. Check your connection and try again.');
+      else if (discBusy && !discResults) note('Searching\u2026');
+      else if (discResults && !discResults.length) note('No songs found for \u201c' + q + '\u201d.');
+      else if (discResults) list(discResults, plural(discResults.length, 'result') + ' \u00b7 tap a song for a 30 second preview');
+      return;
+    }
+    if (discGenre) {
+      const g = DISC_GENRES.find((x) => x[0] === discGenre);
+      pin.classList.remove('hidden');
+      pin.appendChild(pinTitleRow('\u2039 Discovery', 'Back to Discovery', discBack, g[0], mkBtn('alias', 'Shuffle', 'Shuffle songs', () => { discStop(); discDeal(g[0]); $('main').scrollTop = 0; renderDiscovery(); })));
+      const shown = discShown.get(g[0]);
+      if (discFail && !discCache.has(g[0])) note('Could not reach the music search. Check your connection and try again.');
+      else if (!shown) note('Loading\u2026');
+      else if (!shown.length) note('No songs found for this genre.');
+      else list(shown, 'Tap a song for a 30 second preview');
+      return;
+    }
+    box.appendChild(mkEl('div', 'discsub', 'Browse by genre'));
+    const grid = mkEl('div', 'discgrid');
+    DISC_GENRES.forEach(([name, , hue]) => {
+      const b = mkButton('discgenre', name);
+      b.style.background = 'linear-gradient(135deg, hsl(' + hue + ' 62% 40%), hsl(' + ((hue + 40) % 360) + ' 66% 24%))';
+      b.addEventListener('click', () => discOpenGenre(name));
+      grid.appendChild(b);
+    });
+    box.appendChild(grid);
+    box.appendChild(mkEl('div', 'discsub', 'Search above for any song. Previews only: nothing here is added to your library.'));
   }
 
   // the pinned row at the top of Songs and Artists: a back button on the left and the title in the middle
@@ -11893,8 +12073,9 @@
     const pl = playlists.find((p) => p.id === coverTarget);
     if (f && pl) setCover(pl, f);
   });
-  $('#search').addEventListener('input', (e) => { query = e.target.value; renderList(); updateSelBar(); });
-  $('#search').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
+  $('#search').addEventListener('input', (e) => { query = e.target.value; if (tab === 'discovery') { discOnInput(query); return; } renderList(); updateSelBar(); });
+  $('#search').addEventListener('keydown', (e) => { if (e.key === 'Enter') { if (tab === 'discovery' && discQ.trim().length >= 2) { clearTimeout(discTimer); discRunSearch(); } e.target.blur(); } });
+  document.getElementById('audio').addEventListener('play', () => { if (discPid) discStop(); }); // your own music starting stops a preview
   $('#importInput').addEventListener('change', (e) => {
     const f = e.target.files && e.target.files[0];
     e.target.value = '';
@@ -12013,7 +12194,7 @@
       const t = e.changedTouches[0];
       const dx = t.clientX - sx, dy = t.clientY - sy;
       if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5 || e.timeStamp - st > 800) return;
-      if (tab === 'discovery') { if (dx < 0) { tab = 'home'; render(); } }
+      if (tab === 'discovery') { if (dx > 0) { if (discGenre && discQ.trim().length < 2) discBack(); } else { tab = 'home'; render(); } }
       else if (tab === 'profile') { if (dx > 0) { tab = 'home'; render(); } }
       else if (tab === 'home') { if (dx > 0) { tab = 'discovery'; render(); } else { tab = 'playlists'; openPl = null; render(); } }
       else if (tab === 'artists') { if (dx > 0) { if (openArtist !== null) openArtist = null; else tab = 'home'; render(); } }
