@@ -100,7 +100,7 @@
   .search:focus { background-color: var(--panel-2); }
   .search::placeholder { color: var(--muted); }
   .hright { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
-  body.onprofile .search, body.onhome .search { display: none; }
+  body.onprofile .search, body.onhome .search, body.ondiscovery .search { display: none; }
   .menu-btn { background: var(--panel-2); color: var(--text); border: 0; border-radius: 999px; width: 40px; height: 40px; display: grid; place-items: center; }
   .menu-btn svg { width: 22px; height: 22px; fill: currentColor; }
   .art { width: 44px; height: 44px; border-radius: 8px; background: var(--panel-2); flex: none; margin-left: 6px; overflow: hidden; display: grid; place-items: center; }
@@ -769,7 +769,7 @@
   #list.reordering > li:not(.dragging), #fList.reordering > li:not(.dragging) { transition: transform .15s ease !important; }
   /* Home page: a title in the header and three big buttons (your last played playlist, Songs, Artists) */
   .hometitle { display: none; flex: 1; min-width: 0; height: 42px; align-items: center; padding-left: 4px; font-size: 28px; font-weight: 800; letter-spacing: -.02em; } /* as tall as the search bar, so the header never changes height */
-  body.onhome .hometitle { display: flex; }
+  body.onhome .hometitle, body.ondiscovery .hometitle { display: flex; }
   .homepage { display: flex; flex-direction: column; gap: 12px; padding: 8px 2px 140px; } /* the empty space at the bottom keeps the lowest items clear of the player bar */
   .hcard { display: flex; align-items: stretch; min-height: 112px; background: var(--panel); border-radius: 22px; overflow: hidden; }
   .hcard .hmain { flex: 1; min-width: 0; display: flex; align-items: center; gap: 16px; padding: 18px; background: none; border: 0; color: inherit; font: inherit; text-align: left; }
@@ -992,7 +992,7 @@
   .srcrow .mv:disabled { opacity: .3; }
   .randrow { display: flex; justify-content: center; align-items: center; gap: 14px; margin: 0 auto 6px; }
   .randrow .randbtn { margin: 0; }
-  body.onhome .storage { display: none; }
+  body.onhome .storage, body.ondiscovery .storage { display: none; }
   .hrow { display: flex; gap: 12px; }
   .hrow .hcard { flex: 1; min-width: 0; min-height: 150px; }
   .hrow .hcard .hmain { flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 16px; }
@@ -1067,7 +1067,7 @@
 </header>
 
 <nav class="tabs">
-  <button type="button" id="tabProfile">Profile</button>
+  <button type="button" id="tabDiscovery">Discovery</button>
   <button type="button" id="tabHome" class="on">Home</button>
   <button type="button" id="tabPlaylists">Playlists</button>
 </nav>
@@ -1081,6 +1081,7 @@
     <ul id="list"></ul>
     <div class="empty hidden" id="empty"></div>
     <div class="profile hidden" id="profile"></div>
+    <div class="discoverypage hidden" id="discovery"></div>
     <div class="homepage hidden" id="home"></div>
     <div class="storage" id="storage"></div>
   </div>
@@ -1228,7 +1229,7 @@
   let shuffle = false;     // true for both shuffle modes
   let shuffleMode = 0;     // 0 off, 1 random, 2 weighted (songs nearer the top of the list come up more)
   let loop = false; // true = the current song restarts when it ends, ignoring the queue
-  let tab = 'home';        // 'home' | 'songs' | 'artists' (both under Home) | 'playlists' | 'profile'
+  let tab = 'home';        // 'discovery' | 'home' | 'songs' | 'artists' | 'profile' (those three are under Home) | 'playlists'
   let openPl = null;
   let lastPlayedPl = null; // the playlist you last started playing (not just opened), kept on this device
   try { const v = parseInt(localStorage.getItem('oxlsp-last-played-playlist'), 10); if (Number.isFinite(v)) lastPlayedPl = v; } catch { /* ignore */ }
@@ -2920,14 +2921,16 @@
   }
 
   function render() {
-    $('#tabProfile').classList.toggle('on', tab === 'profile');
+    $('#tabDiscovery').classList.toggle('on', tab === 'discovery');
+    document.body.classList.toggle('ondiscovery', tab === 'discovery');
+    $('#homeTitle').textContent = tab === 'discovery' ? 'Discovery' : 'Home';
     document.body.classList.toggle('onprofile', tab === 'profile');
     if (tab === 'profile') paintProfileHeader();
-    $('#tabHome').classList.toggle('on', tab === 'home' || tab === 'artists' || tab === 'songs');
+    $('#tabHome').classList.toggle('on', tab === 'home' || tab === 'artists' || tab === 'songs' || tab === 'profile');
     document.body.classList.toggle('onhome', tab === 'home');
     $('#tabPlaylists').classList.toggle('on', tab === 'playlists');
     $('#addBtn').setAttribute('aria-label', (tab === 'playlists' && openPl !== null) ? 'Add songs to this playlist' : 'Add songs');
-    $('#search').setAttribute('aria-label', tab === 'profile' || tab === 'home' ? 'Search' : tab === 'artists' ? (openArtist === null ? 'Search artists' : 'Search this artist') : tab === 'songs' ? 'Search songs' : openPl === null ? 'Search playlists' : 'Search this playlist');
+    $('#search').setAttribute('aria-label', tab === 'profile' || tab === 'home' || tab === 'discovery' ? 'Search' : tab === 'artists' ? (openArtist === null ? 'Search artists' : 'Search this artist') : tab === 'songs' ? 'Search songs' : openPl === null ? 'Search playlists' : 'Search this playlist');
     updateNowLabel();
     renderList();
     updateStorage();
@@ -2950,7 +2953,7 @@
   function animateView(fromKey, toKey) {
     $('main').scrollTop = 0;
     if (reduceMotion()) return;
-    const rank = (k) => (k === 'profile' ? -2 : k === 'home' ? -1 : k === 'artists' || k === 'songs' ? -0.8 : k.startsWith('artist:') ? -0.6 : k === 'pl:null' ? 1 : 2);
+    const rank = (k) => (k === 'discovery' ? -2 : k === 'home' ? -1 : k === 'artists' || k === 'songs' || k === 'profile' ? -0.8 : k.startsWith('artist:') ? -0.6 : k === 'pl:null' ? 1 : 2);
     const dir = rank(toKey) >= rank(fromKey) ? 1 : -1;
     // bar: a top-bar piece that sits next to the Add songs button. Sliding in from the right it is cut off at its own edge
     // (the cut moves along with it), so it never runs over that button.
@@ -2964,8 +2967,8 @@
     slideIn(document.querySelector('.scrollin'));
     // the top bar slides in with the page: the profile bar, the Home title or the search box, whichever the new page shows.
     // Opening an artist from the artist list keeps the same search box, so that one stays put.
-    const mode = (k) => (k === 'profile' ? 'profile' : k === 'home' ? 'home' : 'search');
-    const main = (k) => k === 'profile' || k === 'home' || k === 'artists' || k === 'songs' || k === 'pl:null';
+    const mode = (k) => (k === 'profile' ? 'profile' : k === 'home' || k === 'discovery' ? 'home' : 'search');
+    const main = (k) => k === 'profile' || k === 'discovery' || k === 'home' || k === 'artists' || k === 'songs' || k === 'pl:null';
     // the playlist list and a single playlist share the search box but it does something different in each, so that switch slides too
     const plSwitch = fromKey !== toKey && fromKey.startsWith('pl:') && toKey.startsWith('pl:') && (fromKey === 'pl:null' || toKey === 'pl:null');
     if (mode(fromKey) !== mode(toKey) || (main(fromKey) && main(toKey)) || plSwitch) {
@@ -3027,13 +3030,14 @@
     empty.classList.add('hidden');
     count.textContent = '';
     if (tab !== 'profile') { const pf = $('#profile'); pf.classList.add('hidden'); pf.innerHTML = ''; pfPaint = null; }
+    if (tab !== 'discovery') $('#discovery').classList.add('hidden');
     if (tab !== 'home') { const hm = $('#home'); hm.classList.add('hidden'); hm.innerHTML = ''; homeRecentSnap = null; }
     if (tab === 'artists' && openArtist !== null && !artistGroups().some((g) => g.key === openArtist)) openArtist = null; // that artist is gone
 
     // the search text belongs to one list; switching lists starts a fresh search
     if (openPl !== null && !playlists.some((p) => p.id === openPl)) openPl = null;
     if (openPl !== null && openPl !== lastPl) rememberPl(openPl);
-    const key = tab === 'profile' ? 'profile' : tab === 'home' ? 'home'
+    const key = tab === 'profile' ? 'profile' : tab === 'discovery' ? 'discovery' : tab === 'home' ? 'home'
       : tab === 'artists' ? (openArtist === null ? 'artists' : 'artist:' + openArtist) : tab === 'songs' ? 'songs' : 'pl:' + openPl;
     let viewChanged = false;
     if (key !== scopeKey) {
@@ -3051,7 +3055,13 @@
     const restoreScroll = () => { if (sameView && mainEl.scrollTop !== keepScroll) mainEl.scrollTop = keepScroll; };
 
     if (viewChanged && tab === 'playlists') for (const dp of playlists) refreshDynamic(dp); // dynamic playlists gather their songs when opened
-    if (tab === 'profile') { renderProfile(); return; }
+    if (tab === 'discovery') { $('#discovery').classList.remove('hidden'); return; } // an empty page for now
+    if (tab === 'profile') {
+      pin.classList.remove('hidden');
+      pin.appendChild(pinTitleRow('\u2039 Home', 'Back to Home', () => { tab = 'home'; render(); }, 'Profile'));
+      renderProfile();
+      return;
+    }
     if (tab === 'home') { renderHome(); return; }
     if (tab === 'artists') { renderArtists(); return; }
 
@@ -3409,7 +3419,11 @@
     const streak = mkEl('div', 'homestreak');
     streak.id = 'homeStreak';
     streak.setAttribute('role', 'img');
-    box.append(brand, jump, row, btns, streak);
+    const pb = mkButton('homesync homeprofile');
+    pb.setAttribute('aria-label', 'Open your profile');
+    pb.innerHTML = homeSvg(HOME_ICON.artists) + '<span>Profile</span>';
+    pb.addEventListener('click', () => { tab = 'profile'; openPl = null; openArtist = null; render(); });
+    box.append(brand, jump, row, btns, streak, pb);
     paintHomeStreak();
   }
 
@@ -11977,11 +11991,11 @@
     e.target.value = '';
     if (files.length) addFiles(files);
   });
-  $('#tabProfile').addEventListener('click', () => { tab = 'profile'; openPl = null; openArtist = null; render(); });
+  $('#tabDiscovery').addEventListener('click', () => { tab = 'discovery'; openPl = null; openArtist = null; render(); });
   $('#tabHome').addEventListener('click', () => { tab = 'home'; openPl = null; openArtist = null; render(); });
   $('#tabPlaylists').addEventListener('click', () => { tab = 'playlists'; openPl = null; openArtist = null; render(); });
-  // Pages sit in a row: Profile, Home, Playlists. Swipe left on Home to reach playlists, swipe right to reach Profile.
-  // From Playlists, swipe right to go back (out of a playlist, then to Home); from Profile, swipe left returns to Home.
+  // Pages sit in a row: Discovery, Home, Playlists. Swipe left on Home to reach playlists, swipe right to reach Discovery.
+  // From Playlists, swipe right to go back (out of a playlist, then to Home); from Discovery, swipe left returns to Home; Profile sits under Home like Songs and Artists (swipe right to go back).
   // Songs and Artists sit under Home: swipe right to go back (out of an artist, then to Home).
     // In the list of playlists a left swipe enters the last-opened one. Inside a playlist a left swipe is left alone, since on a row it removes the song.
   (() => {
@@ -11999,8 +12013,9 @@
       const t = e.changedTouches[0];
       const dx = t.clientX - sx, dy = t.clientY - sy;
       if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5 || e.timeStamp - st > 800) return;
-      if (tab === 'profile') { if (dx < 0) { tab = 'home'; render(); } }
-      else if (tab === 'home') { if (dx > 0) { tab = 'profile'; render(); } else { tab = 'playlists'; openPl = null; render(); } }
+      if (tab === 'discovery') { if (dx < 0) { tab = 'home'; render(); } }
+      else if (tab === 'profile') { if (dx > 0) { tab = 'home'; render(); } }
+      else if (tab === 'home') { if (dx > 0) { tab = 'discovery'; render(); } else { tab = 'playlists'; openPl = null; render(); } }
       else if (tab === 'artists') { if (dx > 0) { if (openArtist !== null) openArtist = null; else tab = 'home'; render(); } }
       else if (tab === 'songs') { if (dx > 0) { tab = 'home'; openPl = null; render(); } }
       else if (tab === 'playlists' && openPl === null && dx < 0) {
