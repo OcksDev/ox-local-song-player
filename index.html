@@ -1010,6 +1010,7 @@
   li.discrow .act.discplay { color: var(--accent); }
   li.discrow .act:disabled { opacity: .25; }
   li.discrow.playing { background: var(--panel); }
+  li.discrow.loading .discplay { opacity: .4; }
   .hrow { display: flex; gap: 12px; }
   .hrow .hcard { flex: 1; min-width: 0; min-height: 150px; }
   .hrow .hcard .hmain { flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 16px; }
@@ -1248,7 +1249,10 @@
   let loop = false; // true = the current song restarts when it ends, ignoring the queue
   let discQ = '', discGenre = null, discResults = null, discBusy = false, discFail = false, discTimer = 0, discToken = 0; // Discovery: search text, open genre, results, state
   const discCache = new Map(), discShown = new Map(); // genre -> songs found / the ones showing now (Shuffle deals a new set without a new request)
-  let discAud = null, discPid = ''; // the 30 second preview that is playing, and which song it is
+  // A preview is played by the normal player as a temporary song with a negative id (never saved, never counted in stats):
+  // it shows in the player bar and full screen player, and has Next / Previous, seek and pause like any song.
+  const discSongs = new Map(), discBuilt = new Map(), discPending = new Map(); // id -> preview song / online song id -> preview song / still being prepared
+  let discNextId = -1, discList = [], discLoadTid = '';
   let tab = 'home';        // 'discovery' | 'home' | 'songs' | 'artists' | 'profile' (those three are under Home) | 'playlists'
   let openPl = null;
   let lastPlayedPl = null; // the playlist you last started playing (not just opened), kept on this device
@@ -1529,6 +1533,7 @@
   const tdBase = (st) => (st.td || st.tb != null ? { tb: st.tb || 0, td: tdClean(st.td) } : { tb: st.time || 0, td: {} }); // an old record's whole time becomes the base
   const tdSig = (tb, td) => (tb || 0) + '/' + Object.keys(td || {}).sort().map((k) => k + '=' + Math.round(td[k] * 10)).join(',');
   async function putStat(st) {
+    if (isPrevId(st.id)) return; // previews are not part of your stats
     stats.set(st.id, st);
     try { await dbRun('stats', 'readwrite', (s) => s.put(st)); } catch { /* ignore */ }
   }
@@ -1618,7 +1623,7 @@
     return putStat(st);
   }
   function maybeRecordSkip() {
-    if (curId === null || alarmActive || !songById(curId)) return;
+    if (curId === null || alarmActive || isPrevId(curId) || !songById(curId)) return;
     // not a skip if it was already listened to, including before a loop restarted it
     if (listen.id !== curId || listen.counted || listen.sessionCounted) return;
     recordSkip(curId);
@@ -1652,7 +1657,7 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) flushTime(); });
   window.addEventListener('pagehide', flushTime);
   function trackListen(t, d) {
-    if (curId === null) return;
+    if (curId === null || isPrevId(curId)) return;
     if (listen.id !== curId) resetListen(curId);
     const dt = t - listen.lastT;
     // a big jump back to the start (loop restart) begins a fresh listen
@@ -1703,7 +1708,7 @@
     }, 1500);
   }
   function silenceOf(id) {
-    if (!skipSilence || id === null) return null;
+    if (!skipSilence || id === null || isPrevId(id)) return null;
     const e = silCache.get(id), s = songById(id);
     return e && s && e.size === s.size ? e : null;
   }
@@ -1714,7 +1719,7 @@
   const silPending = new Set();
   function queueSilence(id, durHint) {
     const s = songById(id);
-    if (!skipSilence || !s) return;
+    if (!skipSilence || !s || isPrevId(id)) return;
     const hit = silCache.get(id);
     if ((hit && hit.size === s.size) || silPending.has(id)) return;
     silPending.add(id);
@@ -2329,7 +2334,7 @@
     return m + ':' + String(s).padStart(2, '0');
   };
   const fmtSize = (b) => b >= 1073741824 * 0.99995 ? (b / 1073741824).toFixed(2) + ' GB' : (b / 1048576).toFixed(1) + ' MB'; // MB, then GB from 1024 MB up
-  const songById = (id) => songMap.get(id);
+  const songById = (id) => songMap.get(id) || (typeof id === 'number' && id < 0 ? discSongs.get(id) : undefined);
   const validIds = (pl) => { const out = [], a = pl.songIds; for (let i = 0; i < a.length; i++) if (songMap.has(a[i])) out.push(a[i]); return out; };
   const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
   const norm = (t) => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -2960,7 +2965,7 @@
 
   // A new song only changes which row is highlighted, so don't rebuild thousands of rows for it.
   function paintSongChange() {
-    if (tab === 'songs' || onGroupSongs() || (tab === 'playlists' && openPl !== null)) {
+    if (tab === 'songs' || tab === 'discovery' || onGroupSongs() || (tab === 'playlists' && openPl !== null)) {
       updateNowLabel();
       const list = $('#list');
       list.querySelectorAll('li.current').forEach((li) => li.classList.remove('current'));
@@ -3050,7 +3055,7 @@
     empty.classList.add('hidden');
     count.textContent = '';
     if (tab !== 'profile') { const pf = $('#profile'); pf.classList.add('hidden'); pf.innerHTML = ''; pfPaint = null; }
-    if (tab !== 'discovery') { const dv = $('#discovery'); dv.classList.add('hidden'); dv.innerHTML = ''; if (discPid) discStop(); }
+    if (tab !== 'discovery') { const dv = $('#discovery'); dv.classList.add('hidden'); dv.innerHTML = ''; }
     if (tab !== 'home') { const hm = $('#home'); hm.classList.add('hidden'); hm.innerHTML = ''; homeRecentSnap = null; }
     if (tab === 'artists' && openArtist !== null && !artistGroups().some((g) => g.key === openArtist)) openArtist = null; // that artist is gone
 
@@ -3453,7 +3458,9 @@
 
   // ---------- Discovery: search songs online and browse by genre ----------
   // Uses Apple's public iTunes Search API (no key needed): covers, 30 second previews, and a button to look the song up on YouTube.
+  // A preview is loudness-matched like your own songs (-14 LUFS), then played by the normal player, so it shows in the player bar.
   // Nothing found here is added to the library.
+  function isPrevId(id) { return typeof id === 'number' && id < 0; }
   const DISC_GENRES = [['Pop', 'Pop', 330], ['Rock', 'Rock', 5], ['Hip-Hop / Rap', 'Hip-Hop/Rap', 270], ['R&B / Soul', 'R&B/Soul', 300], ['Electronic', 'Electronic', 190], ['Dance', 'Dance', 215],
     ['Alternative', 'Alternative', 150], ['Country', 'Country', 35], ['Latin', 'Latin', 20], ['K-Pop', 'K-Pop', 345], ['Metal', 'Metal', 240], ['Jazz', 'Jazz', 45],
     ['Classical', 'Classical', 60], ['Reggae', 'Reggae', 120], ['Blues', 'Blues', 225], ['Soundtrack', 'Soundtrack', 170]];
@@ -3474,32 +3481,117 @@
     try { songs.forEach((x) => set.add(norm(songTitle(x)) + '|' + artistKey(songArtist(x)))); } catch { /* ignore */ }
     return set;
   }
+  // 16-bit WAV of a decoded preview with the gain applied (a WAV plays everywhere, also with the screen locked)
+  function discWav(ab, gain) {
+    const ch = Math.min(2, ab.numberOfChannels), n = ab.length, rate = ab.sampleRate, bytes = n * ch * 2;
+    const buf = new ArrayBuffer(44 + bytes), v = new DataView(buf);
+    const w = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + bytes, true); w(8, 'WAVE'); w(12, 'fmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, ch, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * ch * 2, true); v.setUint16(32, ch * 2, true); v.setUint16(34, 16, true);
+    w(36, 'data'); v.setUint32(40, bytes, true);
+    const data = []; for (let c = 0; c < ch; c++) data.push(ab.getChannelData(c));
+    let o = 44;
+    for (let i = 0; i < n; i++) {
+      for (let c = 0; c < ch; c++) {
+        const x = Math.max(-1, Math.min(1, data[c][i] * gain));
+        v.setInt16(o, x < 0 ? x * 32768 : x * 32767, true);
+        o += 2;
+      }
+    }
+    return new Blob([buf], { type: 'audio/wav' });
+  }
+  // Downloads a preview, measures its loudness (the same measurement the library normalizer uses) and brings it to the same
+  // target as your songs. If the file cannot be read here, the preview still plays straight from its address, just not matched.
+  async function discBuild(t) {
+    const rec = { id: discNextId--, tid: t.id, name: t.artist ? t.artist + ' - ' + t.title : t.title, title: t.title, artist: t.artist, art: t.art, type: 'audio/wav', size: 0, blob: null, url: t.preview, preview: true };
+    try {
+      const r = await fetch(t.preview);
+      if (!r.ok) throw new Error('http');
+      const buf = await r.arrayBuffer();
+      let gain = 1;
+      try {
+        const m = await measureLoudness(buf.slice(0));
+        if (m && isFinite(m.lufs)) {
+          gain = Math.pow(10, (NORM_TARGET_LUFS - m.lufs) / 20);
+          if (m.peak > 0) gain = Math.min(gain, 0.98 / m.peak); // never boost into clipping
+        }
+      } catch { /* play it unchanged */ }
+      const Ctx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      const ctx = new Ctx(2, 1, 44100);
+      const ab = await new Promise((res, rej) => { const q = ctx.decodeAudioData(buf.slice(0), res, rej); if (q && q.catch) q.catch(rej); });
+      rec.blob = discWav(ab, gain);
+      rec.size = rec.blob.size;
+      rec.url = '';
+    } catch { /* keep the plain address */ }
+    return rec;
+  }
+  function discPrepare(t) {
+    if (discBuilt.has(t.id)) return Promise.resolve(discBuilt.get(t.id));
+    if (discPending.has(t.id)) return discPending.get(t.id);
+    const pr = discBuild(t).then((rec) => {
+      discBuilt.set(t.id, rec); discSongs.set(rec.id, rec);
+      for (const [id, x] of discSongs) { // keep only a few prepared previews in memory
+        if (discSongs.size <= 6) break;
+        if (id !== curId) { discSongs.delete(id); discBuilt.delete(x.tid); }
+      }
+      return rec;
+    }).finally(() => { discPending.delete(t.id); });
+    discPending.set(t.id, pr);
+    return pr;
+  }
+  const discCurTid = () => { const x = isPrevId(curId) ? discSongs.get(curId) : null; return x ? x.tid : ''; };
   function discPaintPlay() {
+    const cur = discCurTid(), playing = cur !== '' && !userPaused;
     document.querySelectorAll('li.discrow').forEach((li) => {
-      const on = discPid !== '' && li.dataset.pid === discPid;
-      li.classList.toggle('playing', on);
+      const isCur = cur !== '' && li.dataset.pid === cur, loading = discLoadTid !== '' && li.dataset.pid === discLoadTid;
+      const st = (isCur ? (playing ? 'p' : 'z') : '') + (loading ? 'l' : '');
+      if (li.dataset.st === st) return;
+      li.dataset.st = st;
+      li.classList.toggle('playing', isCur);
+      li.classList.toggle('loading', loading);
       const b = li.querySelector('.discplay');
-      if (b) { b.innerHTML = on ? DISC_PAUSE : DISC_PLAY; b.setAttribute('aria-label', (on ? 'Stop preview of ' : 'Preview ') + li.dataset.title); }
+      if (b) { b.innerHTML = isCur && playing ? DISC_PAUSE : DISC_PLAY; b.setAttribute('aria-label', (isCur && playing ? 'Pause ' : 'Preview ') + li.dataset.title); }
     });
   }
-  function discStop() {
-    if (discAud) { try { discAud.pause(); } catch { /* ignore */ } discAud = null; }
-    discPid = '';
+  setInterval(() => { if (tab === 'discovery') discPaintPlay(); }, 400); // keeps the buttons right when you pause from the player bar
+  function discStart(rec) {
+    startQueue([rec.id], 'Discovery', null, rec.id, 'Preview');
+    const nx = discNeighbor(rec.tid, 1);
+    if (nx) discPrepare(nx).catch(() => { /* ignore */ }); // the next one is made ready while this plays
     discPaintPlay();
   }
-  function discToggle(t) {
-    if (discPid === t.id) { discStop(); return; }
-    discStop();
+  function discNeighbor(tid, dir) {
+    let i = discList.findIndex((x) => x.id === tid);
+    if (i < 0) return null;
+    for (i += dir; i >= 0 && i < discList.length; i += dir) if (discList[i].preview) return discList[i];
+    return null;
+  }
+  async function discPlay(t) {
     if (!t.preview) { toast('No preview for this song'); return; }
-    try { document.getElementById('audio').pause(); } catch { /* ignore */ } // the song you were playing pauses
-    const a = new Audio(t.preview);
-    discAud = a; discPid = t.id;
-    a.addEventListener('ended', () => { if (discAud === a) discStop(); });
-    a.addEventListener('error', () => { if (discAud === a) { discStop(); toast('Could not play that preview'); } });
-    a.play().catch(() => { if (discAud === a) { discStop(); toast('Could not play that preview'); } });
+    discLoadTid = t.id;
     discPaintPlay();
+    let rec = null;
+    try { rec = await discPrepare(t); } catch { /* ignore */ }
+    if (discLoadTid !== t.id) return; // you picked another one meanwhile
+    discLoadTid = '';
+    if (!rec) { toast('Could not load that preview'); discPaintPlay(); return; }
+    discStart(rec);
   }
-  function mkDiscRow(t, lib) {
+  function discToggle(t, arr) {
+    discList = arr;
+    if (discCurTid() === t.id) { togglePlay(); setTimeout(discPaintPlay, 60); return; } // already loaded: pause / resume
+    discPlay(t);
+  }
+  // Next / Previous / end of a preview: the neighbouring song of the list it was started from. false when there is none.
+  function discStep(dir) {
+    const nx = discNeighbor(discCurTid(), dir);
+    if (!nx) return false;
+    const ready = discBuilt.get(nx.id);
+    if (ready) discStart(ready); else discPlay(nx);
+    return true;
+  }
+  function mkDiscRow(t, lib, arr) {
     const li = mkEl('li', 'discrow');
     li.dataset.pid = t.id; li.dataset.title = t.title;
     const art = mkEl('div', 'art');
@@ -3514,7 +3606,7 @@
     const meta = mkEl('span', 'meta', [t.artist, t.album].filter(Boolean).join(' \u00b7 '));
     if (lib.has(norm(t.title) + '|' + artistKey(t.artist))) meta.appendChild(mkEl('span', 'inlib', ' \u00b7 In your library'));
     pick.append(mkEl('span', 'title', t.title), meta);
-    const toggle = () => discToggle(t);
+    const toggle = () => discToggle(t, arr);
     pick.addEventListener('click', toggle);
     art.addEventListener('click', toggle);
     const play = mkBtn('act discplay', '', 'Preview ' + t.title, toggle);
@@ -3529,7 +3621,7 @@
     for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
     discShown.set(name, a.slice(0, 30));
   }
-  function discBack() { discStop(); discGenre = null; $('main').scrollTop = 0; renderDiscovery(); }
+  function discBack() { discGenre = null; $('main').scrollTop = 0; renderDiscovery(); }
   async function discOpenGenre(name) {
     const g = DISC_GENRES.find((x) => x[0] === name);
     if (!g) return;
@@ -3573,7 +3665,7 @@
     const list = (arr, heading) => {
       if (heading) box.appendChild(mkEl('div', 'discsub', heading));
       const ul = mkEl('ul', 'disclist'), lib = discLib();
-      arr.forEach((t) => ul.appendChild(mkDiscRow(t, lib)));
+      arr.forEach((t) => ul.appendChild(mkDiscRow(t, lib, arr)));
       box.appendChild(ul);
       discPaintPlay();
     };
@@ -3587,7 +3679,7 @@
     if (discGenre) {
       const g = DISC_GENRES.find((x) => x[0] === discGenre);
       pin.classList.remove('hidden');
-      pin.appendChild(pinTitleRow('\u2039 Discovery', 'Back to Discovery', discBack, g[0], mkBtn('alias', 'Shuffle', 'Shuffle songs', () => { discStop(); discDeal(g[0]); $('main').scrollTop = 0; renderDiscovery(); })));
+      pin.appendChild(pinTitleRow('\u2039 Discovery', 'Back to Discovery', discBack, g[0], mkBtn('alias', 'Shuffle', 'Shuffle songs', () => { discDeal(g[0]); $('main').scrollTop = 0; renderDiscovery(); })));
       const shown = discShown.get(g[0]);
       if (discFail && !discCache.has(g[0])) note('Could not reach the music search. Check your connection and try again.');
       else if (!shown) note('Loading\u2026');
@@ -4030,6 +4122,7 @@
 
   // ---------- song menu + rename ----------
   function openSongMenu(songId) {
+    if (isPrevId(songId)) { toast('This is a preview, it is not in your library'); return; }
     const s = songById(songId);
     if (!s) return;
     const panel = sheetStart(songTitle(s));
@@ -10256,6 +10349,7 @@
   let playHistory = [];
   try { const a = JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); if (Array.isArray(a)) playHistory = a.filter((x) => Number.isFinite(x)).slice(-HIST_MAX); } catch { /* ignore */ }
   function pushHist(id) {
+    if (isPrevId(id)) return;
     playHistory = playHistory.filter((x) => x !== id);
     playHistory.push(id);
     if (playHistory.length > HIST_MAX) playHistory.splice(0, playHistory.length - HIST_MAX);
@@ -10517,6 +10611,7 @@
 
   // ---------- add-to-playlist sheet ----------
   function openSheet(songId) {
+    if (isPrevId(songId)) { toast('This is a preview, it is not in your library'); return; }
     renderSheet(songId);
     showSheet();
   }
@@ -10839,7 +10934,7 @@
     recoveredFor = null;
     if (!fromQ && !queue.includes(id)) { queue = songs.map((x) => x.id); queueName = 'Library'; queuePlId = null; queueKind = ''; curId = id; rebuildOrder(); }
     if (objectUrl) URL.revokeObjectURL(objectUrl);
-    objectUrl = URL.createObjectURL(s.blob);
+    objectUrl = s.blob ? URL.createObjectURL(s.blob) : s.url;
     curId = id;
     outputGone = false;
     userPaused = false;
@@ -10898,6 +10993,7 @@
 
   function next(fromEnded = false) {
     if (!order.length) return;
+    if (isPrevId(curId)) { discStep(1); return; } // previews go through the list they came from
     // stepping back and then forward again undoes a mis-tap: the song you landed on was never really heard, so it is not a skip
     if (!fromEnded) { if (backTo === null || backTo !== curId) maybeRecordSkip(); } else skipStack = [];
     backTo = null;
@@ -10929,6 +11025,7 @@
       if (userPaused) paintSeek(); // does nothing while the glide runs, shows 0:00 if there is none
       return;
     }
+    if (isPrevId(curId)) { discStep(-1); return; }
     const i = order.indexOf(baseId());
     // from a queued song, back goes to the song it interrupted
     const target = curFromQ && order[i] !== undefined ? order[i] : order[i <= 0 ? order.length - 1 : i - 1];
@@ -11981,6 +12078,8 @@
   }
   function sessionArtwork() {
     const sizes = ['96x96', '128x128', '192x192', '256x256', '384x384', '512x512'];
+    const ps = isPrevId(curId) ? discSongs.get(curId) : null;
+    if (ps && ps.art) return sizes.map((z) => ({ src: ps.art, sizes: z, type: 'image/jpeg' }));
     if (queuePlId !== null && covers.has(queuePlId)) {
       const du = covers.get(queuePlId);
       const src = swArtUrl(du, queuePlId) || dataUrlToBlobUrl(du);
@@ -12075,7 +12174,6 @@
   });
   $('#search').addEventListener('input', (e) => { query = e.target.value; if (tab === 'discovery') { discOnInput(query); return; } renderList(); updateSelBar(); });
   $('#search').addEventListener('keydown', (e) => { if (e.key === 'Enter') { if (tab === 'discovery' && discQ.trim().length >= 2) { clearTimeout(discTimer); discRunSearch(); } e.target.blur(); } });
-  document.getElementById('audio').addEventListener('play', () => { if (discPid) discStop(); }); // your own music starting stops a preview
   $('#importInput').addEventListener('change', (e) => {
     const f = e.target.files && e.target.files[0];
     e.target.value = '';
@@ -12356,7 +12454,7 @@
   // full screen player: tap the artist to open their page (a picker when the song has several)
   $('#fArtist').addEventListener('click', () => {
     const cs = curId !== null ? songById(curId) : null;
-    const names = cs ? songCredits(cs) : [];
+    const names = cs && !isPrevId(curId) ? songCredits(cs) : [];
     if (!names.length) return;
     haptic('light');
     if (names.length === 1) { openArtistPage(artistKey(names[0])); return; }
