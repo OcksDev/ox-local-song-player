@@ -2379,7 +2379,7 @@
   function toast(msg, opts) {
     if (!(opts && opts.progress)) logMsg(msg);
     const progress = !!(opts && opts.progress), onShow = opts && opts.onShow, big = !!(opts && opts.big);
-    if (opts && opts.instant) { showToast({ msg, progress: false, closing: false, big }); return; }
+    if (opts && opts.instant) { showToast({ msg, progress, closing: false, onShow, big }); return; }
     if (!toastCur) { showToast({ msg, progress, closing: false, onShow, big }); return; }
     const last = toastQueue[toastQueue.length - 1];
     // progress messages (e.g. "Importing song 3 of 50...") update in place instead of piling up
@@ -12348,7 +12348,7 @@
     try { sessionStorage.setItem('oxlsp-updated', String(Date.now())); } catch { /* ignore */ }
     saveResume();
     try { flushTime(); } catch { /* ignore */ }
-    toast('Updating...', { progress: true });
+    toast('Updating...', { progress: true, instant: true });
     setTimeout(() => location.reload(), 350);
   }
   if ('serviceWorker' in navigator) {
@@ -12376,21 +12376,20 @@
     if (updChecking) return;
     updChecking = true;
     document.querySelectorAll('.homeupd').forEach((b) => b.classList.add('checking'));
-    toast('Checking for updates...', { progress: true });
+    toast('Checking for updates...', { progress: true, instant: true });
     try {
       if (!swReg && 'serviceWorker' in navigator) { try { swReg = (await navigator.serviceWorker.getRegistration()) || null; } catch { /* ignore */ } }
       if (swReg) await withTimeout(swReg.update().catch(() => {}), 8000); // never let a stuck update() freeze the button
-      await new Promise((res) => setTimeout(res, 1500));
       await withTimeout(versionReady, 5000);
       let live = await withTimeout(readSwVersion(), 8000);
       if (live === 'timeout') live = '';
-      if (!live) { toast('Could not check. Are you offline?'); return; }
+      if (!live) { toast('Could not check. Are you offline?', { instant: true }); return; }
       const newer = !!(appVersion && live !== appVersion); // the files on the server are newer than this page
       const pending = !!(swReg && (swReg.installing || swReg.waiting));
       if (newer && !pending) applyUpdateNow(); // already installed in the background (or no worker): just load it
-      else if (pending || newer) { wantUpdateNow = true; toast('Updating...', { progress: true }); } // applies itself when it finishes installing
-      else toast('Up to date!');
-    } catch { toast('Could not check. Are you offline?'); } finally { updChecking = false; document.querySelectorAll('.homeupd').forEach((b) => b.classList.remove('checking')); }
+      else if (pending || newer) { wantUpdateNow = true; toast('Updating...', { progress: true, instant: true }); } // applies itself when it finishes installing
+      else toast('Up to date!', { instant: true });
+    } catch { toast('Could not check. Are you offline?', { instant: true }); } finally { updChecking = false; document.querySelectorAll('.homeupd').forEach((b) => b.classList.remove('checking')); }
   }
   $('#storage').addEventListener('click', checkForUpdates);
   if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = null; } catch { /* ignore */ } }
