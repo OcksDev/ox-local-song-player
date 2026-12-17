@@ -1004,6 +1004,7 @@
   .disclist { list-style: none; margin: 0; padding: 0; }
   li.discrow .art { width: 52px; height: 52px; border-radius: 8px; margin-left: 4px; }
   li.discrow .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  li.discrow .why { color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   li.discrow .inlib { color: var(--accent); font-weight: 600; }
   li.discrow .act { display: grid; place-items: center; padding: 8px 10px; color: var(--muted); }
   li.discrow .act svg { width: 24px; height: 24px; fill: currentColor; }
@@ -1251,6 +1252,7 @@
   const discCache = new Map(), discShown = new Map(); // genre -> songs found / the ones showing now (Shuffle deals a new set without a new request)
   // A preview is played by the normal player as a temporary song with a negative id (never saved, never counted in stats):
   // it shows in the player bar and full screen player, and has Next / Previous, seek and pause like any song.
+  let discRecSig = '';
   const discSongs = new Map(), discBuilt = new Map(), discPending = new Map(); // id -> preview song / online song id -> preview song / still being prepared
   let discNextId = -1, discList = [], discLoadTid = '';
   let tab = 'home';        // 'discovery' | 'home' | 'songs' | 'artists' | 'profile' (those three are under Home) | 'playlists'
@@ -3308,6 +3310,7 @@
     play: 'M8 5v14l11-7L8 5z',
     list: 'M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z',
     chev: 'M8.59 16.59 13.17 12 8.59 7.41 10 6l6 6-6 6z',
+    star: 'M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z',
     sync: 'M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z'
   };
   // Dynamic playlist: a yellow thunderbolt. DYN looks like a service entry so mkSvcIcon can draw it as a badge.
@@ -3466,11 +3469,11 @@
     ['Classical', 'Classical', 60], ['Reggae', 'Reggae', 120], ['Blues', 'Blues', 225], ['Soundtrack', 'Soundtrack', 170]];
   const DISC_PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7L8 5z"/></svg>';
   const DISC_PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>';
-  const discMap = (r) => ({ id: String(r.trackId), title: r.trackName, artist: r.artistName || '', album: r.collectionName || '', art: String(r.artworkUrl100 || '').replace('100x100', '200x200'), preview: r.previewUrl || '' });
+  const discMap = (r) => ({ id: String(r.trackId), title: r.trackName, artist: r.artistName || '', album: r.collectionName || '', art: String(r.artworkUrl100 || '').replace('100x100', '200x200'), preview: r.previewUrl || '', genre: r.primaryGenreName || '' });
   // returns the songs found, or null when the service could not be reached
   async function discFetch(term, byGenre, limit) {
     let url = 'https://itunes.apple.com/search?media=music&entity=song&limit=' + limit + '&term=' + encodeURIComponent(term);
-    if (byGenre) url += '&attribute=genreIndex';
+    if (byGenre) url += byGenre === 'artist' ? '&attribute=artistTerm' : '&attribute=genreIndex';
     const j = await fetchJson(url, 12000);
     if (!j || !Array.isArray(j.results)) return null;
     const seen = new Set();
@@ -3606,6 +3609,7 @@
     const meta = mkEl('span', 'meta', [t.artist, t.album].filter(Boolean).join(' \u00b7 '));
     if (lib.has(norm(t.title) + '|' + artistKey(t.artist))) meta.appendChild(mkEl('span', 'inlib', ' \u00b7 In your library'));
     pick.append(mkEl('span', 'title', t.title), meta);
+    if (t.why) pick.appendChild(mkEl('span', 'meta why', t.why));
     const toggle = () => discToggle(t, arr);
     pick.addEventListener('click', toggle);
     art.addEventListener('click', toggle);
@@ -3634,6 +3638,60 @@
     if (r === null) discFail = true;
     else { const withPrev = r.filter((x) => x.preview); discCache.set(name, withPrev.length >= 10 ? withPrev : r); discDeal(name); }
     if (tab === 'discovery' && discGenre === name) renderDiscovery();
+  }
+  // Recommended: your most listened artists (plays, time heard, minus skips) give songs you do not have yet, and the genres
+  // those artists sit in give a second batch. Everything comes from the same online catalog, so it needs a connection.
+  async function discBuildRec() {
+    const lib = discLib(), w = new Map();
+    for (const x of songs) {
+      const a = songArtist(x);
+      if (!a) continue;
+      const st = statOf(x.id), k = artistKey(a);
+      const e = w.get(k) || { key: k, name: a, w: 0, n: 0 };
+      e.w += (st.plays || 0) + (st.time || 0) / 400 - 0.7 * (st.skips || 0);
+      e.n++;
+      w.set(k, e);
+    }
+    let top = [...w.values()].filter((e) => e.w > 0).sort((a, b) => b.w - a.w).slice(0, 6);
+    if (!top.length) top = [...w.values()].sort((a, b) => b.n - a.n).slice(0, 6); // nothing played yet: the artists you have most songs of
+    if (!top.length) return [];
+    const seen = new Set(lib), seenId = new Set(), topKeys = new Set(top.map((e) => e.key));
+    const fresh = (t) => {
+      const k = norm(t.title) + '|' + artistKey(t.artist);
+      if (!t.preview || seen.has(k) || seenId.has(t.id)) return false;
+      seen.add(k); seenId.add(t.id);
+      return true;
+    };
+    const res = await Promise.all(top.map((e) => discFetch(e.name, 'artist', 40)));
+    if (res.every((r) => r === null)) return null;
+    const lists = [], genreW = new Map();
+    top.forEach((e, i) => {
+      const r = (res[i] || []).filter((t) => artistKey(t.artist).includes(e.key) || e.key.includes(artistKey(t.artist)));
+      r.forEach((t) => { if (t.genre) genreW.set(t.genre, (genreW.get(t.genre) || 0) + Math.max(e.w, 0.5)); });
+      lists.push(r.filter(fresh).slice(0, 8).map((t) => ({ ...t, why: 'Because you play ' + e.name })));
+    });
+    const genres = [...genreW.entries()].filter(([g]) => !/^music$/i.test(g)).sort((a, b) => b[1] - a[1]).slice(0, 2).map((x) => x[0]);
+    const gres = await Promise.all(genres.map((g) => discFetch(g, 'genre', 60)));
+    genres.forEach((g, i) => {
+      const r = (gres[i] || []).filter((t) => !topKeys.has(artistKey(t.artist)));
+      lists.push(r.filter(fresh).slice(0, 12).map((t) => ({ ...t, why: 'You listen to a lot of ' + g })));
+    });
+    const pool = []; // one from each list in turn, so no single artist fills the page
+    for (let i = 0; lists.some((l) => i < l.length); i++) lists.forEach((l) => { if (i < l.length) pool.push(l[i]); });
+    return pool;
+  }
+  async function discOpenRec() {
+    discGenre = '__rec'; discFail = false;
+    $('main').scrollTop = 0;
+    const sig = String(songs.length);
+    if (discCache.has('__rec') && discRecSig === sig) { renderDiscovery(); return; }
+    discCache.delete('__rec'); discShown.delete('__rec'); discRecSig = sig;
+    renderDiscovery();
+    let pool = null;
+    try { pool = await discBuildRec(); } catch { /* ignore */ }
+    if (pool === null) discFail = true;
+    else { discCache.set('__rec', pool); discShown.set('__rec', pool.slice(0, 30)); }
+    if (tab === 'discovery' && discGenre === '__rec') renderDiscovery();
   }
   function discOnInput(v) {
     discQ = v;
@@ -3677,16 +3735,20 @@
       return;
     }
     if (discGenre) {
-      const g = DISC_GENRES.find((x) => x[0] === discGenre);
+      const isRec = discGenre === '__rec';
+      const g = isRec ? ['__rec'] : DISC_GENRES.find((x) => x[0] === discGenre);
       pin.classList.remove('hidden');
-      pin.appendChild(pinTitleRow('\u2039 Discovery', 'Back to Discovery', discBack, g[0], mkBtn('alias', 'Shuffle', 'Shuffle songs', () => { discDeal(g[0]); $('main').scrollTop = 0; renderDiscovery(); })));
+      pin.appendChild(pinTitleRow('\u2039 Discovery', 'Back to Discovery', discBack, isRec ? 'Recommended' : g[0], mkBtn('alias', 'Shuffle', 'Shuffle songs', () => { discDeal(g[0]); $('main').scrollTop = 0; renderDiscovery(); })));
       const shown = discShown.get(g[0]);
       if (discFail && !discCache.has(g[0])) note('Could not reach the music search. Check your connection and try again.');
-      else if (!shown) note('Loading\u2026');
-      else if (!shown.length) note('No songs found for this genre.');
-      else list(shown, 'Tap a song for a 30 second preview');
+      else if (!shown) note(isRec ? 'Finding songs you might like\u2026' : 'Loading\u2026');
+      else if (!shown.length) note(isRec ? 'Nothing to recommend yet. Add and play some songs, then check back.' : 'No songs found for this genre.');
+      else list(shown, isRec ? 'Picked from what you listen to \u00b7 tap a song for a 30 second preview' : 'Tap a song for a 30 second preview');
       return;
     }
+    const recCard = mkHomeCard(HOME_ICON.star, 'Recommended for you', 'Songs you may like, from what you listen to', () => discOpenRec());
+    recCard.classList.add('hempty'); // keep its hint visible
+    box.appendChild(recCard);
     box.appendChild(mkEl('div', 'discsub', 'Browse by genre'));
     const grid = mkEl('div', 'discgrid');
     DISC_GENRES.forEach(([name, , hue]) => {
