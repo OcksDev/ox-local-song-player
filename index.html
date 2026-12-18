@@ -996,9 +996,10 @@
   /* Discovery: search songs online (30 second previews) and browse by genre */
   .discoverypage { padding: 8px 2px 140px; }
   .discgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding-top: 4px; }
-  .discchips { touch-action: pan-x; overscroll-behavior-x: contain; display: flex; gap: 8px; overflow-x: auto; padding: 4px 6px 10px; scrollbar-width: none; }
+  .discchips { touch-action: pan-x; overscroll-behavior-x: contain; display: flex; gap: 8px; overflow-x: auto; padding: 4px 6px 10px; scrollbar-width: none; cursor: grab; }
+  .discchips.dragging, .discchips.dragging .discchip { cursor: grabbing; }
   .discchips::-webkit-scrollbar { display: none; }
-  .discchip { flex: none; border: 1px solid var(--line, rgba(128,128,128,.35)); background: transparent; color: inherit; border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+  .discchip { flex: none; border: 1px solid var(--line, rgba(128,128,128,.35)); background: transparent; color: inherit; border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; user-select: none; -webkit-user-select: none; }
   .discchip.on { background: var(--accent, #7c5cff); border-color: transparent; color: #fff; }
   .discsub { margin: 6px 6px 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
   .discgenre { min-height: 84px; border: 0; border-radius: 18px; padding: 12px 14px; color: #fff; font: inherit; font-size: 18px; font-weight: 800;
@@ -3514,9 +3515,12 @@
   function discGenreRank() {
     const broad = {};
     try {
-      const per = new Map();
-      for (const x of songs) { const k = artistKey(songArtist(x)); per.set(k, (per.get(k) || 0) + 1 + (statOf(x.id).plays || 0)); }
-      for (const [k, w] of per) { const m = discArtGen[k]; if (!m) continue; const gs = Object.keys(m); gs.forEach((g) => { broad[g] = (broad[g] || 0) + w / gs.length; }); }
+      for (const x of songs) {
+        const w = 1 + (statOf(x.id).plays || 0), m = discMeta[discMetaKey(x)];
+        if (m && m.g) { broad[m.g] = (broad[m.g] || 0) + w; continue; }
+        const am = discArtGen[artistKey(songArtist(x))]; // a song not looked up yet: the genres its catalog entries were filed under
+        if (am) { const gs = Object.keys(am); gs.forEach((g) => { broad[g] = (broad[g] || 0) + w / gs.length; }); }
+      }
     } catch { /* ignore */ }
     const parent = {};
     for (const [p, v] of Object.entries(DISC_PARENT)) v.split('|').forEach((n) => { parent[n.trim()] = p; });
@@ -3693,9 +3697,11 @@
     if (tab === 'discovery' && discGenre === name) renderDiscovery();
   }
   // ---------- Recommended: an endless list built from what you listen to ----------
-  // Your most listened artists (plays, time heard, minus skips) give songs you do not have yet, and the genres those artists sit in
-  // give more. When a source runs dry the next artists / genres are added, so the list keeps finding more as you scroll.
-  // Your choices from the song menu are kept on this device. "Similar" means the same genre (and the same artist), as the catalog has no sound data.
+  // Your most listened SONGS (plays, time heard, minus skips) are looked up in the catalog for their genre and year. Those give a taste
+  // profile: which genres you play most and from which years. Songs you do not have yet are found in those genres and ranked by how well
+  // their genre and year fit the songs you play. The artist who made a song plays no part in what is recommended.
+  // When a genre runs dry the next one is added, so the list keeps finding more as you scroll.
+  // Your choices from the song menu are kept on this device. "Similar" means the same genre and era, as the catalog has no sound data.
   const DISC_PREF_KEY = 'oxlsp-disc-prefs';
   const discPrefs = (() => {
     let o = {};
@@ -3722,43 +3728,82 @@
     R.seen.add(k); R.seenId.add(t.id);
     return true;
   }
+  // ----- what the catalog says about each of YOUR songs: its genre and year (kept on this device) -----
+  const DISC_META_KEY = 'oxlsp-disc-songmeta';
+  let discMeta = {};
+  try { discMeta = JSON.parse(localStorage.getItem(DISC_META_KEY)) || {}; } catch { /* ignore */ }
+  const discMetaMiss = new Set(); // songs the catalog could not match this session (tried again next time the app opens)
+  const discMetaKey = (x) => norm(songTitle(x)) + '|' + artistKey(songArtist(x));
+  // the artist name is only used to FIND this exact song in the catalog; what is stored is the song's own genre and year
+  async function discResolveMeta(x) {
+    const key = discMetaKey(x), nt = norm(songTitle(x)), ak = artistKey(songArtist(x));
+    const r = await discFetch((songTitle(x) + ' ' + songArtist(x)).trim(), false, 8);
+    if (r === null) return; // offline: try again later
+    const hit = r.find((t) => norm(t.title) === nt && t.genre && (!ak || artistKey(t.artist).includes(ak) || ak.includes(artistKey(t.artist))));
+    if (hit) discMeta[key] = { g: hit.genre, y: hit.released ? new Date(hit.released).getFullYear() : 0 };
+    else discMetaMiss.add(key);
+  }
+  // how much a song of yours says about your taste: recent listens count more (half-life about 4 months), skips count against it
+  function discSongVal(x, nowMs) {
+    const st = statOf(x.id);
+    let rec = 0;
+    for (const ts of (st.hist || [])) rec += Math.pow(0.5, Math.max(0, nowMs - ts) / (120 * 864e5));
+    const skipRate = (st.skips || 0) / Math.max(1, (st.plays || 0) + (st.skips || 0));
+    return 0.3 + (st.plays || 0) * 0.5 + rec + (st.time || 0) / 400 - 1.5 * skipRate * Math.min(4, st.skips || 0);
+  }
+  // the taste profile: { genres: Map genre -> weight, pts: [{ g, y, w }] } from your top songs. fetchMissing looks up songs not known yet.
+  async function discTaste(fetchMissing) {
+    const nowMs = Date.now();
+    const top = songs.map((x) => ({ x, v: discSongVal(x, nowMs), key: discMetaKey(x) })).sort((a, b) => b.v - a.v).slice(0, 40);
+    if (fetchMissing) {
+      const need = top.filter((r) => !discMeta[r.key] && !discMetaMiss.has(r.key)).slice(0, 24);
+      for (let i = 0; i < need.length; i += 6) await Promise.all(need.slice(i, i + 6).map((r) => discResolveMeta(r.x).catch(() => {})));
+      if (need.length) { try { localStorage.setItem(DISC_META_KEY, JSON.stringify(discMeta)); } catch { /* ignore */ } }
+    }
+    const genres = new Map(), pts = [];
+    for (const r of top) {
+      const m = discMeta[r.key];
+      if (!m || !m.g) continue;
+      if (r.v > 0) { genres.set(m.g, (genres.get(m.g) || 0) + r.v); pts.push({ g: m.g, y: m.y || 0, w: r.v }); }
+      else genres.set(m.g, (genres.get(m.g) || 0) - 0.5 * Math.abs(r.v)); // songs you keep skipping pull their genre down
+    }
+    let maxG = 0; genres.forEach((v) => { if (v > maxG) maxG = v; });
+    return { genres, pts, maxG };
+  }
+  // how well a catalog song fits the songs you play: its genre's share of your listening, and how close its year is to the years of your songs
+  function discFit(P, t) {
+    if (!P || !P.pts.length) return 0;
+    const y = t.released ? new Date(t.released).getFullYear() : 0;
+    let era = 0.5;
+    if (y) {
+      let s = 0, n = 0;
+      for (const p of P.pts) { if (!p.y) continue; const k = p.w * (p.g === t.genre ? 1 : 0.35); n += k; s += k * Math.exp(-Math.pow((y - p.y) / 5, 2) / 2); }
+      if (n) era = s / n;
+    }
+    return 0.6 * era + 0.4 * Math.max(0, (P.genres.get(t.genre) || 0) / (P.maxG || 1));
+  }
   // genres picked on the Recommended page (empty = recommend from what you listen to)
   let discRecGen = [];
   try { discRecGen = (JSON.parse(localStorage.getItem('oxlsp-disc-recgen')) || []).filter((n) => DISC_GENRES.some((g) => g[0] === n)); } catch { /* ignore */ }
   async function discRecInit(randomize) {
     if (discRecGen.length) return discRecGenreInit();
-    const lib = discLib(), w = new Map();
-    const nowMs = Date.now();
-    for (const x of songs) {
-      const st = statOf(x.id);
-      let rec = 0; // recent listens count more (half-life about 4 months)
-      for (const ts of (st.hist || [])) rec += Math.pow(0.5, Math.max(0, nowMs - ts) / (120 * 864e5));
-      const skipRate = (st.skips || 0) / Math.max(1, (st.plays || 0) + (st.skips || 0));
-      const val = 0.3 + (st.plays || 0) * 0.5 + rec + (st.time || 0) / 400 - 1.5 * skipRate * Math.min(4, st.skips || 0);
-      const names = (() => { try { return songCredits(x); } catch { return [songArtist(x)]; } })().filter(Boolean);
-      names.forEach((a, ix) => {
-        const k = artistKey(a);
-        if (!k) return;
-        const e = w.get(k) || { key: k, name: a, w: 0, n: 0 };
-        e.w += ix === 0 ? val : val * 0.5;
-        e.n++;
-        w.set(k, e);
-      });
+    const P = await discTaste(true);
+    let order = [...P.genres.entries()].filter(([g, v]) => g && !/^music$/i.test(g) && v > 0).map(([g, v]) => ({ g, w: v })).sort((a, b) => b.w - a.w);
+    if (randomize && order.length > 3) { // a refresh starts from a weighted random pick of your top genres, so it differs each time
+      const head = order.slice(0, 6).map((e) => ({ e, r: Math.pow(Math.random(), 1 / Math.max(e.w, 0.3)) })).sort((a, b) => b.r - a.r).map((x) => x.e);
+      order = head.concat(order.slice(6));
     }
-    let order = [...w.values()].filter((e) => e.w > 0).sort((a, b) => b.w - a.w);
-    if (!order.length) order = [...w.values()].sort((a, b) => b.n - a.n); // nothing played yet: the artists you have most songs of
-    if (randomize && order.length > 6) { // a refresh starts from a weighted random pick of your top artists, so it differs each time
-      const head = order.slice(0, 18).map((e) => ({ e, r: Math.pow(Math.random(), 1 / Math.max(e.w, 0.3)) })).sort((a, b) => b.r - a.r).map((x) => x.e);
-      order = head.concat(order.slice(18));
-    }
-    const R = { seen: new Set(lib), libN: songs.length, seenId: new Set(), sources: [], queue: [], shown: [], order, aPos: 0, genreUsed: new Set(), done: false, fails: 0 };
-    if (!order.length) { R.done = true; return R; }
-    await discRecExpand(R, 6, 2);
+    // after your genres, the other broad genres (the ones you play most first) so the list never runs dry
+    const rk = discGenreRank(), have = new Set(order.map((e) => e.g)), floor = Math.max(0.3, (order.length ? order[order.length - 1].w : 1) * 0.5);
+    DISC_GENRES.filter((g) => !g[3] && !have.has(g[1])).sort((a, b) => (rk[b[0]] || 0) - (rk[a[0]] || 0)).forEach((g) => order.push({ g: g[1], w: floor * 0.5 }));
+    const R = { seen: new Set(discLib()), libN: songs.length, seenId: new Set(), sources: [], queue: [], shown: [], order, aPos: 0, done: false, fails: 0, P };
+    await discRecExpand(R, 4);
     return R;
   }
   // genre mode: every picked genre is a source, mixed together, best fit first; same filters as the normal mix
   async function discRecGenreInit() {
-    const R = { seen: new Set(discLib()), libN: songs.length, seenId: new Set(), sources: [], queue: [], shown: [], order: [], aPos: 0, genreUsed: new Set(), done: false, fails: 0, genreMode: true };
+    const P = await discTaste(false); // only what is already known: no lookups of your songs here
+    const R = { seen: new Set(discLib()), libN: songs.length, seenId: new Set(), sources: [], queue: [], shown: [], order: [], aPos: 0, done: false, fails: 0, genreMode: true, P };
     const gs = discRecGen.map((n) => DISC_GENRES.find((g) => g[0] === n)).filter(Boolean);
     const res = await Promise.all(gs.map(async (g) => {
       let r = await discFetch(g[1], !g[3], 200);
@@ -3767,45 +3812,33 @@
     }));
     gs.forEach((g, i) => {
       if (res[i] === null) { R.fails++; return; }
-      const list = res[i].slice();
-      for (let j = list.length - 1; j > 0; j--) { const k = Math.floor(Math.random() * (j + 1)); [list[j], list[k]] = [list[k], list[j]]; }
-      // artists you play a lot come first inside each genre
-      const aw = (t) => { const k = artistKey(t.artist); let v = 0; for (const x of songs) if (artistKey(songArtist(x)) === k) { v += 1 + (statOf(x.id).plays || 0); } return v; };
-      list.sort((a, b) => aw(b) - aw(a) + (Math.random() - 0.5) * 2);
-      R.sources.push({ kind: 'genre', g: g[0], i: 0, list });
+      R.sources.push({ kind: 'genre', g: g[0], w: 1, i: 0, list: discRank(R, res[i]) });
     });
     if (!R.sources.length) R.done = true;
     return R;
   }
-  // adds more artist sources and genre sources (each one fetched once, 200 songs deep)
-  async function discRecExpand(R, na, ng) {
-    const arts = R.order.slice(R.aPos, R.aPos + na);
-    R.aPos += arts.length;
-    const aRes = await Promise.all(arts.map((e) => discFetch(e.name, 'artist', 200)));
-    arts.forEach((e, i) => {
-      const r = aRes[i];
-      if (r === null) { R.fails++; return; }
-      R.sources.push({ kind: 'artist', e, i: 0, list: r.filter((t) => { const k = artistKey(t.artist); return k.includes(e.key) || e.key.includes(k); }) });
-    });
-    const gw = new Map();
-    for (const src of R.sources) if (src.kind === 'artist') for (const t of src.list.slice(0, 40)) if (t.genre) gw.set(t.genre, (gw.get(t.genre) || 0) + Math.max(src.e.w, 0.5) / 40);
-    for (const g of Object.keys(discPrefs.lg)) gw.set(g, (gw.get(g) || 0) + (discPrefs.lg[g] || 0) * 2);
-    const gens = [...gw.entries()].filter(([g]) => !/^music$/i.test(g) && !R.genreUsed.has(g)).map(([g, v]) => [g, v - 2 * (discPrefs.dg[g] || 0)])
-      .filter((x) => x[1] > 0).sort((x, y) => y[1] - x[1]).slice(0, ng).map((x) => x[0]);
-    gens.forEach((g) => R.genreUsed.add(g));
-    const gRes = await Promise.all(gens.map((g) => discFetch(g, 'genre', 200)));
-    gens.forEach((g, i) => { if (gRes[i]) R.sources.push({ kind: 'genre', g, i: 0, list: gRes[i] }); else R.fails++; });
+  // a genre's songs, the ones that fit the songs you play best first (with some randomness, so a refresh differs)
+  function discRank(R, list) {
+    const fit = new Map(list.map((t) => [t, discFit(R.P, t) + (Math.random() - 0.5) * 0.5]));
+    return list.slice().sort((a, b) => fit.get(b) - fit.get(a));
+  }
+  // adds the next genres as sources (each one fetched once, 200 songs deep)
+  async function discRecExpand(R, ng) {
+    const gens = R.order.slice(R.aPos, R.aPos + ng);
+    R.aPos += gens.length;
+    const res = await Promise.all(gens.map((e) => discFetch(e.g, 'genre', 200)));
+    gens.forEach((e, i) => { if (res[i]) R.sources.push({ kind: 'genre', g: e.g, w: e.w, i: 0, list: discRank(R, res[i]) }); else R.fails++; });
   }
   // one round: a few new songs from every source in turn, best fit first
   async function discRecRound(R) {
     let alive = R.sources.filter((x) => x.i < x.list.length);
-    if (!R.genreMode && alive.length < 3 && (R.aPos < R.order.length || R.genreUsed.size < 12)) {
-      await discRecExpand(R, 3, 1);
+    if (!R.genreMode && alive.length < 3 && R.aPos < R.order.length) {
+      await discRecExpand(R, 2);
       alive = R.sources.filter((x) => x.i < x.list.length);
     }
     if (!alive.length) { R.done = true; return; }
     const batches = alive.map((x) => {
-      const out = [], k = x.kind === 'artist' ? 4 : 6;
+      const out = [], k = R.genreMode ? 6 : 2 + Math.round(5 * Math.min(1, (x.w || 0) / (R.order[0] ? R.order[0].w : 1))); // the genres you play most give the most
       while (x.i < x.list.length && out.length < k) { const t = x.list[x.i++]; if (discFresh(R, t)) out.push(t); }
       return out;
     });
@@ -3814,7 +3847,7 @@
     const cnt = new Map();
     R.shown.concat(R.queue).forEach((t) => { const k = artistKey(t.artist); cnt.set(k, (cnt.get(k) || 0) + 1); });
     const jit = new Map(items.map((t) => [t, Math.random() * 0.8]));
-    items.sort((x, y) => (discScore(y) + jit.get(y)) - (discScore(x) + jit.get(x)));
+    items.sort((x, y) => (discScore(y) + 2 * discFit(R.P, y) + jit.get(y)) - (discScore(x) + 2 * discFit(R.P, x) + jit.get(x)));
     const kept = []; // at most 2 per artist per batch, and 6 in all, keeps the mix varied
     for (const t of items) { const k = artistKey(t.artist), c = cnt.get(k) || 0; if (c >= 6) continue; cnt.set(k, c + 1); kept.push(t); }
     R.queue.push(...kept);
@@ -3852,10 +3885,29 @@
     const rk = discGenreRank();
     const order = DISC_GENRES.map((g, i) => [g[0], i]).sort((a, b) => ((discRecGen.includes(b[0]) ? 1e9 : 0) + rk[b[0]]) - ((discRecGen.includes(a[0]) ? 1e9 : 0) + rk[a[0]]) || a[1] - b[1]).map((x) => x[0]);
     bar.addEventListener('wheel', (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { bar.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
-    if (Object.keys(discArtGen).length < 3 && !discGenSeeded) { // first time: look up the genres of your top artists once
+    // click-drag with a mouse scrolls the genres (touch already scrolls natively); a drag never counts as a click on a genre
+    let dragSwallow = false;
+    bar.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse' || e.button !== 0) return;
+      const x0 = e.clientX, s0 = bar.scrollLeft;
+      let moved = false;
+      const move = (ev) => {
+        const dx = ev.clientX - x0;
+        if (!moved && Math.abs(dx) < 5) return;
+        if (!moved) { moved = true; bar.classList.add('dragging'); }
+        bar.scrollLeft = s0 - dx;
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+        bar.classList.remove('dragging');
+        if (moved) { dragSwallow = true; setTimeout(() => { dragSwallow = false; }, 0); }
+      };
+      window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+    });
+    bar.addEventListener('click', (e) => { if (dragSwallow) { e.stopPropagation(); e.preventDefault(); } }, true);
+    if (Object.keys(discMeta).length < 3 && !discGenSeeded) { // first time: look up the genres of your top songs once
       discGenSeeded = true;
-      const top = {}; songs.forEach((x) => { const a = songArtist(x); if (a) top[a] = (top[a] || 0) + 1 + (statOf(x.id).plays || 0); });
-      Promise.all(Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 8).map((e) => discFetch(e[0], 'artist', 25))).then(() => { if (tab === 'discovery' && discGenre === '__rec') renderDiscovery(); });
+      discTaste(true).then(() => { if (tab === 'discovery' && discGenre === '__rec') renderDiscovery(); }).catch(() => {});
     }
     order.forEach((n) => chip(n, discRecGen.includes(n), () => set(discRecGen.includes(n) ? discRecGen.filter((x) => x !== n) : discRecGen.concat(n))));
     return bar;
@@ -3926,7 +3978,6 @@
     else if (kind === 'songsim') {
       add(P.hs, t.id);
       if (g) P.dg[g] = (P.dg[g] || 0) + 1;
-      P.da[ak] = (P.da[ak] || 0) + 1;
       toast('Hidden, and fewer songs like it');
     } else if (kind === 'artist') { add(P.ha, ak); toast('Artist hidden'); }
     else if (kind === 'artistsim') {
@@ -7157,16 +7208,20 @@
     if (desktop) launchRelay();
     syncOpen(AUTO_ROOM, false, null, { key: syncKey(), quiet: true, wait: 3 * 60 * 1000, starting: desktop });
   }
+  // a PC (mouse + hover) keeps its ntfy stream open while the window is minimized or behind others; only a phone pauses it in the background
+  const isDesktopPc = () => !!(window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches);
   function wakeListen() {
     if (wakeStop || !syncKey() || !autoSyncOn()) return;
-    let stopped = false, ctl = null;
-    wakeStop = () => { stopped = true; wakeStop = null; try { if (ctl) ctl.abort(); } catch { /* ignore */ } };
+    let stopped = false, ctl = null, unlock = null;
+    wakeStop = () => { stopped = true; wakeStop = null; try { if (ctl) ctl.abort(); } catch { /* ignore */ } try { if (unlock) unlock(); } catch { /* ignore */ } };
+    // holding a Web Lock stops Chrome / Edge from freezing the page while it is minimized, which would cut the stream
+    if (isDesktopPc() && navigator.locks && navigator.locks.request) { try { navigator.locks.request('oxlsp-wake-keepalive', () => new Promise((res) => { unlock = res; if (stopped) res(); })).catch(() => {}); } catch { /* ignore */ } }
     (async () => {
       let km;
       try { km = await keyMaterial(syncKey()); } catch { wakeStop = null; return; }
       let fails = 0;
       while (!stopped) {
-        if (navigator.onLine === false || document.hidden) { await new Promise((r2) => setTimeout(r2, 15000)); continue; } // no stream while offline or in the background
+        if (navigator.onLine === false || (document.hidden && !isDesktopPc())) { await new Promise((r2) => setTimeout(r2, 15000)); continue; } // no stream while offline, or in the background on a phone
         ctl = new AbortController();
         const timer = setTimeout(() => ctl.abort(), 120000), began = Date.now();
         let good = false;
@@ -8408,6 +8463,8 @@
     syncOpen(AUTO_ROOM, false, null, { key: syncKey(), quiet: true });
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { try { if (wakeStop) wakeStop(); if (libraryLoaded) wakeListen(); } catch { /* ignore */ } setTimeout(() => { try { autoSyncStart(); } catch { /* ignore */ } }, 1500); } });
+  // the network came back (or the PC woke from sleep): the old stream is dead, so open a fresh one right away
+  window.addEventListener('online', () => { try { if (wakeStop) wakeStop(); if (libraryLoaded) wakeListen(); } catch { /* ignore */ } });
 
   function openCodeMenu() {
     syncPanel((panel) => {
