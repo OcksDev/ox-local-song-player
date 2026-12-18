@@ -560,8 +560,13 @@ async function announce(base) {
     const aes = await crypto.webcrypto.subtle.importKey('raw', sha('oxlsp/aes/' + cfg.key), 'AES-GCM', false, ['encrypt']);
     const iv = crypto.randomBytes(12);
     const ct = Buffer.from(await crypto.webcrypto.subtle.encrypt({ name: 'AES-GCM', iv }, aes, Buffer.from(JSON.stringify({ u: base, t: Date.now() }))));
-    const r = await fetch('https://ntfy.sh/' + topic, { method: 'POST', body: Buffer.concat([iv, ct]).toString('base64url'), signal: AbortSignal.timeout(8000) });
-    if (!r.ok) throw new Error('ntfy.sh answered ' + r.status);
+    // the app reads the mailbox on ntfy.envs.net; ntfy.sh is also posted to for older app versions. One success is enough.
+    const body = Buffer.concat([iv, ct]).toString('base64url');
+    const errs = []; let okAny = false;
+    for (const host of ['https://ntfy.envs.net/', 'https://ntfy.sh/']) {
+      try { const r = await fetch(host + topic, { method: 'POST', body, signal: AbortSignal.timeout(8000) }); if (r.ok) okAny = true; else errs.push(host + ' answered ' + r.status); } catch (e) { errs.push(host + ' ' + e.message); }
+    }
+    if (!okAny) throw new Error(errs.join('; '));
     if (base) { lastAnnounce = 'ok ' + new Date().toISOString(); log('announced ' + base + ' through your sync key'); }
     return true;
   } catch (e) { lastAnnounce = 'failed: ' + e.message; log('could not announce the relay address (' + e.message + ')'); return false; }
