@@ -3513,6 +3513,12 @@
     'Hip-Hop/Rap': 'Trap|Phonk|Drill|Grime|Boom Bap', 'R&B/Soul': 'Funk|Disco|Neo Soul|Gospel|Afrobeats', Pop: 'Hyperpop|J-Pop|City Pop', Latin: 'Reggaeton', Jazz: 'Bossa Nova', Country: 'Bluegrass|Folk', Soundtrack: 'Anime|Video Game Music', Reggae: 'Ska|Dancehall' };
   // how much you listen to each genre: plays of the songs of artists seen in it (niche genres borrow part of their broad genre's share)
   function discGenreRank() {
+    const TP = discTasteSync();
+    if (TP.tgNorm) { // subgenre tags of your own songs are known: order by how much of YOUR listening each genre holds
+      const sc = {};
+      DISC_GENRES.forEach((g) => { sc[g[0]] = (TP.tg.get(g[0]) || 0) + 2 * (discPrefs.lg[g[1]] || 0); });
+      return sc;
+    }
     const broad = {};
     try {
       for (const x of songs) {
@@ -3751,28 +3757,170 @@
     const skipRate = (st.skips || 0) / Math.max(1, (st.plays || 0) + (st.skips || 0));
     return 0.3 + (st.plays || 0) * 0.5 + rec + (st.time || 0) / 400 - 1.5 * skipRate * Math.min(4, st.skips || 0);
   }
-  // the taste profile: { genres: Map genre -> weight, pts: [{ g, y, w }] } from your top songs. fetchMissing looks up songs not known yet.
-  async function discTaste(fetchMissing) {
+  // ----- subgenre tags from MusicBrainz (free, no key, they ask for at most about 1 request a second), kept on this device -----
+  // The catalog only files songs under broad genres (Metal), so the subgenre (Thrash, Groove, Metalcore ...) comes from here.
+  // Your own songs are tagged first. Candidates are tagged by the genre tags of their artist, only to tell what kind of song it is.
+  const DISC_TAG_KEY = 'oxlsp-disc-tags';
+  let discTags = {};
+  try { discTags = JSON.parse(localStorage.getItem(DISC_TAG_KEY)) || {}; } catch { /* ignore */ }
+  const discTagMiss = new Set(); // lookups that failed this session (tried again the next time the app opens)
+  const mbQueue = [];
+  let mbRun = false, mbLast = 0, mbPause = 0, mbDirty = 0, mbTickT = null, discTagHandler = null, discTagVer = 0;
+  const mbSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const discTagSave = () => { mbDirty = 0; try { localStorage.setItem(DISC_TAG_KEY, JSON.stringify(discTags)); } catch { /* ignore */ } };
+  async function mbGet(path) { // one request at a time, at least 1.1 s apart; null when it could not be answered
+    const wait = Math.max(mbLast + 1100, mbPause) - Date.now();
+    if (wait > 0) await mbSleep(wait);
+    mbLast = Date.now();
+    const c = new AbortController(), t = setTimeout(() => c.abort(), 10000);
+    try {
+      const r = await fetch('https://musicbrainz.org/ws/2/' + path + '&fmt=json', { signal: c.signal, headers: { Accept: 'application/json' } });
+      if (r.status === 503 || r.status === 429) { mbPause = Date.now() + 30000; return null; } // asked to slow down
+      return r.ok ? await r.json() : null;
+    } catch { return null; } finally { clearTimeout(t); }
+  }
+  const mbTags = (o) => ((o && o.genres) || []).concat((o && o.tags) || []).filter((x) => x && x.name)
+    .map((x) => [String(x.name).toLowerCase(), Math.max(1, x.count | 0)]).sort((p, q) => q[1] - p[1]).slice(0, 8);
+  const mbQ = (field, v) => field + ':"' + String(v).replace(/["\\]/g, ' ') + '"';
+  const discTagArtistTask = (name) => async () => {
+    const ak = artistKey(name), key = 'a|' + ak;
+    if (discTags[key]) return;
+    const j = await mbGet('artist?limit=3&query=' + encodeURIComponent(mbQ('artist', name)));
+    if (!j) { discTagMiss.add(key); return; }
+    const hit = (j.artists || []).find((x) => (x.score || 0) >= 85 && (artistKey(x.name).includes(ak) || ak.includes(artistKey(x.name))));
+    discTags[key] = hit ? mbTags(hit) : [];
+  };
+  const discTagSongTask = (x) => async () => {
+    const key = 's|' + discMetaKey(x), nt = norm(songTitle(x));
+    if (discTags[key]) return;
+    const j = await mbGet('recording?limit=3&query=' + encodeURIComponent(mbQ('recording', songTitle(x)) + ' AND ' + mbQ('artist', songArtist(x))));
+    if (!j) { discTagMiss.add(key); return; }
+    const hit = (j.recordings || []).find((r) => (r.score || 0) >= 85 && norm(r.title) === nt);
+    const tags = hit ? mbTags(hit) : [];
+    if (tags.length) { discTags[key] = tags; return; }
+    await discTagArtistTask(songArtist(x))(); // the song itself has no tags there: the genre tags of its artist
+    discTags[key] = [];
+  };
+  function mbEnqueue(key, pri, fn) {
+    if (discTags[key] || discTagMiss.has(key)) return Promise.resolve();
+    let t = mbQueue.find((q) => q.key === key);
+    if (t) { t.pri = Math.max(t.pri, pri); return t.p; }
+    t = { key, pri, fn };
+    t.p = new Promise((res) => { t.res = res; });
+    mbQueue.push(t);
+    mbKick();
+    return t.p;
+  }
+  async function mbKick() {
+    if (mbRun) return;
+    mbRun = true;
+    try {
+      while (mbQueue.length) {
+        mbQueue.sort((p, q) => q.pri - p.pri);
+        const t = mbQueue.shift();
+        try { await t.fn(); } catch { /* ignore */ }
+        t.res();
+        discTagVer++;
+        if (++mbDirty >= 5) discTagSave();
+        if (!mbTickT) mbTickT = setTimeout(() => { mbTickT = null; try { if (discTagHandler) discTagHandler(); } catch { /* ignore */ } }, 2500);
+      }
+    } finally { mbRun = false; discTagSave(); }
+  }
+  const nz = (t) => String(t).toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+  let discVocab = null, discParentOf = null;
+  function discVocabInit() {
+    discVocab = DISC_GENRES.map((g) => ({ name: g[0], k: ' ' + nz(g[0]) + ' ', n: nz(g[0]).split(' ').length }));
+    const alias = { 'hip hop': 'Hip-Hop / Rap', hiphop: 'Hip-Hop / Rap', rap: 'Hip-Hop / Rap', rnb: 'R&B / Soul', 'r and b': 'R&B / Soul', soul: 'R&B / Soul', edm: 'Electronic', electronica: 'Electronic',
+      'heavy metal': 'Metal', 'alternative rock': 'Alternative', 'alt rock': 'Alternative', kpop: 'K-Pop', lofi: 'Lo-fi', dnb: 'Drum & Bass', 'drum n bass': 'Drum & Bass', jungle: 'Drum & Bass', 'hard rock': 'Hard Rock' };
+    for (const [k, n] of Object.entries(alias)) discVocab.push({ name: n, k: ' ' + k + ' ', n: k.split(' ').length });
+    discParentOf = {};
+    for (const [p, v] of Object.entries(DISC_PARENT)) { const pg = DISC_GENRES.find((g) => g[1] === p); if (pg) v.split('|').forEach((n) => { discParentOf[n.trim()] = pg[0]; }); }
+  }
+  // tags -> { genre name: weight } over the genres this page knows, the most specific genre in each tag (melodic death metal -> Death Metal),
+  // plus a smaller share to its broad genre. Weights add up to about 1.
+  const discVecCache = new WeakMap();
+  function discTagVec(tags) {
+    if (!tags || !tags.length) return null;
+    const hit = discVecCache.get(tags);
+    if (hit) return hit;
+    if (!discVocab) discVocabInit();
+    const m = new Map();
+    let tot = 0;
+    for (const [tg, c] of tags) {
+      const k = ' ' + nz(tg) + ' ';
+      let best = [], bn = 0;
+      for (const v of discVocab) { if (!k.includes(v.k)) continue; if (v.n > bn) { bn = v.n; best = [v]; } else if (v.n === bn) best.push(v); }
+      if (!best.length) continue; // not a genre (a country, a decade, "seen live" ...)
+      const names = [...new Set(best.map((v) => v.name))];
+      names.forEach((n) => { m.set(n, (m.get(n) || 0) + c / names.length); if (discParentOf[n]) m.set(discParentOf[n], (m.get(discParentOf[n]) || 0) + 0.3 * c / names.length); });
+      tot += c;
+    }
+    let out = null;
+    if (tot) { let sq = 0; m.forEach((v, n) => { v /= tot; m.set(n, v); sq += v * v; }); out = { m, norm: Math.sqrt(sq) }; }
+    discVecCache.set(tags, out || { m: new Map(), norm: 0 });
+    return out;
+  }
+  const discSongTagsOf = (x) => { const t = discTags['s|' + discMetaKey(x)]; return t && t.length ? t : (discTags['a|' + artistKey(songArtist(x))] || null); };
+  // the taste profile: { genres: Map genre -> weight, pts: [{ g, y, w }], tg: Map subgenre -> weight } from your top songs (no network)
+  let discPSig = '', discPVal = null;
+  function discTasteSync() {
+    const sig = songs.length + '|' + Object.keys(discMeta).length + '|' + discTagVer + '|' + Object.keys(discTags).length;
+    if (discPVal && discPSig === sig) return discPVal;
     const nowMs = Date.now();
     const top = songs.map((x) => ({ x, v: discSongVal(x, nowMs), key: discMetaKey(x) })).sort((a, b) => b.v - a.v).slice(0, 40);
+    const genres = new Map(), pts = [], tg = new Map();
+    for (const r of top) {
+      const m = discMeta[r.key];
+      if (m && m.g) {
+        if (r.v > 0) { genres.set(m.g, (genres.get(m.g) || 0) + r.v); pts.push({ g: m.g, y: m.y || 0, w: r.v }); }
+        else genres.set(m.g, (genres.get(m.g) || 0) - 0.5 * Math.abs(r.v)); // songs you keep skipping pull their genre down
+      }
+      const vec = discTagVec(discSongTagsOf(r.x));
+      if (vec && vec.m.size) vec.m.forEach((w, n) => tg.set(n, (tg.get(n) || 0) + (r.v > 0 ? r.v : 0.5 * r.v) * w));
+    }
+    let maxG = 0; genres.forEach((v) => { if (v > maxG) maxG = v; });
+    let sq = 0; tg.forEach((v, n) => { if (v <= 0) tg.delete(n); else sq += v * v; });
+    discPVal = { genres, pts, maxG, tg, tgNorm: Math.sqrt(sq) };
+    discPSig = sig;
+    return discPVal;
+  }
+  // looks up the catalog genre / year and the subgenre tags of your top songs. Returns when done or after waitMs (lookups go on in the background).
+  async function discTaste(fetchMissing, waitMs) {
     if (fetchMissing) {
+      const nowMs = Date.now();
+      const top = songs.map((x) => ({ x, v: discSongVal(x, nowMs), key: discMetaKey(x) })).sort((a, b) => b.v - a.v).slice(0, 40);
       const need = top.filter((r) => !discMeta[r.key] && !discMetaMiss.has(r.key)).slice(0, 24);
       for (let i = 0; i < need.length; i += 6) await Promise.all(need.slice(i, i + 6).map((r) => discResolveMeta(r.x).catch(() => {})));
       if (need.length) { try { localStorage.setItem(DISC_META_KEY, JSON.stringify(discMeta)); } catch { /* ignore */ } }
+      const jobs = top.slice(0, 30).filter((r) => !discTags['s|' + r.key]).map((r) => mbEnqueue('s|' + r.key, 1000 + r.v, discTagSongTask(r.x)));
+      const all = Promise.all(jobs);
+      if (jobs.length && waitMs) await Promise.race([all, mbSleep(waitMs)]);
+      discTaste.pending = all;
     }
-    const genres = new Map(), pts = [];
-    for (const r of top) {
-      const m = discMeta[r.key];
-      if (!m || !m.g) continue;
-      if (r.v > 0) { genres.set(m.g, (genres.get(m.g) || 0) + r.v); pts.push({ g: m.g, y: m.y || 0, w: r.v }); }
-      else genres.set(m.g, (genres.get(m.g) || 0) - 0.5 * Math.abs(r.v)); // songs you keep skipping pull their genre down
+    return discTasteSync();
+  }
+  // tags the artists of the most relevant songs of every source, so they can be ranked; waits at most ms, the rest goes on in the background
+  async function discWarmTags(R, ms) {
+    const jobs = [], seen = new Set();
+    for (let i = 0; i < 60; i++) for (const x of R.sources) {
+      const t = x.orig && x.orig[i];
+      if (!t) continue;
+      const ak = artistKey(t.artist);
+      if (!ak || seen.has(ak) || discTags['a|' + ak]) continue;
+      seen.add(ak);
+      jobs.push(mbEnqueue('a|' + ak, 500 - jobs.length, discTagArtistTask(t.artist)));
     }
-    let maxG = 0; genres.forEach((v) => { if (v > maxG) maxG = v; });
-    return { genres, pts, maxG };
+    if (jobs.length && ms) await Promise.race([Promise.all(jobs), mbSleep(ms)]);
+    discResort(R);
+  }
+  // ranks again with the tags known by now: only songs not shown yet move
+  function discResort(R) {
+    R.P = discTasteSync();
+    for (const x of R.sources) { if (x.i < x.list.length) x.list = x.list.slice(0, x.i).concat(discRank(R, x.list.slice(x.i))); }
   }
   // how well a catalog song fits the songs you play: its genre's share of your listening, and how close its year is to the years of your songs
   function discFit(P, t) {
-    if (!P || !P.pts.length) return 0;
+    if (!P || !(P.pts.length || P.tgNorm)) return 0;
     const y = t.released ? new Date(t.released).getFullYear() : 0;
     let era = 0.5;
     if (y) {
@@ -3780,14 +3928,20 @@
       for (const p of P.pts) { if (!p.y) continue; const k = p.w * (p.g === t.genre ? 1 : 0.35); n += k; s += k * Math.exp(-Math.pow((y - p.y) / 5, 2) / 2); }
       if (n) era = s / n;
     }
-    return 0.6 * era + 0.4 * Math.max(0, (P.genres.get(t.genre) || 0) / (P.maxG || 1));
+    const share = Math.max(0, (P.genres.get(t.genre) || 0) / (P.maxG || 1));
+    if (!P.tgNorm) return 0.6 * era + 0.4 * share;
+    // subgenre: how close the song's genre tags are to the tags of the songs you play (a song with no tags known yet counts as middling)
+    let tag = 0.35;
+    const cv = discTagVec(discTags['a|' + artistKey(t.artist)]);
+    if (cv && cv.norm) { let dot = 0; cv.m.forEach((w, n) => { dot += w * (P.tg.get(n) || 0); }); tag = dot / (cv.norm * P.tgNorm); }
+    return 0.55 * tag + 0.3 * era + 0.15 * share;
   }
   // genres picked on the Recommended page (empty = recommend from what you listen to)
   let discRecGen = [];
   try { discRecGen = (JSON.parse(localStorage.getItem('oxlsp-disc-recgen')) || []).filter((n) => DISC_GENRES.some((g) => g[0] === n)); } catch { /* ignore */ }
   async function discRecInit(randomize) {
     if (discRecGen.length) return discRecGenreInit();
-    const P = await discTaste(true);
+    const P = await discTaste(true, 6000);
     let order = [...P.genres.entries()].filter(([g, v]) => g && !/^music$/i.test(g) && v > 0).map(([g, v]) => ({ g, w: v })).sort((a, b) => b.w - a.w);
     if (randomize && order.length > 3) { // a refresh starts from a weighted random pick of your top genres, so it differs each time
       const head = order.slice(0, 6).map((e) => ({ e, r: Math.pow(Math.random(), 1 / Math.max(e.w, 0.3)) })).sort((a, b) => b.r - a.r).map((x) => x.e);
@@ -3797,12 +3951,13 @@
     const rk = discGenreRank(), have = new Set(order.map((e) => e.g)), floor = Math.max(0.3, (order.length ? order[order.length - 1].w : 1) * 0.5);
     DISC_GENRES.filter((g) => !g[3] && !have.has(g[1])).sort((a, b) => (rk[b[0]] || 0) - (rk[a[0]] || 0)).forEach((g) => order.push({ g: g[1], w: floor * 0.5 }));
     const R = { seen: new Set(discLib()), libN: songs.length, seenId: new Set(), sources: [], queue: [], shown: [], order, aPos: 0, done: false, fails: 0, P };
+    discTagHandler = () => discResort(R);
     await discRecExpand(R, 4);
     return R;
   }
   // genre mode: every picked genre is a source, mixed together, best fit first; same filters as the normal mix
   async function discRecGenreInit() {
-    const P = await discTaste(false); // only what is already known: no lookups of your songs here
+    const P = await discTaste(true, 6000); // your songs' genres and subgenres, so the picked genres are ranked by what you play
     const R = { seen: new Set(discLib()), libN: songs.length, seenId: new Set(), sources: [], queue: [], shown: [], order: [], aPos: 0, done: false, fails: 0, genreMode: true, P };
     const gs = discRecGen.map((n) => DISC_GENRES.find((g) => g[0] === n)).filter(Boolean);
     const res = await Promise.all(gs.map(async (g) => {
@@ -3812,14 +3967,17 @@
     }));
     gs.forEach((g, i) => {
       if (res[i] === null) { R.fails++; return; }
-      R.sources.push({ kind: 'genre', g: g[0], w: 1, i: 0, list: discRank(R, res[i]) });
+      R.sources.push({ kind: 'genre', g: g[0], w: 1, i: 0, orig: res[i], list: discRank(R, res[i]) });
     });
     if (!R.sources.length) R.done = true;
+    else await discWarmTags(R, 9000);
+    discTagHandler = () => discResort(R);
     return R;
   }
   // a genre's songs, the ones that fit the songs you play best first (with some randomness, so a refresh differs)
   function discRank(R, list) {
-    const fit = new Map(list.map((t) => [t, discFit(R.P, t) + (Math.random() - 0.5) * 0.5]));
+    if (!R.jit) R.jit = new Map();
+    const fit = new Map(list.map((t) => { if (!R.jit.has(t)) R.jit.set(t, (Math.random() - 0.5) * 0.12); return [t, discFit(R.P, t) + R.jit.get(t)]; }));
     return list.slice().sort((a, b) => fit.get(b) - fit.get(a));
   }
   // adds the next genres as sources (each one fetched once, 200 songs deep)
@@ -3827,7 +3985,8 @@
     const gens = R.order.slice(R.aPos, R.aPos + ng);
     R.aPos += gens.length;
     const res = await Promise.all(gens.map((e) => discFetch(e.g, 'genre', 200)));
-    gens.forEach((e, i) => { if (res[i]) R.sources.push({ kind: 'genre', g: e.g, w: e.w, i: 0, list: discRank(R, res[i]) }); else R.fails++; });
+    gens.forEach((e, i) => { if (res[i]) R.sources.push({ kind: 'genre', g: e.g, w: e.w, i: 0, orig: res[i], list: discRank(R, res[i]) }); else R.fails++; });
+    await discWarmTags(R, 5000);
   }
   // one round: a few new songs from every source in turn, best fit first
   async function discRecRound(R) {
@@ -3847,7 +4006,7 @@
     const cnt = new Map();
     R.shown.concat(R.queue).forEach((t) => { const k = artistKey(t.artist); cnt.set(k, (cnt.get(k) || 0) + 1); });
     const jit = new Map(items.map((t) => [t, Math.random() * 0.8]));
-    items.sort((x, y) => (discScore(y) + 2 * discFit(R.P, y) + jit.get(y)) - (discScore(x) + 2 * discFit(R.P, x) + jit.get(x)));
+    items.sort((x, y) => (discScore(y) + 5 * discFit(R.P, y) + jit.get(y)) - (discScore(x) + 5 * discFit(R.P, x) + jit.get(x)));
     const kept = []; // at most 2 per artist per batch, and 6 in all, keeps the mix varied
     for (const t of items) { const k = artistKey(t.artist), c = cnt.get(k) || 0; if (c >= 6) continue; cnt.set(k, c + 1); kept.push(t); }
     R.queue.push(...kept);
@@ -3905,9 +4064,9 @@
       window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
     });
     bar.addEventListener('click', (e) => { if (dragSwallow) { e.stopPropagation(); e.preventDefault(); } }, true);
-    if (Object.keys(discMeta).length < 3 && !discGenSeeded) { // first time: look up the genres of your top songs once
+    if ((Object.keys(discMeta).length < 3 || !discTasteSync().tgNorm) && !discGenSeeded) { // first time: look up the genres of your top songs once
       discGenSeeded = true;
-      discTaste(true).then(() => { if (tab === 'discovery' && discGenre === '__rec') renderDiscovery(); }).catch(() => {});
+      discTaste(true, 0).then(() => discTaste.pending).then(() => { if (tab === 'discovery' && discGenre === '__rec') renderDiscovery(); }).catch(() => {});
     }
     order.forEach((n) => chip(n, discRecGen.includes(n), () => set(discRecGen.includes(n) ? discRecGen.filter((x) => x !== n) : discRecGen.concat(n))));
     return bar;
