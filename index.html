@@ -11446,6 +11446,15 @@
   const silentUrl = URL.createObjectURL(silentWav());
   let userPaused = false;
   let pausePos = 0, pauseDur = 0, pausedAt = 0;
+  // While a resume is being confirmed: where the song is meant to be. Any seek the person makes in that window moves it,
+  // so neither the load of the song, nor the "stuck" retries, ever put the playhead back to the spot it was paused at.
+  let resumeState = null; // { gen, pos, seekAt }
+  const resumeActive = () => !!(resumeState && resumeState.gen === pauseGen && !userPaused);
+  function noteUserSeek(t) {
+    const act = resumeActive();
+    if (act) { resumeState.pos = t; resumeState.seekAt = performance.now(); }
+    seekHold = { t, until: performance.now() + (act ? 4000 : 1500) };
+  }
   let silenceTimer = null;
   let silenceStopped = false;
   let swapping = false;
@@ -11558,12 +11567,13 @@
     fxMedia();
     stopAlarm(false); // play, pause or the on-screen button all resume the song and end the alarm
     clearTimeout(silenceTimer);
-    const pos = pausePos;
     outputGone = false;
     userPaused = false;
     silenceStopped = false;
     swapping = true; swapAt = Date.now();
     const gen = ++pauseGen;
+    const st = resumeState = { gen, pos: pausePos, seekAt: -1e9, t0: performance.now() };
+    const pos = pausePos;
     // Until the song reports its real position, keep showing where it was paused (no flash back to 0:00)
     seekHold = { t: pos, until: performance.now() + 4000 };
     const ui = () => { paintPlayIcon(); paintSeek(); setPlaybackState('playing'); };
@@ -11575,10 +11585,13 @@
       audio.loop = loop;
       // Start loading at the saved spot (media fragment) instead of loading from 0:00 and seeking afterwards;
       // the seek below is only a fallback for browsers that ignore the fragment.
-      audio.src = pos > 0.5 ? objectUrl + '#t=' + pos.toFixed(2) : objectUrl;
+      // st.pos is the spot the person last wanted: the paused spot, or wherever they seeked to meanwhile.
+      const at = st.pos;
+      audio.src = at > 0.5 ? objectUrl + '#t=' + at.toFixed(2) : objectUrl;
       const onMeta = () => {
         audio.removeEventListener('loadedmetadata', onMeta);
-        try { if (pos > 0 && Math.abs(audio.currentTime - pos) > 0.25) audio.currentTime = pos; } catch { /* ignore */ }
+        const want = st.pos;
+        try { if (want > 0 && Math.abs(audio.currentTime - want) > 0.25) audio.currentTime = want; } catch { /* ignore */ }
       };
       audio.addEventListener('loadedmetadata', onMeta);
       audio.play().catch((err) => handlePlayError(err, s)).finally(() => { if (gen === pauseGen) { swapping = false; if (!userPaused) setPlaybackState('playing'); } });
@@ -11597,28 +11610,39 @@
     };
     if (document.hidden || !audioUnlocked) { start(); ui(); } // lock screen: original order
     else { ui(); afterFrame(play); }
-    armResumeWatchdog(gen, s, pos);
+    armResumeWatchdog(gen, s, st);
   }
 
   // After a resume the song must really move. If the position is stuck (the "playing but silent" case on a locked iPhone),
   // try again in steps: play() again, then reload the song at the saved spot, then rebuild the audio element.
-  function armResumeWatchdog(gen, s, pos) {
+  function armResumeWatchdog(gen, s, st) {
     const alive = () => gen === pauseGen && !userPaused && curId === s.id && !outputGone;
-    const moved = () => !audio.paused && !onSilence && audio.currentTime > pos + 0.4 && audio.readyState >= 3;
-    [1800, 4000, 7000].forEach((ms, n) => setTimeout(() => {
+    // "moved" is measured from where the person wants the song to be (st.pos), which follows their seeks
+    const moved = () => !audio.paused && !onSilence && audio.currentTime > st.pos + 0.4 && audio.readyState >= 3;
+    let n = 0;
+    const check = () => {
       if (!alive() || audio.ended || moved()) return;
+      if (performance.now() - st.t0 > 30000) return; // give up quietly
+      // the person just seeked: give the new spot time to start playing, and do not count it as a failed attempt
+      if (performance.now() - st.seekAt < 2500) { setTimeout(check, 700); return; }
       try { logMsg('[audio] resume stuck, retry ' + (n + 1)); } catch { /* ignore */ }
-      if (n === 0) { audio.play().catch(() => {}); return; }
+      const pos = st.pos;
+      n++;
       if (n === 1) {
+        audio.play().catch(() => {});
+      } else if (n === 2) {
         onSilence = false;
         if (!objectUrl) objectUrl = URL.createObjectURL(s.blob);
         audio.src = pos > 0.5 ? objectUrl + '#t=' + pos.toFixed(2) : objectUrl;
         audio.loop = loop;
         audio.play().catch(() => {});
+      } else {
+        recoverAndPlay(s, 'stuck on resume', pos);
         return;
       }
-      recoverAndPlay(s, 'stuck on resume', pos);
-    }, ms));
+      setTimeout(check, n === 1 ? 2200 : 3000);
+    };
+    setTimeout(check, 1800);
   }
 
   function startQueue(ids, name, plId, startId, kind) {
@@ -11732,12 +11756,13 @@
   function prev() {
     if (!order.length) return;
     if (alarmActive) { pausePos = 0; resumeMusic(); return; }
-    const here = userPaused ? pausePos : audio.currentTime;
+    // while a resume is still loading the element holds the silent loop, so the real position is the one we are resuming to
+    const here = userPaused ? pausePos : (onSilence && resumeActive() ? resumeState.pos : audio.currentTime);
     if (here > PREV_RESTART_SECS) {
       fxMedia();
       silenceStartDone = false; // restarting: skip the silent start again
       const rdur = userPaused ? pauseDur : audio.duration;
-      if (userPaused) pausePos = 0; else audio.currentTime = 0;
+      if (userPaused) pausePos = 0; else { noteUserSeek(0); audio.currentTime = 0; }
       animateRewind(here, rdur);
       if (userPaused) paintSeek(); // does nothing while the glide runs, shows 0:00 if there is none
       return;
@@ -12534,7 +12559,7 @@
       const dur = userPaused ? pauseDur : audio.duration;
       if (dur) {
         const t = (u.el.value / 1000) * dur;
-        if (userPaused) pausePos = t; else { seekHold = { t, until: performance.now() + 1500 }; audio.currentTime = t; }
+        if (userPaused) pausePos = t; else { noteUserSeek(t); audio.currentTime = t; }
       }
       scrubbing = false; scrubUI = null;
       u.el.classList.remove('hold');
@@ -12845,6 +12870,7 @@
     set('seekto', (d) => {
       if (d.seekTime == null) return;
       if (userPaused) { pausePos = d.seekTime; paintSeek(); return; }
+      noteUserSeek(d.seekTime);
       audio.currentTime = d.seekTime;
       updatePosition();
     });
@@ -12904,7 +12930,7 @@
     if (!dur || !isFinite(dur)) return;
     fxMedia();
     const t = Math.max(0, Math.min(dur - 0.5, (userPaused ? pausePos : audio.currentTime) + delta));
-    if (userPaused) pausePos = t; else { audio.currentTime = t; updatePosition(); }
+    if (userPaused) pausePos = t; else { noteUserSeek(t); audio.currentTime = t; updatePosition(); }
     paintSeek();
   }
   document.addEventListener('keydown', (e) => {
