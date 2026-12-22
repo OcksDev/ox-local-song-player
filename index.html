@@ -9395,10 +9395,12 @@
     try {
       if (!quiet) toast('Reading the playlist from Spotify (long playlists take a moment)...', { progress: true });
       const r = await fetchSpEmbed(pl.spotify.id);
-      const cur = playlists.find((p) => p.id === pl.id) || pl;
+      let cur = playlists.find((p) => p.id === pl.id) || pl;
       if (!cur.spotify) return;
       if (!r) { if (!quiet) toast('Could not read the songs from Spotify. ' + (spWhy || 'Try again later.')); return; }
       if (!covers.has(cur.id) && r.image) await setSpCover(cur, r.image);
+      cur = playlists.find((p) => p.id === pl.id) || cur; // the list may have reloaded meanwhile
+      if (!cur.spotify) return;
       const idx = buildTitleIndex();
       const add = [];
       const ign = spIgn(cur);
@@ -10216,9 +10218,7 @@
       if (r.author) yt.author = r.author;
       if (list) {
         const match = makeMatcher();
-        // a list that came back short must not take songs out that are simply on the missing part
         const partial = !quickOk && !ytComplete(r);
-        const prevSids = new Set((yt.videos || []).map((v) => v.sid).filter((x) => x != null));
         // local copies always win: every video is matched to a song in the library, and a video with a song is never shown as YouTube-only
         const ignoredIds = new Set(yt.ignored || []);
         const claimed = new Map(); // song id -> the video that has it in this refresh
@@ -10232,11 +10232,8 @@
           if (sid != null && !claimed.has(sid)) claimed.set(sid, rest.id);
           return sid != null ? { ...rest, sid } : rest;
         });
-        const newSids = new Set(videos.map((v) => v.sid).filter((x) => x != null));
-        // songs this sync added before, whose videos have left the YouTube playlist, are taken out again;
-        // songs you added yourself are never touched
-        const gone = (partial || quickOk) ? [] : [...prevSids].filter((id) => !newSids.has(id));
-        const ids = fresh.songIds.filter((id) => !gone.includes(id));
+        // a refresh only ever adds songs: one whose video has left the YouTube playlist stays here
+        const ids = fresh.songIds.slice();
         const am = addedMap(fresh);
         const now = Date.now();
         let addedN = 0;
@@ -10245,7 +10242,6 @@
           ids.push(v.sid);
           am[v.sid] = now + addedN++;
         });
-        gone.forEach((id) => { delete am[id]; });
         fresh.songIds = ids;
         if (partial && Array.isArray(yt.videos)) {
           // keep the videos from the last full refresh that this short list did not reach
@@ -10259,7 +10255,6 @@
         const missing = ytMissing(fresh).length;
         parts.unshift(plural(videos.length, 'video'));
         if (addedN) parts.push(plural(addedN, 'song') + ' added');
-        if (gone.length) parts.push(plural(gone.length, 'song') + ' removed');
         if (missing) parts.push(missing + ' only on YouTube');
         const dupN = ytMissing(fresh).filter((x) => ytDup(fresh, x)).length;
         if (dupN) parts.push(plural(dupN, 'duplicate video') + ' flagged');
