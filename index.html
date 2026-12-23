@@ -1951,12 +1951,6 @@
     const panel = sheetStart('Sort "' + pl.name + '"');
     const cur = plSort(pl);
     for (const o of SORTS) {
-      if (o.sec) {
-        const sec = document.createElement('div');
-        sec.className = 'sheet-sec';
-        sec.textContent = o.sec;
-        panel.appendChild(sec);
-      }
       const b = mkButton('opt' + (o.key === cur ? ' member' : ''));
       const label = document.createElement('span');
       const dynNone = pl.dynamic && o.key === 'manual';
@@ -1969,10 +1963,6 @@
       panel.appendChild(b);
     }
     if (cur === 'random') {
-      const sec = document.createElement('div');
-      sec.className = 'sheet-sec';
-      sec.textContent = 'Actions';
-      panel.appendChild(sec);
       sheetOpt(panel, 'Reshuffle', async () => {
         closeSheet();
         pl.sortSeed = (Math.random() * 4294967295) >>> 0 || 1;
@@ -2266,12 +2256,6 @@
     note.textContent = 'This is not saved. The list goes back to A\u2013Z when the app reloads.';
     panel.append(h, note);
     for (const o of LIB_SORTS) {
-      if (o.sec) {
-        const sec = document.createElement('div');
-        sec.className = 'sheet-sec';
-        sec.textContent = o.sec === 'Added to playlist' ? 'Added' : o.sec;
-        panel.appendChild(sec);
-      }
       const b = mkButton('opt' + (o.key === libSort ? ' member' : ''));
       const label = document.createElement('span');
       label.textContent = o.label;
@@ -2282,10 +2266,6 @@
       panel.appendChild(b);
     }
     if (libSort === 'random') {
-      const sec = document.createElement('div');
-      sec.className = 'sheet-sec';
-      sec.textContent = 'Actions';
-      panel.appendChild(sec);
       sheetOpt(panel, 'Reshuffle', () => { closeSheet(); setLibSort('random'); });
     }
     sheetCancel(panel, 'Cancel');
@@ -9781,7 +9761,6 @@
     const src = pl.sources[i];
     const panel = sheetStart('Sort \u201c' + srcName(src) + '\u201d');
     for (const o of srcSorts(src.type)) {
-      if (o.sec) panel.appendChild(mkEl('div', 'sheet-sec', o.sec === 'Added to playlist' && src.type !== 'playlist' ? 'Added' : o.sec));
       const on = o.key === src.sort;
       const b = mkButton('opt' + (on ? ' member' : ''));
       const label = mkEl('span', '', o.label);
@@ -9796,7 +9775,6 @@
       panel.appendChild(b);
     }
     if (src.sort === 'random') {
-      panel.appendChild(mkEl('div', 'sheet-sec', 'Actions'));
       sheetOpt(panel, 'Reshuffle', async () => {
         src.seed = (Math.random() * 4294967295) >>> 0 || 1;
         await saveSources(pl);
