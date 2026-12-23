@@ -11413,6 +11413,31 @@
     if (li && e.target.closest('.pick') && li._id !== undefined) playById(li._id);
   });
 
+  // hold a song in Recently played, Queue or Up next to open its menu (the drag handles keep their own job).
+  // One set of listeners per list, so the rows themselves need none.
+  function attachHoldMenu(list) {
+    let timer = null, sx = 0, sy = 0;
+    const cancel = () => { clearTimeout(timer); timer = null; };
+    list.addEventListener('pointerdown', (e) => {
+      cancel(); // a second finger starts over
+      const li = e.target.closest('li');
+      if (!li || li._id === undefined || e.target.closest('.handle') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      sx = e.clientX; sy = e.clientY;
+      timer = setTimeout(() => {
+        timer = null;
+        if (pinchActive || !fullOpen || !li.isConnected) return; // the player closed or the row went away meanwhile
+        swallowClick = true; // the release that follows must not play the song or close the menu
+        haptic('medium');
+        openSongMenu(li._id);
+      }, 480);
+    });
+    list.addEventListener('pointermove', (e) => { if (timer && Math.hypot(e.clientX - sx, e.clientY - sy) > 8) cancel(); });
+    for (const t of ['pointerup', 'pointercancel', 'pointerleave']) list.addEventListener(t, cancel);
+    $('#fScroll').addEventListener('scroll', cancel, { passive: true });
+    list.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+  ['#fHistList', '#fUQList', '#fList'].forEach((q) => attachHoldMenu($(q)));
+
   $('#nowArea').addEventListener('click', openFull);
   $('#nowArea').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openFull(); } });
   $('#fClose').addEventListener('click', closeFull);

@@ -1,5 +1,5 @@
 // Bump this version string whenever you change any app file. The app's footer shows it too.
-const CACHE = 'OXLSP - v337';
+const CACHE = 'OXLSP - v338';
 const ART_CACHE = 'oxlsp-art'; // playlist covers for the lock screen, written by the page and kept across versions
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-512.png'];
 
