@@ -3570,6 +3570,7 @@
   // Downloads a preview, measures its loudness (the same measurement the library normalizer uses) and brings it to the same
   // target as your songs. If the file cannot be read here, the preview still plays straight from its address, just not matched.
   async function discBuild(t) {
+    if (t.dz) { const d = await dzGet('track/' + t.dz); if (d && d.preview) t.preview = d.preview; } // Deezer preview addresses expire
     const rec = { id: discNextId--, tid: t.id, name: t.artist ? t.artist + ' - ' + t.title : t.title, title: t.title, artist: t.artist, art: t.art, type: 'audio/wav', size: 0, blob: null, url: t.preview, preview: true };
     try {
       const r = await fetch(t.preview);
@@ -3702,12 +3703,10 @@
     else { const withPrev = r.filter((x) => x.preview); discCache.set(name, withPrev.length >= 10 ? withPrev : r); discDeal(name); }
     if (tab === 'discovery' && discGenre === name) renderDiscovery();
   }
-  // ---------- Recommended: an endless list built from what you listen to ----------
-  // Your most listened SONGS (plays, time heard, minus skips) are looked up in the catalog for their genre and year. Those give a taste
-  // profile: which genres you play most and from which years. Songs you do not have yet are found in those genres and ranked by how well
-  // their genre and year fit the songs you play. The artist who made a song plays no part in what is recommended.
-  // When a genre runs dry the next one is added, so the list keeps finding more as you scroll.
-  // Your choices from the song menu are kept on this device. "Similar" means the same genre and era, as the catalog has no sound data.
+  // ---------- Recommended: new, lesser known bands close to what you listen to ----------
+  // Your most listened artists are the starting point. Similar artists (and artists similar to those) come from Deezer; big names and
+  // artists you already have are left out, and each band appears once. Bands tagged unlike your artists are dropped, and every preview
+  // is measured so that songs sounding much softer or harder than yours are skipped. All of it is learned from your library.
   const DISC_PREF_KEY = 'oxlsp-disc-prefs';
   const discPrefs = (() => {
     let o = {};
@@ -3899,121 +3898,291 @@
     }
     return discTasteSync();
   }
-  // tags the artists of the most relevant songs of every source, so they can be ranked; waits at most ms, the rest goes on in the background
-  async function discWarmTags(R, ms) {
-    const jobs = [], seen = new Set();
-    for (let i = 0; i < 60; i++) for (const x of R.sources) {
-      const t = x.orig && x.orig[i];
-      if (!t) continue;
-      const ak = artistKey(t.artist);
-      if (!ak || seen.has(ak) || discTags['a|' + ak]) continue;
-      seen.add(ak);
-      jobs.push(mbEnqueue('a|' + ak, 500 - jobs.length, discTagArtistTask(t.artist)));
-    }
-    if (jobs.length && ms) await Promise.race([Promise.all(jobs), mbSleep(ms)]);
-    discResort(R);
-  }
-  // ranks again with the tags known by now: only songs not shown yet move
-  function discResort(R) {
-    R.P = discTasteSync();
-    for (const x of R.sources) { if (x.i < x.list.length) x.list = x.list.slice(0, x.i).concat(discRank(R, x.list.slice(x.i))); }
-  }
-  // how well a catalog song fits the songs you play: its genre's share of your listening, and how close its year is to the years of your songs
-  function discFit(P, t) {
-    if (!P || !(P.pts.length || P.tgNorm)) return 0;
-    const y = t.released ? new Date(t.released).getFullYear() : 0;
-    let era = 0.5;
-    if (y) {
-      let s = 0, n = 0;
-      for (const p of P.pts) { if (!p.y) continue; const k = p.w * (p.g === t.genre ? 1 : 0.35); n += k; s += k * Math.exp(-Math.pow((y - p.y) / 5, 2) / 2); }
-      if (n) era = s / n;
-    }
-    const share = Math.max(0, (P.genres.get(t.genre) || 0) / (P.maxG || 1));
-    if (!P.tgNorm) return 0.6 * era + 0.4 * share;
-    // subgenre: how close the song's genre tags are to the tags of the songs you play (a song with no tags known yet counts as middling)
-    let tag = 0.35;
-    const cv = discTagVec(discTags['a|' + artistKey(t.artist)]);
-    if (cv && cv.norm) { let dot = 0; cv.m.forEach((w, n) => { dot += w * (P.tg.get(n) || 0); }); tag = dot / (cv.norm * P.tgNorm); }
-    return 0.55 * tag + 0.3 * era + 0.15 * share;
-  }
   // genres picked on the Recommended page (empty = recommend from what you listen to)
   let discRecGen = [];
   try { discRecGen = (JSON.parse(localStorage.getItem('oxlsp-disc-recgen')) || []).filter((n) => DISC_GENRES.some((g) => g[0] === n)); } catch { /* ignore */ }
-  async function discRecInit(randomize) {
-    if (discRecGen.length) return discRecGenreInit();
-    const P = await discTaste(true, 6000);
-    let order = [...P.genres.entries()].filter(([g, v]) => g && !/^music$/i.test(g) && v > 0).map(([g, v]) => ({ g, w: v })).sort((a, b) => b.w - a.w);
-    if (randomize && order.length > 3) { // a refresh starts from a weighted random pick of your top genres, so it differs each time
-      const head = order.slice(0, 6).map((e) => ({ e, r: Math.pow(Math.random(), 1 / Math.max(e.w, 0.3)) })).sort((a, b) => b.r - a.r).map((x) => x.e);
-      order = head.concat(order.slice(6));
+  // ----- Deezer (free, no key): similar artists, how many fans each has, their top songs and previews. It sends no CORS header, so it is asked through JSONP. -----
+  let dzN = 0, dzNext = 0;
+  async function dzGet(path, retry) {
+    const wait = Math.max(0, dzNext - Date.now());
+    dzNext = Date.now() + wait + 130; // they allow 50 requests per 5 seconds
+    if (wait) await mbSleep(wait);
+    const j = await new Promise((res) => {
+      const cb = 'dzcb' + (++dzN), sc = document.createElement('script');
+      const end = (v) => { clearTimeout(timer); window[cb] = () => {}; sc.remove(); res(v); };
+      const timer = setTimeout(() => end(null), 10000);
+      window[cb] = end;
+      sc.onerror = () => end(null);
+      sc.src = 'https://api.deezer.com/' + path + (path.includes('?') ? '&' : '?') + 'output=jsonp&callback=' + cb;
+      document.head.appendChild(sc);
+    });
+    if (j && j.error) {
+      if (j.error.code === 4 && !retry) { await mbSleep(2000); return dzGet(path, true); } // asked to slow down
+      return null;
     }
-    // after your genres, the other broad genres (the ones you play most first) so the list never runs dry
-    const rk = discGenreRank(), have = new Set(order.map((e) => e.g)), floor = Math.max(0.3, (order.length ? order[order.length - 1].w : 1) * 0.5);
-    DISC_GENRES.filter((g) => !g[3] && !have.has(g[1])).sort((a, b) => (rk[b[0]] || 0) - (rk[a[0]] || 0)).forEach((g) => order.push({ g: g[1], w: floor * 0.5 }));
-    const R = { seen: new Set(discLib()), libN: songs.length, seenId: new Set(), sources: [], queue: [], shown: [], order, aPos: 0, done: false, fails: 0, P };
-    discTagHandler = () => discResort(R);
-    await discRecExpand(R, 4);
-    return R;
+    return j;
   }
-  // genre mode: every picked genre is a source, mixed together, best fit first; same filters as the normal mix
-  async function discRecGenreInit() {
-    const P = await discTaste(true, 6000); // your songs' genres and subgenres, so the picked genres are ranked by what you play
-    const R = { seen: new Set(discLib()), libN: songs.length, seenId: new Set(), sources: [], queue: [], shown: [], order: [], aPos: 0, done: false, fails: 0, genreMode: true, P };
-    const gs = discRecGen.map((n) => DISC_GENRES.find((g) => g[0] === n)).filter(Boolean);
-    const res = await Promise.all(gs.map(async (g) => {
-      let r = await discFetch(g[1], !g[3], 200);
-      if (r && !r.length && !g[3]) r = await discFetch(g[1], false, 200);
-      return r;
+  const dzArtist = (a) => ({ id: a.id, name: a.name || '', fans: a.nb_fan });
+  const dzIds = new Map();
+  async function dzFind(name) { // null when not found
+    const ak = artistKey(name);
+    if (dzIds.has(ak)) return dzIds.get(ak);
+    const j = await dzGet('search/artist?limit=5&q=' + encodeURIComponent(name));
+    if (!j || !Array.isArray(j.data)) return null;
+    const hit = j.data.filter((a) => artistKey(a.name || '') === ak).sort((a, b) => (b.nb_fan || 0) - (a.nb_fan || 0))[0];
+    const out = hit ? dzArtist(hit) : null;
+    dzIds.set(ak, out);
+    return out;
+  }
+  async function dzRelated(id) {
+    const j = await dzGet('artist/' + id + '/related?limit=40');
+    return j && Array.isArray(j.data) ? j.data.map(dzArtist) : [];
+  }
+  const dzTrack = (x, a) => ({ id: 'dz' + x.id, dz: x.id, dzArtist: a.id, title: x.title || '', artist: (x.artist && x.artist.name) || a.name, album: (x.album && x.album.title) || '',
+    art: (x.album && (x.album.cover_medium || x.album.cover)) || '', preview: x.preview || '', genre: '', released: 0, dur: (x.duration || 0) * 1000 });
+  // ----- how hard a preview hits, 0 to 1: loudness, how rarely it goes quiet, noisiness (distortion), treble (cymbals) and how often something is hit -----
+  function discFft(re, im) {
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) {
+      let bit = n >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+    }
+    for (let len = 2; len <= n; len <<= 1) {
+      const a = -2 * Math.PI / len, wr = Math.cos(a), wi = Math.sin(a);
+      for (let i = 0; i < n; i += len) {
+        let cr = 1, ci = 0;
+        for (let k = 0; k < len / 2; k++) {
+          const p = i + k, q = p + len / 2, vr = re[q] * cr - im[q] * ci, vi = re[q] * ci + im[q] * cr;
+          re[q] = re[p] - vr; im[q] = im[p] - vi; re[p] += vr; im[p] += vi;
+          const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+        }
+      }
+    }
+  }
+  function discHitScore(d, rate) {
+    const N = 1024, hop = 512, rms = [], flux = [], re = new Float32Array(N), im = new Float32Array(N), prev = new Float32Array(N / 2);
+    const bin = (hz) => Math.min(N / 2 - 1, Math.round(hz * N / rate)), lo = bin(80), mid = bin(200), top = bin(5000), hiA = bin(2000), hiB = bin(8000);
+    let sq = 0, all = 0, high = 0, flat = 0, nFlat = 0;
+    for (let s = 0; s + N <= d.length; s += hop) {
+      let e = 0;
+      for (let i = 0; i < N; i++) { const v = d[s + i]; e += v * v; re[i] = v * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1))); im[i] = 0; }
+      rms.push(Math.sqrt(e / N)); sq += e / N;
+      discFft(re, im);
+      let f = 0, lg = 0, am = 0;
+      for (let k = lo; k < N / 2; k++) {
+        const p = re[k] * re[k] + im[k] * im[k], m = Math.log1p(Math.sqrt(p));
+        all += p; if (k >= hiA && k <= hiB) high += p;
+        if (k >= mid && k <= top) { lg += Math.log(p + 1e-12); am += p; }
+        if (m > prev[k]) f += m - prev[k];
+        prev[k] = m;
+      }
+      flux.push(f);
+      if (am > 1e-6) { const c = top - mid + 1; flat += Math.exp(lg / c) / (am / c); nFlat++; }
+    }
+    if (rms.length < 40) return null;
+    const p90 = rms.slice().sort((a, b) => a - b)[Math.floor(rms.length * 0.9)];
+    const quiet = rms.filter((v) => v < 0.35 * p90).length / rms.length;
+    let hits = 0, last = -9;
+    for (let i = 8; i < flux.length - 8; i++) {
+      let m = 0;
+      for (let k = i - 8; k <= i + 8; k++) m += flux[k];
+      if (flux[i] > 1.35 * m / 17 && flux[i] >= flux[i - 1] && flux[i] > flux[i + 1] && i - last > 2) { hits++; last = i; }
+    }
+    const map = (v, a, b) => Math.max(0, Math.min(1, (v - a) / (b - a)));
+    return 0.25 * map(10 * Math.log10(sq / rms.length + 1e-12), -22, -8) + 0.2 * (1 - map(quiet, 0, 0.35))
+      + 0.2 * map(nFlat ? flat / nFlat : 0, 0.03, 0.35) + 0.15 * map(all ? high / all : 0, 0.02, 0.22) + 0.2 * map(hits / (d.length / rate), 1.5, 6.5);
+  }
+  const DISC_HIT_KEY = 'oxlsp-disc-hit';
+  let discHits = {};
+  try { discHits = JSON.parse(localStorage.getItem(DISC_HIT_KEY)) || {}; } catch { /* ignore */ }
+  async function discMeasure(t) { // null when it could not be measured
+    if (discHits[t.id] != null) return discHits[t.id];
+    try {
+      const r = await timedFetch(t.preview, 12000, (x) => (x.ok ? x.arrayBuffer() : null));
+      if (!r) return null;
+      const Ctx = window.OfflineAudioContext || window.webkitOfflineAudioContext, ctx = new Ctx(1, 1, 22050);
+      const ab = await new Promise((res, rej) => { const q = ctx.decodeAudioData(r, res, rej); if (q && q.catch) q.catch(rej); });
+      const v = discHitScore(ab.getChannelData(0), ab.sampleRate);
+      if (v != null) {
+        discHits[t.id] = Math.round(v * 1000) / 1000;
+        const ks = Object.keys(discHits); if (ks.length > 1200) ks.slice(0, ks.length - 1200).forEach((k) => { delete discHits[k]; });
+      }
+      return v;
+    } catch { return null; }
+  }
+  // ----- the mix -----
+  const DISC_MAX_FANS = 150000, DISC_MIN_FANS = 150; // above: a big name. below: usually an empty or duplicate page
+  const DISC_SEEN_KEY = 'oxlsp-disc-seenart';
+  let discSeenArt = [];
+  try { discSeenArt = JSON.parse(localStorage.getItem(DISC_SEEN_KEY)) || []; } catch { /* ignore */ }
+  // ----- your taste, learned from the tags of the artists you play (no genre is favoured or blocked in this code) -----
+  const discNotStyle = /^(seen live|favou?rites?|male|female|usa|us|uk|english|american|british|canadian|german|french|swedish|finnish|norwegian|danish|dutch|italian|polish|russian|japanese|australian|brazilian|(19|20)?\d0s)$/;
+  function discTagBag(tags) { // { tag or word of a tag: weight }, length 1; null when nothing is known
+    const m = new Map();
+    for (const [tg, c] of tags || []) {
+      if (discNotStyle.test(tg)) continue;
+      const k = nz(tg), words = k.split(' ');
+      if (!k) continue;
+      m.set(k, (m.get(k) || 0) + c);
+      if (words.length > 1) words.forEach((w) => m.set(w, (m.get(w) || 0) + c / 2));
+    }
+    let sq = 0;
+    m.forEach((v) => { sq += v * v; });
+    if (!sq) return null;
+    m.forEach((v, k) => m.set(k, v / Math.sqrt(sq)));
+    return m;
+  }
+  function discSim(bag, profile) {
+    let dot = 0, sq = 0;
+    profile.forEach((v, k) => { sq += v * v; dot += v * (bag.get(k) || 0); });
+    return sq ? dot / Math.sqrt(sq) : 0;
+  }
+  // the profile of your artists, and how alike a band has to be: half of what is usual among your own artists
+  function discTasteProfile(list) {
+    const own = list.map((s) => { const a = discTags['a|' + artistKey(s.name)]; return { w: Math.sqrt(s.w), bag: discTagBag(a && a.length ? a : s.tags) }; }).filter((x) => x.bag);
+    if (own.length < 3) return null;
+    const sum = (skip) => { const m = new Map(); own.forEach((x) => { if (x !== skip) x.bag.forEach((v, k) => m.set(k, (m.get(k) || 0) + v * x.w)); }); return m; };
+    const sims = own.map((x) => discSim(x.bag, sum(x))).sort((a, b) => a - b);
+    return { m: sum(null), min: 0.5 * sims[Math.floor(sims.length / 2)] };
+  }
+  const discShuffleW = (list, w) => list.map((e) => ({ e, r: Math.pow(Math.random(), 1 / Math.max(0.01, w(e))) })).sort((a, b) => b.r - a.r).map((x) => x.e);
+  function discMySeeds() { // your artists, the most listened first
+    const nowMs = Date.now(), m = new Map(), own = new Set();
+    for (const x of songs) {
+      const names = songArtists(x);
+      names.forEach((n) => own.add(artistKey(n)));
+      const name = names[0];
+      if (!name || /^unknown/i.test(name)) continue;
+      const k = artistKey(name), e = m.get(k) || { name, w: 0, best: null, bv: -1e9, tags: null }, v = discSongVal(x, nowMs);
+      e.w += Math.max(0, v);
+      if (v > e.bv) { e.bv = v; e.best = x; }
+      e.tags = e.tags || discSongTagsOf(x);
+      m.set(k, e);
+    }
+    return { own, list: [...m.values()].filter((e) => e.w > 0).sort((a, b) => b.w - a.w).slice(0, 30) };
+  }
+  function discCandidateScore(c) {
+    const small = Math.max(0.3, 1.3 - Math.log10(Math.max(c.fans || 5000, 1000) / 1000) * 0.45);
+    return Math.pow(c.support || 1, 0.6) * small * (0.5 + Math.random());
+  }
+  function discBlocked(R, name) {
+    const k = artistKey(name);
+    return R.own.has(k) || discPrefs.ha.includes(k) || (discPrefs.da[k] || 0) >= 1;
+  }
+  async function discSimilarPool(R, seeds) {
+    const pool = new Map(), bridges = [];
+    let reached = 0;
+    const add = (a, support) => {
+      const k = artistKey(a.name);
+      if (!k || discBlocked(R, a.name)) return;
+      if (a.fans != null && (a.fans > DISC_MAX_FANS || a.fans < DISC_MIN_FANS)) return;
+      const e = pool.get(k);
+      if (e) e.support += support; else pool.set(k, { ...a, support });
+    };
+    await Promise.all(seeds.map(async (s) => {
+      const a = await dzFind(s.name);
+      if (!a) return;
+      const rel = await dzRelated(a.id);
+      if (rel.length) reached++;
+      rel.forEach((x) => { add(x, 1); bridges.push(x); });
     }));
-    gs.forEach((g, i) => {
-      if (res[i] === null) { R.fails++; return; }
-      R.sources.push({ kind: 'genre', g: g[0], w: 1, i: 0, orig: res[i], list: discRank(R, res[i]) });
-    });
-    if (!R.sources.length) R.done = true;
-    else await discWarmTags(R, 9000);
-    discTagHandler = () => discResort(R);
+    // one step further out, starting from the smaller bands: this is where the lesser known ones are
+    const next = discShuffleW(bridges, (a) => 1 / Math.sqrt(Math.max(1000, a.fans || 1000))).slice(0, 14);
+    await Promise.all(next.map(async (a) => (await dzRelated(a.id)).forEach((x) => add(x, 0.5))));
+    R.fails += reached ? 0 : 1;
+    return [...pool.values()];
+  }
+  async function discTagPool(R) { // genre chips: bands that MusicBrainz tags with the picked genres
+    const alias = { 'Hip-Hop / Rap': 'hip hop', 'R&B / Soul': 'r&b', 'K-Pop': 'k-pop', 'Lo-fi': 'lo-fi' };
+    const pool = new Map();
+    for (const g of discRecGen) {
+      const q = 'artist?limit=100&query=' + encodeURIComponent(mbQ('tag', alias[g] || g.toLowerCase()));
+      let j = await mbGet(q);
+      if (!j) { R.fails++; continue; }
+      if (j.count > 100) j = (await mbGet(q + '&offset=' + Math.floor(Math.random() * Math.min(j.count - 100, 600)))) || j;
+      for (const a of j.artists || []) if (a.name && !discBlocked(R, a.name)) pool.set(artistKey(a.name), { name: a.name, support: 1 });
+    }
+    return [...pool.values()];
+  }
+  function discOrderPool(pool) { // bands shown in earlier mixes go to the back
+    const old = new Set(discSeenArt), score = new Map(pool.map((c) => [c, discCandidateScore(c)]));
+    return pool.sort((a, b) => (old.has(artistKey(a.name)) - old.has(artistKey(b.name))) || score.get(b) - score.get(a));
+  }
+  async function discRecInit() {
+    await discTaste(true, 0); // tags of your songs (lookups go on in the background)
+    const mine = discMySeeds(), genreMode = discRecGen.length > 0;
+    const R = { seen: new Set(discLib()), libN: songs.length, seenId: new Set(), own: mine.own, used: new Set(), queue: [], shown: [], pool: [], done: false, fails: 0, genreMode, taste: null, match: true, lo: null, hi: null };
+    const tagJobs = mine.list.slice(0, 15).map((s) => mbEnqueue('a|' + artistKey(s.name), 3000, discTagArtistTask(s.name)));
+    await Promise.race([Promise.all(tagJobs), mbSleep(10000)]);
+    R.taste = discTasteProfile(mine.list);
+    // genre chips are your own pick: your taste only narrows them when the picked genre is one you already listen to
+    R.match = !genreMode || (!!R.taste && discRecGen.some((g) => R.taste.m.has(nz(g))));
+    let seeds = mine.list;
+    seeds = discShuffleW(seeds, (s) => Math.sqrt(s.w)).slice(0, 10); // a different handful of your artists each refresh
+    R.pool = discOrderPool(genreMode ? await discTagPool(R) : await discSimilarPool(R, seeds));
+    // how YOUR songs sound, measured on the same kind of preview: recommendations have to be in the same range, soft or hard
+    if (R.match) {
+      const own = (await Promise.all(seeds.slice(0, 8).map(async (s) => {
+        const title = songTitle(s.best), j = await dzGet('search?limit=5&q=' + encodeURIComponent(s.name + ' ' + title));
+        const hit = j && (j.data || []).find((x) => x.preview && norm(x.title || '').includes(norm(title)));
+        return hit ? discMeasure(dzTrack(hit, { id: 0, name: s.name })) : null;
+      }))).filter((v) => v != null).sort((a, b) => a - b);
+      if (own.length >= 3) {
+        const at = (q) => own[Math.floor((own.length - 1) * q)], mid = at(0.5);
+        R.lo = mid - Math.max(0.1, mid - at(0.2));
+        R.hi = mid + Math.max(0.15, at(0.8) - mid);
+      }
+    }
+    if (!R.pool.length) R.done = true;
     return R;
   }
-  // a genre's songs, the ones that fit the songs you play best first (with some randomness, so a refresh differs)
-  function discRank(R, list) {
-    if (!R.jit) R.jit = new Map();
-    const fit = new Map(list.map((t) => { if (!R.jit.has(t)) R.jit.set(t, (Math.random() - 0.5) * 0.12); return [t, discFit(R.P, t) + R.jit.get(t)]; }));
-    return list.slice().sort((a, b) => fit.get(b) - fit.get(a));
-  }
-  // adds the next genres as sources (each one fetched once, 200 songs deep)
-  async function discRecExpand(R, ng) {
-    const gens = R.order.slice(R.aPos, R.aPos + ng);
-    R.aPos += gens.length;
-    const res = await Promise.all(gens.map((e) => discFetch(e.g, 'genre', 200)));
-    gens.forEach((e, i) => { if (res[i]) R.sources.push({ kind: 'genre', g: e.g, w: e.w, i: 0, orig: res[i], list: discRank(R, res[i]) }); else R.fails++; });
-    await discWarmTags(R, 5000);
-  }
-  // one round: a few new songs from every source in turn, best fit first
-  async function discRecRound(R) {
-    let alive = R.sources.filter((x) => x.i < x.list.length);
-    if (!R.genreMode && alive.length < 3 && R.aPos < R.order.length) {
-      await discRecExpand(R, 2);
-      alive = R.sources.filter((x) => x.i < x.list.length);
+  // one song from one band, or null when the band does not fit
+  async function discPickSong(R, c) {
+    let a = c;
+    if (!a.id || a.fans == null) {
+      const f = a.id ? await dzGet('artist/' + a.id) : null;
+      a = f && f.id ? dzArtist(f) : await dzFind(c.name);
     }
-    if (!alive.length) { R.done = true; return; }
-    const batches = alive.map((x) => {
-      const out = [], k = R.genreMode ? 6 : 2 + Math.round(5 * Math.min(1, (x.w || 0) / (R.order[0] ? R.order[0].w : 1))); // the genres you play most give the most
-      while (x.i < x.list.length && out.length < k) { const t = x.list[x.i++]; if (discFresh(R, t)) out.push(t); }
-      return out;
-    });
-    const items = [];
-    for (let i = 0; batches.some((b) => i < b.length); i++) batches.forEach((b) => { if (i < b.length) items.push(b[i]); });
-    const cnt = new Map();
-    R.shown.concat(R.queue).forEach((t) => { const k = artistKey(t.artist); cnt.set(k, (cnt.get(k) || 0) + 1); });
-    const jit = new Map(items.map((t) => [t, Math.random() * 0.8]));
-    items.sort((x, y) => (discScore(y) + 5 * discFit(R.P, y) + jit.get(y)) - (discScore(x) + 5 * discFit(R.P, x) + jit.get(x)));
-    const kept = []; // at most 2 per artist per batch, and 6 in all, keeps the mix varied
-    for (const t of items) { const k = artistKey(t.artist), c = cnt.get(k) || 0; if (c >= 6) continue; cnt.set(k, c + 1); kept.push(t); }
-    R.queue.push(...kept);
+    if (!a || a.fans > DISC_MAX_FANS || a.fans < DISC_MIN_FANS) return null;
+    if (R.taste && !R.genreMode) { // tagged unlike what you play: out. An untagged band is judged by its sound alone
+      const bag = discTagBag(discTags['a|' + artistKey(a.name)]);
+      if (bag && discSim(bag, R.taste.m) < R.taste.min) return null;
+    }
+    const j = await dzGet('artist/' + a.id + '/top?limit=10');
+    const list = ((j && j.data) || []).filter((x) => x.preview && !/\b(interlude|intro|outro|skit)\b/i.test(x.title || ''));
+    const tries = discShuffleW(list, () => 1).slice(0, 3);
+    for (const x of tries) {
+      const t = dzTrack(x, a);
+      if (artistKey(t.artist) !== artistKey(a.name) || discHave(t)) continue;
+      if (R.lo != null) { const v = await discMeasure(t); if (v != null && (v < R.lo || v > R.hi)) continue; }
+      if (discFresh(R, t)) return t;
+    }
+    return null;
+  }
+  // one round: the next few bands of the pool, at most one song each
+  async function discRecRound(R) {
+    const batch = [];
+    while (batch.length < 6 && R.pool.length) {
+      const c = R.pool.shift(), k = artistKey(c.name);
+      if (!R.used.has(k) && !discBlocked(R, c.name)) { R.used.add(k); batch.push(c); }
+    }
+    if (!batch.length) { R.done = true; return; }
+    if (R.taste && !R.genreMode) {
+      const jobs = batch.map((c) => mbEnqueue('a|' + artistKey(c.name), 2000, discTagArtistTask(c.name)));
+      await Promise.race([Promise.all(jobs), mbSleep(8000)]);
+    }
+    const got = (await Promise.all(batch.map((c) => discPickSong(R, c).catch(() => null)))).filter(Boolean);
+    if (!got.length && R.lo != null) { R.lo -= 0.02; R.hi += 0.02; } // too strict for what is out there: give a little
+    R.queue.push(...got);
+    got.forEach((t) => discSeenArt.push(artistKey(t.artist)));
+    discSeenArt = discSeenArt.slice(-400);
+    try { localStorage.setItem(DISC_SEEN_KEY, JSON.stringify(discSeenArt)); localStorage.setItem(DISC_HIT_KEY, JSON.stringify(discHits)); } catch { /* ignore */ }
   }
   // moves up to n songs from the queue to the list (finding more first when needed); returns the ones added
   async function discRecLoad(R, n) {
-    for (let g = 0; R.queue.length < n && !R.done && g < 12; g++) await discRecRound(R);
+    for (let g = 0; R.queue.length < n && !R.done && g < 8; g++) await discRecRound(R);
     const take = R.queue.splice(0, n);
     R.shown.push(...take);
     return take;
@@ -4029,10 +4198,10 @@
     discRec = null; discRecBusy = true;
     renderDiscovery();
     let R = null;
-    try { R = await discRecInit(!!force); if (R) await discRecLoad(R, 30); } catch { R = null; }
+    try { R = await discRecInit(); if (R) await discRecLoad(R, 12); } catch { R = null; }
     if (tok !== discRecTok) return;
     discRecBusy = false;
-    if (!R || (!R.sources.length && R.fails)) { discFail = true; discRec = null; discRecSig = ''; } else discRec = R;
+    if (!R || (!R.shown.length && R.fails)) { discFail = true; discRec = null; discRecSig = ''; } else discRec = R;
     if (tab === 'discovery' && discGenre === '__rec') renderDiscovery();
   }
   let discGenSeeded = false;
@@ -4082,7 +4251,7 @@
     if (!R || R.busy || discRecExhausted(R) || discGenre !== '__rec' || tab !== 'discovery' || !discRecUl) return;
     R.busy = true;
     let add = [];
-    try { add = await discRecLoad(R, 30); } catch { /* ignore */ }
+    try { add = await discRecLoad(R, 12); } catch { /* ignore */ }
     R.busy = false;
     if (discRec !== R || !discRecUl) return;
     const lib = discLib();
@@ -4107,21 +4276,19 @@
     }
     R.queue = R.queue.filter((t) => discAllowed(t) && !discHave(t)).sort((x, y) => discScore(y) - discScore(x));
   }
-  // "more like this": the same genre from the same era, one song per artist, from other artists, placed right below the song
+  // "more like this": lesser known bands similar to this one, placed right below the song
   async function discRecMoreLike(t) {
     const R = discRec;
-    if (!R || !t.genre) return;
-    const r = await discFetch(t.genre, 'genre', 200);
-    if (!r || discRec !== R) { if (!r) toast('Could not reach the music search'); return; }
-    const yr = t.released ? new Date(t.released).getFullYear() : 0, used = new Set([artistKey(t.artist)]), out = [];
-    for (const x of r) {
-      const ak = artistKey(x.artist);
-      if (used.has(ak)) continue;
-      if (yr && x.released && Math.abs(new Date(x.released).getFullYear() - yr) > 4) continue;
-      if (!discFresh(R, x)) continue;
-      used.add(ak); out.push(x);
-      if (out.length >= 10) break;
+    if (!R || !t.dzArtist) return;
+    const near = (await dzRelated(t.dzArtist)).filter((a) => !R.used.has(artistKey(a.name)) && !discBlocked(R, a.name) && a.fans <= DISC_MAX_FANS && a.fans >= DISC_MIN_FANS);
+    const out = [];
+    for (const a of discShuffleW(near, () => 1).slice(0, 12)) {
+      R.used.add(artistKey(a.name));
+      const x = await discPickSong(R, a).catch(() => null);
+      if (x) out.push(x);
+      if (out.length >= 5) break;
     }
+    if (discRec !== R) return;
     if (!out.length) { toast('Nothing new found like this'); return; }
     const idx = R.shown.findIndex((x) => x.id === t.id), li = document.querySelector('li.discrow[data-pid="' + t.id + '"]'), lib = discLib();
     if (idx < 0 || !li) { R.queue.unshift(...out); return; }
@@ -4137,11 +4304,13 @@
     else if (kind === 'songsim') {
       add(P.hs, t.id);
       if (g) P.dg[g] = (P.dg[g] || 0) + 1;
+      if (t.dz) P.da[ak] = (P.da[ak] || 0) + 0.5;
       toast('Hidden, and fewer songs like it');
     } else if (kind === 'artist') { add(P.ha, ak); toast('Artist hidden'); }
     else if (kind === 'artistsim') {
       add(P.ha, ak);
       if (g) P.dg[g] = (P.dg[g] || 0) + 2;
+      if (t.dzArtist) dzRelated(t.dzArtist).then((l) => { l.slice(0, 8).forEach((a) => { const k = artistKey(a.name); P.da[k] = (P.da[k] || 0) + 0.5; }); discSavePrefs(); discRecPrune(); });
       toast('Artist hidden, and fewer like them');
     } else if (kind === 'artistnow') { P.hab[ak] = Date.now(); toast('Their songs so far are hidden'); }
     else if (kind === 'more') {
@@ -4226,7 +4395,7 @@
       else if (!R) note('Finding songs you might like\u2026');
       else if (!R.shown.length) note('Nothing to recommend yet. Add and play some songs, then check back.');
       else {
-        box.appendChild(mkEl('div', 'discsub', (discRecGen.length ? 'Picked from ' + discRecGen.join(', ') + ' \u00b7 tap Refresh for a new mix' : 'Picked from what you listen to \u00b7 pull down or tap Refresh for a new mix')));
+        box.appendChild(mkEl('div', 'discsub', (discRecGen.length ? 'Lesser known ' + discRecGen.join(', ') + ' bands' + ' \u00b7 tap Refresh for a new mix' : 'Lesser known bands close to what you listen to \u00b7 pull down or tap Refresh for a new mix')));
         const ul = mkEl('ul', 'disclist'), lib = discLib();
         R.shown.forEach((t) => ul.appendChild(mkDiscRow(t, lib, R.shown, true)));
         box.appendChild(ul);
