@@ -13699,6 +13699,69 @@
       document.querySelectorAll('.homebrand.aprgone').forEach((h) => h.classList.remove('aprgone'));
     }
   }
+  // Christmas title tap: the sleigh crosses the screen and drops presents. Tap a present to open it.
+  let santaBusy = false;
+  function santaFly(brand) {
+    if (santaBusy) return; // one sleigh at a time
+    santaBusy = true;
+    let layer = document.getElementById('santaLayer');
+    if (!layer) {
+      layer = mkEl('div', '');
+      layer.id = 'santaLayer';
+      layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:15;';
+      document.body.appendChild(layer);
+      const watch = setInterval(() => { // leaving the home screen or the theme clears everything
+        if (brand.offsetParent && activeTheme && activeTheme.id === 'christmas' && (santaBusy || layer.children.length)) return;
+        clearInterval(watch); layer.remove(); santaBusy = false;
+      }, 300);
+    }
+    const W = window.innerWidth, SW = 230, DUR = 4200;
+    const top = Math.max(8, brand.getBoundingClientRect().top - 30);
+    const deer = (x, nose) => '<g transform="translate(' + x + ' 0)"><g stroke="#8a5a32" stroke-width="3" stroke-linecap="round" fill="none"><path d="M5 40L-2 52M11 41L8 54M24 41L30 53M29 39L38 48"/><path stroke="#d9b98a" stroke-width="2" d="M30 18L27 7M29 12L22 9M33 18L37 7M36 11L42 10"/></g>' +
+      '<ellipse cx="17" cy="36" rx="16" ry="8" fill="#a8703f"/><path d="M26 34L30 20L37 22L33 38Z" fill="#a8703f"/><ellipse cx="36" cy="21" rx="8" ry="5.5" fill="#a8703f"/><circle cx="35" cy="19" r="1.2" fill="#1c100a"/><circle cx="44" cy="22" r="2.6" fill="' + (nose ? '#ff3344' : '#3a2416') + '"/></g>';
+    const sleigh = mkEl('div', '');
+    sleigh.style.cssText = 'position:absolute;left:0;top:' + top + 'px;width:' + SW + 'px;filter:drop-shadow(0 0 8px rgba(255,240,200,.55));';
+    sleigh.innerHTML = '<svg width="' + SW + '" height="66" viewBox="0 0 230 66" style="display:block;overflow:visible"><path d="M55 36Q100 48 130 34T205 32" fill="none" stroke="#f2c94c" stroke-width="1.5"/>' +
+      '<circle cx="18" cy="24" r="13" fill="#7a5230"/><circle cx="41" cy="23" r="9" fill="#d8303f"/><circle cx="43" cy="11" r="6" fill="#f3c7a6"/><path d="M37 14Q43 28 50 14Q43 18 37 14" fill="#fff"/><path d="M36 9Q40-4 50 8Z" fill="#d8303f"/><circle cx="35" cy="8" r="2.8" fill="#fff"/>' +
+      '<path d="M3 24Q8 34 22 31L52 29Q56 18 64 24Q62 48 44 50H18Q4 46 3 24Z" fill="#c8202f" stroke="#f2c94c" stroke-width="2"/><path d="M16 50v7M44 50v7M4 57H56Q70 57 66 46" fill="none" stroke="#f2c94c" stroke-width="3" stroke-linecap="round"/>' +
+      deer(80) + deer(130) + deer(180, true) + '</svg>';
+    layer.appendChild(sleigh);
+    const fly = [];
+    for (let k = 0; k <= 16; k++) fly.push({ transform: 'translate(' + (-SW + (W + SW) * k / 16) + 'px,' + Math.sin(k * 0.9) * 9 + 'px)' });
+    sleigh.animate(fly, { duration: DUR, fill: 'both' }).onfinish = () => { sleigh.remove(); santaBusy = false; };
+    const count = W < 600 ? 5 : 8;
+    for (let k = 0; k < count; k++) {
+      const x = (k + rand(0.25, 0.75)) / count * (W - 44);
+      setTimeout(() => { if (layer.isConnected) dropPresent(layer, x, top + 40); }, DUR * (x + SW - 20) / (W + SW)); // as the sleigh passes over
+    }
+  }
+  function dropPresent(layer, x, y) {
+    const [box, ribbon] = pick([['#d8303f', '#f2c94c'], ['#2fa866', '#fff'], ['#3b7de0', '#fff'], ['#8a4dd8', '#f2c94c']]);
+    const p = mkEl('button', '');
+    p.type = 'button';
+    p.setAttribute('aria-label', 'Open present');
+    p.style.cssText = 'position:absolute;left:' + x + 'px;top:0;width:44px;height:44px;padding:5px;border:0;background:none;pointer-events:auto;cursor:pointer;';
+    p.innerHTML = '<svg width="34" height="34" viewBox="0 0 34 34" style="display:block;overflow:visible"><g><rect x="3" y="14" width="28" height="19" rx="2" fill="' + box + '"/><rect x="14" y="14" width="6" height="19" fill="' + ribbon + '"/></g>' +
+      '<g class="lid"><rect x="1" y="8" width="32" height="7" rx="2" fill="' + box + '" stroke="rgba(0,0,0,.25)"/><rect x="14" y="8" width="6" height="7" fill="' + ribbon + '"/><path d="M17 8C6 6 8-3 17 8C26-3 28 6 17 8" fill="none" stroke="' + ribbon + '" stroke-width="3"/></g></svg>';
+    layer.appendChild(p);
+    const rest = footTop(window.innerHeight) - rand(44, 70);
+    p.animate([{ transform: 'translateY(' + y + 'px) rotate(-25deg)', easing: 'ease-in' }, { transform: 'translateY(' + rest + 'px) rotate(8deg)', offset: 0.8, easing: 'ease-out' },
+      { transform: 'translateY(' + (rest - 18) + 'px) rotate(-4deg)', offset: 0.9, easing: 'ease-in' }, { transform: 'translateY(' + rest + 'px) rotate(0deg)' }], { duration: rand(1100, 1600), fill: 'both' });
+    const fade = () => { p.style.pointerEvents = 'none'; p.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 600, fill: 'forwards' }).onfinish = () => p.remove(); };
+    const timer = setTimeout(fade, 15000); // unopened ones melt away
+    p.addEventListener('click', () => {
+      clearTimeout(timer);
+      p.style.pointerEvents = 'none';
+      haptic('medium');
+      p.querySelector('.lid').animate([{ transform: 'translate(0,0)', opacity: 1 }, { transform: 'translate(14px,-40px) rotate(50deg)', opacity: 0 }], { duration: 600, easing: 'ease-out', fill: 'forwards' });
+      const r = p.getBoundingClientRect();
+      const gift = mkEl('div', '', pick(['\ud83e\uddf8', '\ud83c\udf6c', '\ud83c\udf6a', '\ud83c\udfb8', '\ud83c\udfa7', '\ud83e\udde6', '\u2b50', '\ud83c\udf84', '\u26c4', '\ud83c\udfba']));
+      gift.style.cssText = 'position:absolute;left:' + (r.left + 5) + 'px;top:' + r.top + 'px;font-size:32px;';
+      layer.appendChild(gift);
+      gift.animate([{ transform: 'translateY(8px) scale(.2)', opacity: 0 }, { transform: 'translateY(-42px) scale(1.3)', opacity: 1, offset: 0.25 }, { transform: 'translateY(-52px) scale(1.2)', opacity: 1, offset: 0.8 }, { transform: 'translateY(-70px) scale(1)', opacity: 0 }], { duration: 1800, fill: 'forwards' }).onfinish = () => gift.remove();
+      setTimeout(fade, 900);
+    }, { once: true });
+  }
   function titleTap(brand) {
     const t = activeTheme;
     if (t && t.id === 'aprilfools') { if (!apr && !reduceMotion()) aprRelease(brand); return; } // once it is loose, tapping the empty spot does nothing
@@ -13831,39 +13894,7 @@
       case 'thanksgiving':
         n(11).forEach((i) => { const e = bit(TP.leaf, rand(14, 24), pick(cols), at(), y0 + rand(-10, 8)); const dx = rand(-30, 30); go(e, [{ transform: 'translate(0, 0) rotate(0deg)', opacity: 0 }, { opacity: 1, offset: 0.15 }, { transform: 'translate(' + dx + 'px, ' + h * 0.9 + 'px) rotate(' + rand(120, 300) + 'deg)', opacity: 1, offset: 0.55 }, { transform: 'translate(' + -dx + 'px, ' + (h * 1.9) + 'px) rotate(' + rand(300, 540) + 'deg)', opacity: 0 }], rand(1500, 2100), i * 90, 'ease-in-out'); });
         break;
-      case 'christmas': { // a string of lights is hung over the title and switches on letter by letter, chases back and forth, then goes out
-        const lc = ['#f0414f', '#3ccf7a', '#f2c94c', '#3ccf7a', '#f0414f'];
-        const xs = Array.from(b.children).map((l) => l.offsetLeft + l.offsetWidth / 2), wy = y0 - 2, TOTAL = 3200, D = 2500;
-        const gx = xs[0] - 34, gw = xs[xs.length - 1] - xs[0] + 68;
-        const pts = [[0, 1], ...xs.map((x) => [x - gx, 6]), [gw, 1]];
-        let path = 'M' + pts[0][0] + ' ' + pts[0][1];
-        for (let k = 1; k < pts.length; k++) path += ' Q' + ((pts[k - 1][0] + pts[k][0]) / 2) + ' 13 ' + pts[k][0] + ' ' + pts[k][1];
-        const wire = mkEl('div', 'hbp');
-        wire.style.cssText += 'left:' + gx + 'px;top:' + (wy - 6) + 'px;width:' + gw + 'px;height:16px;';
-        wire.innerHTML = '<svg width="' + gw + '" height="16" viewBox="0 0 ' + gw + ' 16" style="overflow:visible"><path d="' + path + '" pathLength="1" fill="none" stroke="#3c8f58" stroke-width="1.7" stroke-linecap="round" style="stroke-dasharray:1;stroke-dashoffset:1"/></svg>';
-        host.appendChild(wire);
-        wire.querySelector('path').animate([{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], { duration: 450, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'both' });
-        go(wire, [{ opacity: 1, offset: 0 }, { opacity: 1, offset: 0.86 }, { opacity: 0, offset: 1 }], TOTAL, 0, 'linear');
-        xs.forEach((x, k) => {
-          const col = lc[k % lc.length], glow = '0 0 11px 3px ' + col + 'aa', big = '0 0 20px 8px ' + col + 'dd', none = '0 0 0 0 ' + col + '00';
-          const bulb = mkEl('div', 'hbp');
-          bulb.style.cssText += 'left:' + (x - 4.5) + 'px;top:' + (wy + 2) + 'px;width:9px;height:13px;transform-origin:50% 0;border-radius:50% 50% 50% 50% / 36% 36% 64% 64%;background:radial-gradient(circle at 38% 32%, #fff 0 14%, ' + col + ' 46%, ' + col + ' 100%);';
-          bulb.innerHTML = '<span style="position:absolute;left:1.5px;top:-3px;width:6px;height:4px;background:#2f6b3f;border-radius:1px"></span>';
-          host.appendChild(bulb);
-          const fr = [
-            { transform: 'scale(.4)', opacity: 0, boxShadow: none, offset: 0 },
-            { transform: 'scale(1)', opacity: 0.35, boxShadow: none, offset: 0.08 },
-            { transform: 'scale(1.3)', opacity: 1, boxShadow: big, offset: 0.16 },
-            { transform: 'scale(1)', opacity: 1, boxShadow: glow, offset: 0.24 }];
-          for (let q = 0; q < 6; q++) { // the chase: neighbouring bulbs swap between bright and dim
-            const lit = (q + k) % 2 === 0;
-            fr.push({ transform: 'scale(1)', opacity: lit ? 1 : 0.3, boxShadow: lit ? glow : none, offset: 0.32 + q * 0.08 });
-          }
-          fr.push({ transform: 'scale(1)', opacity: 1, boxShadow: glow, offset: 0.8 }, { transform: 'scale(1)', opacity: 1, boxShadow: glow, offset: 0.9 }, { transform: 'scale(.8)', opacity: 0, boxShadow: none, offset: 1 });
-          go(bulb, fr, D, 260 + k * 110, 'linear');
-        });
-        break;
-      }
+      case 'christmas': santaFly(brand); break; // Santa flies over and drops presents
       case 'cny':
         Array.from(b.children).forEach((l, k) => { // a little firework over each letter, one after another
           const cx = l.offsetLeft + l.offsetWidth / 2, cy = ym - 6;
