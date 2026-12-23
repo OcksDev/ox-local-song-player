@@ -13750,7 +13750,7 @@
       const sy = wave(0);
       q('.sleigh').setAttribute('transform', 'translate(0 ' + sy + ') rotate(' + tilt(0) * 0.7 + ' 34 45)');
       const necks = herd.map((d, n) => {
-        const x = 84 + n * 52, lag = (n + 1) * 0.8, p = t * 13 + n * 1.3;
+        const x = 84 + n * 52, lag = (n + 1) * 0.8, p = t * 7.5 + n * 1.3;
         const y = wave(lag) - Math.abs(Math.sin(p / 2)) * 3;
         d.g.setAttribute('transform', 'translate(' + x + ' ' + y + ') rotate(' + (tilt(lag) + Math.sin(p) * 4) + ' 18 36)');
         // leg order: far back, far front, near back, near front. Back and front pairs swing against each other.
@@ -13782,19 +13782,87 @@
     };
     requestAnimationFrame(step);
   }
+  // Present physics: each box is four round corners held rigidly together (Verlet). They fall, tumble and bump into each
+  // other, and rest on top of the player bar; when the bar slides up it shoves them into the air.
+  function addPresentBody(layer, el, cx, cy) {
+    const spin = rand(-0.5, 0.5), drift = rand(-0.4, 0.8);
+    const pts = [[-8, -6], [8, -6], [8, 6], [-8, 6]].map(([dx, dy]) => {
+      const x = cx + dx, y = cy + dy;
+      return { x, y, px: x - drift + spin * dy / 10, py: y - spin * dx / 10 };
+    });
+    const links = [];
+    for (let a = 0; a < 4; a++) for (let b = a + 1; b < 4; b++) links.push([pts[a], pts[b], Math.hypot(pts[a].x - pts[b].x, pts[a].y - pts[b].y)]);
+    const body = { el, pts, links };
+    el.style.transformOrigin = '22px 24px';
+    el.style.transform = 'translate(' + (cx - 22) + 'px,' + (cy - 24) + 'px)';
+    layer.bodies = layer.bodies || [];
+    layer.bodies.push(body);
+    if (!layer.raf) runPresents(layer);
+    return body;
+  }
+  function runPresents(layer) {
+    const R = 8, STEP = 1 / 120, G = 1500 * STEP * STEP;
+    let last = performance.now(), acc = 0, floor = footTop(window.innerHeight);
+    const frame = (now) => {
+      if (!layer.isConnected || !layer.bodies.length) { layer.raf = 0; return; }
+      layer.style.visibility = fullOpen ? 'hidden' : '';
+      acc = Math.min(0.05, acc + Math.max(0, now - last) / 1000); last = now;
+      const goal = footTop(window.innerHeight), W = window.innerWidth;
+      const steps = Math.floor(acc / STEP); acc -= steps * STEP;
+      const from = floor;
+      for (let k = 1; k <= steps; k++) {
+        floor = from + (goal - from) * k / steps;
+        for (const b of layer.bodies) for (const p of b.pts) {
+          const vx = (p.x - p.px) * 0.998, vy = (p.y - p.py) * 0.998;
+          p.px = p.x; p.py = p.y; p.x += vx; p.y += vy + G;
+        }
+        for (let it = 0; it < 4; it++) {
+          const all = layer.bodies;
+          for (let m = 0; m < all.length; m++) for (let n = m + 1; n < all.length; n++) {
+            for (const p of all[m].pts) for (const q of all[n].pts) {
+              const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy);
+              if (d >= 2 * R || d < 0.01) continue;
+              const push = (2 * R - d) / d * 0.5;
+              p.x -= dx * push; p.y -= dy * push; q.x += dx * push; q.y += dy * push;
+            }
+          }
+          for (const b of all) {
+            for (const [p, q, len] of b.links) {
+              const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1, pull = (d - len) / d * 0.5;
+              p.x += dx * pull; p.y += dy * pull; q.x -= dx * pull; q.y -= dy * pull;
+            }
+            for (const p of b.pts) {
+              if (p.x < R) p.x = R; else if (p.x > W - R) p.x = W - R;
+              const sunk = p.y - (floor - R);
+              if (sunk <= 0) continue;
+              const vy = p.y - p.py;
+              p.y = floor - R;
+              // a small bounce; a rising bar throws them up, but never faster than 5px a step
+              p.py = p.y + (sunk > 3 ? Math.min(5, sunk) : Math.max(0, vy) * 0.3);
+              p.px += (p.x - p.px) * 0.12; // friction
+            }
+          }
+        }
+      }
+      for (const { el, pts } of layer.bodies) {
+        const cx = (pts[0].x + pts[2].x) / 2, cy = (pts[0].y + pts[2].y) / 2;
+        el.style.transform = 'translate(' + (cx - 22) + 'px,' + (cy - 24) + 'px) rotate(' + Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x) + 'rad)';
+      }
+      layer.raf = requestAnimationFrame(frame);
+    };
+    layer.raf = requestAnimationFrame(frame);
+  }
   function dropPresent(layer, x, y) {
     const [box, ribbon] = pick([['#d8303f', '#f2c94c'], ['#2fa866', '#fff'], ['#3b7de0', '#fff'], ['#8a4dd8', '#f2c94c']]);
     const p = mkEl('button', '');
     p.type = 'button';
     p.setAttribute('aria-label', 'Open present');
-    p.style.cssText = 'position:absolute;left:' + x + 'px;top:0;width:44px;height:44px;padding:5px;border:0;background:none;pointer-events:auto;cursor:pointer;';
+    p.style.cssText = 'position:absolute;left:0;top:0;width:44px;height:44px;padding:5px;border:0;background:none;pointer-events:auto;cursor:pointer;';
     p.innerHTML = '<svg width="34" height="34" viewBox="0 0 34 34" style="display:block;overflow:visible"><g><rect x="3" y="14" width="28" height="19" rx="2" fill="' + box + '"/><rect x="14" y="14" width="6" height="19" fill="' + ribbon + '"/></g>' +
       '<g class="lid"><rect x="1" y="8" width="32" height="7" rx="2" fill="' + box + '" stroke="rgba(0,0,0,.25)"/><rect x="14" y="8" width="6" height="7" fill="' + ribbon + '"/><path d="M17 8C6 6 8-3 17 8C26-3 28 6 17 8" fill="none" stroke="' + ribbon + '" stroke-width="3"/></g></svg>';
     layer.appendChild(p);
-    const rest = footTop(window.innerHeight) - rand(44, 70);
-    p.animate([{ transform: 'translateY(' + y + 'px) rotate(-25deg)', easing: 'ease-in' }, { transform: 'translateY(' + rest + 'px) rotate(8deg)', offset: 0.8, easing: 'ease-out' },
-      { transform: 'translateY(' + (rest - 18) + 'px) rotate(-4deg)', offset: 0.9, easing: 'ease-in' }, { transform: 'translateY(' + rest + 'px) rotate(0deg)' }], { duration: rand(1100, 1600), fill: 'both' });
-    const fade = () => { p.style.pointerEvents = 'none'; p.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 600, fill: 'forwards' }).onfinish = () => p.remove(); };
+    const body = addPresentBody(layer, p, x + 22, y + 24);
+    const fade = () => { p.style.pointerEvents = 'none'; p.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 600, fill: 'forwards' }).onfinish = () => { p.remove(); layer.bodies.splice(layer.bodies.indexOf(body), 1); }; };
     const timer = setTimeout(fade, 15000); // unopened ones melt away
     p.addEventListener('click', () => {
       clearTimeout(timer);
