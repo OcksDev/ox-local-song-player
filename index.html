@@ -3767,14 +3767,23 @@
   let mbRun = false, mbLast = 0, mbPause = 0, mbDirty = 0, mbTickT = null, discTagHandler = null, discTagVer = 0;
   const mbSleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const discTagSave = () => { mbDirty = 0; try { localStorage.setItem(DISC_TAG_KEY, JSON.stringify(discTags)); } catch { /* ignore */ } };
-  async function mbGet(path) { // one request at a time, at least 1.1 s apart; null when it could not be answered
+  let mbLock = Promise.resolve();
+  function mbGet(path) { // every caller waits in one line: they refuse requests that arrive together
+    const run = mbLock.then(() => mbFetch(path));
+    mbLock = run.catch(() => null);
+    return run;
+  }
+  async function mbFetch(path, retry) { // at least 1.1 s apart; null when it could not be answered
     const wait = Math.max(mbLast + 1100, mbPause) - Date.now();
     if (wait > 0) await mbSleep(wait);
     mbLast = Date.now();
     const c = new AbortController(), t = setTimeout(() => c.abort(), 10000);
     try {
       const r = await fetch('https://musicbrainz.org/ws/2/' + path + '&fmt=json', { signal: c.signal, headers: { Accept: 'application/json' } });
-      if (r.status === 503 || r.status === 429) { mbPause = Date.now() + 30000; return null; } // asked to slow down
+      if (r.status === 503 || r.status === 429) { // asked to slow down, or busy: one more try
+        mbPause = Date.now() + (retry ? 30000 : 3000);
+        return retry ? null : await mbFetch(path, true);
+      }
       return r.ok ? await r.json() : null;
     } catch { return null; } finally { clearTimeout(t); }
   }
@@ -3902,7 +3911,7 @@
   let discRecGen = [];
   try { discRecGen = (JSON.parse(localStorage.getItem('oxlsp-disc-recgen')) || []).filter((n) => DISC_GENRES.some((g) => g[0] === n)); } catch { /* ignore */ }
   // ----- Deezer (free, no key): similar artists, how many fans each has, their top songs and previews. It sends no CORS header, so it is asked through JSONP. -----
-  let dzN = 0, dzNext = 0;
+  let dzN = 0, dzNext = 0, dzOk = false, discRecWhy = '';
   async function dzGet(path, retry) {
     const wait = Math.max(0, dzNext - Date.now());
     dzNext = Date.now() + wait + 130; // they allow 50 requests per 5 seconds
@@ -3916,6 +3925,7 @@
       sc.src = 'https://api.deezer.com/' + path + (path.includes('?') ? '&' : '?') + 'output=jsonp&callback=' + cb;
       document.head.appendChild(sc);
     });
+    if (j) dzOk = true;
     if (j && j.error) {
       if (j.error.code === 4 && !retry) { await mbSleep(2000); return dzGet(path, true); } // asked to slow down
       return null;
@@ -4100,7 +4110,19 @@
     for (const g of discRecGen) {
       const q = 'artist?limit=100&query=' + encodeURIComponent(mbQ('tag', alias[g] || g.toLowerCase()));
       let j = await mbGet(q);
-      if (!j) { R.fails++; continue; }
+      if (!j || !(j.artists || []).length) { // MusicBrainz gave nothing: take the bands from Deezer playlists of that genre
+        const found = await dzGet('search/playlist?limit=10&q=' + encodeURIComponent(g + ' underground'));
+        const lists = discShuffleW((found && found.data) || [], () => 1).slice(0, 3);
+        if (!lists.length) R.fails++;
+        for (const pl of lists) {
+          const tr = await dzGet('playlist/' + pl.id + '/tracks?limit=100');
+          for (const x of (tr && tr.data) || []) {
+            const a = x.artist;
+            if (a && a.name && !discBlocked(R, a.name)) pool.set(artistKey(a.name), { id: a.id, name: a.name, support: 1 });
+          }
+        }
+        continue;
+      }
       if (j.count > 100) j = (await mbGet(q + '&offset=' + Math.floor(Math.random() * Math.min(j.count - 100, 600)))) || j;
       for (const a of j.artists || []) if (a.name && !discBlocked(R, a.name)) pool.set(artistKey(a.name), { name: a.name, support: 1 });
     }
@@ -4118,7 +4140,7 @@
     await Promise.race([Promise.all(tagJobs), mbSleep(10000)]);
     R.taste = discTasteProfile(mine.list);
     // genre chips are your own pick: your taste only narrows them when the picked genre is one you already listen to
-    R.match = !genreMode || (!!R.taste && discRecGen.some((g) => R.taste.m.has(nz(g))));
+    R.match = !genreMode || !R.taste || (discRecGen.some((g) => R.taste.m.has(nz(g))));
     let seeds = mine.list;
     seeds = discShuffleW(seeds, (s) => Math.sqrt(s.w)).slice(0, 10); // a different handful of your artists each refresh
     R.pool = discOrderPool(genreMode ? await discTagPool(R) : await discSimilarPool(R, seeds));
@@ -4136,6 +4158,7 @@
       }
     }
     if (!R.pool.length) R.done = true;
+    if (!dzOk) R.fails++;
     return R;
   }
   // one song from one band, or null when the band does not fit
@@ -4201,6 +4224,7 @@
     try { R = await discRecInit(); if (R) await discRecLoad(R, 12); } catch { R = null; }
     if (tok !== discRecTok) return;
     discRecBusy = false;
+    discRecWhy = !dzOk ? 'Could not reach Deezer, which recommendations come from. An ad or privacy blocker may be stopping api.deezer.com.' : 'Could not get recommendations this time. Tap Refresh to try again.';
     if (!R || (!R.shown.length && R.fails)) { discFail = true; discRec = null; discRecSig = ''; } else discRec = R;
     if (tab === 'discovery' && discGenre === '__rec') renderDiscovery();
   }
@@ -4391,7 +4415,7 @@
       box.appendChild(discGenreBar());
       const R = discRec;
       if (R && R.libN !== songs.length) { R.libN = songs.length; discRecPrune(); if (discRecExhausted(R) || R.shown.length < 12) R.done = false; }
-      if (discFail && !R) note('Could not reach the music search. Check your connection and try again.');
+      if (discFail && !R) note(discRecWhy);
       else if (!R) note('Finding songs you might like\u2026');
       else if (!R.shown.length) note('Nothing to recommend yet. Add and play some songs, then check back.');
       else {
