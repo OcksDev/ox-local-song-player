@@ -13715,25 +13715,72 @@
         clearInterval(watch); layer.remove(); santaBusy = false;
       }, 300);
     }
-    const W = window.innerWidth, SW = 230, DUR = 4200;
+    const W = window.innerWidth, SW = 240, DUR = 5200;
     const top = Math.max(8, brand.getBoundingClientRect().top - 30);
-    const deer = (x, nose) => '<g transform="translate(' + x + ' 0)"><g stroke="#8a5a32" stroke-width="3" stroke-linecap="round" fill="none"><path d="M5 40L-2 52M11 41L8 54M24 41L30 53M29 39L38 48"/><path stroke="#d9b98a" stroke-width="2" d="M30 18L27 7M29 12L22 9M33 18L37 7M36 11L42 10"/></g>' +
-      '<ellipse cx="17" cy="36" rx="16" ry="8" fill="#a8703f"/><path d="M26 34L30 20L37 22L33 38Z" fill="#a8703f"/><ellipse cx="36" cy="21" rx="8" ry="5.5" fill="#a8703f"/><circle cx="35" cy="19" r="1.2" fill="#1c100a"/><circle cx="44" cy="22" r="2.6" fill="' + (nose ? '#ff3344' : '#3a2416') + '"/></g>';
-    const sleigh = mkEl('div', '');
-    sleigh.style.cssText = 'position:absolute;left:0;top:' + top + 'px;width:' + SW + 'px;filter:drop-shadow(0 0 8px rgba(255,240,200,.55));';
-    sleigh.innerHTML = '<svg width="' + SW + '" height="66" viewBox="0 0 230 66" style="display:block;overflow:visible"><path d="M55 36Q100 48 130 34T205 32" fill="none" stroke="#f2c94c" stroke-width="1.5"/>' +
-      '<circle cx="18" cy="24" r="13" fill="#7a5230"/><circle cx="41" cy="23" r="9" fill="#d8303f"/><circle cx="43" cy="11" r="6" fill="#f3c7a6"/><path d="M37 14Q43 28 50 14Q43 18 37 14" fill="#fff"/><path d="M36 9Q40-4 50 8Z" fill="#d8303f"/><circle cx="35" cy="8" r="2.8" fill="#fff"/>' +
-      '<path d="M3 24Q8 34 22 31L52 29Q56 18 64 24Q62 48 44 50H18Q4 46 3 24Z" fill="#c8202f" stroke="#f2c94c" stroke-width="2"/><path d="M16 50v7M44 50v7M4 57H56Q70 57 66 46" fill="none" stroke="#f2c94c" stroke-width="3" stroke-linecap="round"/>' +
-      deer(80) + deer(130) + deer(180, true) + '</svg>';
-    layer.appendChild(sleigh);
-    const fly = [];
-    for (let k = 0; k <= 16; k++) fly.push({ transform: 'translate(' + (-SW + (W + SW) * k / 16) + 'px,' + Math.sin(k * 0.9) * 9 + 'px)' });
-    sleigh.animate(fly, { duration: DUR, fill: 'both' }).onfinish = () => { sleigh.remove(); santaBusy = false; };
+    // a two-part leg: the outer group swings at the hip, the inner one bends at the knee
+    const leg = (x, col) => '<g transform="translate(' + x + ' 39)"><g class="hip"><path d="M0 0V9" stroke="' + col + '" stroke-width="4"/><g transform="translate(0 9)"><g class="knee"><path d="M0 0V8" stroke="' + col + '" stroke-width="2.6"/><path d="M0 8v2" stroke="#2a1a10" stroke-width="3.4"/></g></g></g></g>';
+    const deer = (nose) => '<g class="deer" stroke-linecap="round" fill="none">' + leg(10, '#6e4526') + leg(25, '#6e4526') +
+      '<path class="tail" d="M3 33l-5-4" stroke="#f1dcc0" stroke-width="4"/><ellipse cx="17" cy="36" rx="16" ry="8" fill="#a8703f"/>' + leg(7, '#a8703f') + leg(29, '#a8703f') +
+      '<g class="head"><path d="M26 34L30 20L37 22L33 38Z" fill="#a8703f"/><path stroke="#d9b98a" stroke-width="2" d="M30 18L27 7M29 12L22 9M33 18L37 7M36 11L42 10"/><ellipse cx="36" cy="21" rx="8" ry="5.5" fill="#a8703f"/><circle cx="35" cy="19" r="1.3" fill="#1c100a"/><circle cx="44" cy="22" r="2.8" fill="' + (nose ? '#ff3344' : '#3a2416') + '"/><path d="M27 28l9 3" stroke="#c8202f" stroke-width="2.5"/></g></g>';
+    const team = mkEl('div', '');
+    team.style.cssText = 'position:absolute;left:0;top:' + top + 'px;width:' + SW + 'px;will-change:transform;';
+    team.innerHTML = '<svg width="' + SW + '" height="66" viewBox="0 0 ' + SW + ' 66" style="display:block;overflow:visible"><path class="reins" fill="none" stroke="#f2c94c" stroke-width="1.4"/>' +
+      '<g class="sleigh"><circle class="sack" cx="18" cy="24" r="13" fill="#7a5230"/><circle cx="41" cy="23" r="9" fill="#d8303f"/><path class="scarf" fill="none" stroke="#2fa866" stroke-width="4" stroke-linecap="round"/>' +
+      '<circle cx="43" cy="11" r="6" fill="#f3c7a6"/><path d="M37 14Q43 28 50 14Q43 18 37 14" fill="#fff"/><path d="M36 9Q40-4 50 8Z" fill="#d8303f"/><circle cx="35" cy="8" r="2.8" fill="#fff"/>' +
+      '<g class="arm"><path d="M45 22L56 10" stroke="#d8303f" stroke-width="4.5" stroke-linecap="round"/><circle cx="57" cy="9" r="3" fill="#fff"/></g>' +
+      '<path d="M3 24Q8 34 22 31L52 29Q56 18 64 24Q62 48 44 50H18Q4 46 3 24Z" fill="#c8202f" stroke="#f2c94c" stroke-width="2"/><path d="M16 50v7M44 50v7M4 57H56Q70 57 66 46" fill="none" stroke="#f2c94c" stroke-width="3" stroke-linecap="round"/></g>' +
+      deer(false) + deer(false) + deer(true) + '</svg>';
+    layer.appendChild(team);
+    const q = (sel) => team.querySelector(sel);
+    const herd = [...team.querySelectorAll('.deer')].map((g) => ({ g, hips: g.querySelectorAll('.hip'), knees: g.querySelectorAll('.knee'), head: g.querySelector('.head'), tail: g.querySelector('.tail') }));
+    const turn = (el, deg, x, y) => el.setAttribute('transform', 'rotate(' + deg.toFixed(1) + (x === undefined ? '' : ' ' + x + ' ' + y) + ')');
     const count = W < 600 ? 5 : 8;
-    for (let k = 0; k < count; k++) {
-      const x = (k + rand(0.25, 0.75)) / count * (W - 44);
-      setTimeout(() => { if (layer.isConnected) dropPresent(layer, x, top + 40); }, DUR * (x + SW - 20) / (W + SW)); // as the sleigh passes over
-    }
+    const drops = Array.from({ length: count }, (_, k) => (k + rand(0.25, 0.75)) / count * (W - 44));
+    let t0 = null, lastSpark = 0;
+    const step = (now) => {
+      if (!team.isConnected) return;
+      if (t0 === null) t0 = now;
+      const ms = now - t0, t = ms / 1000, f = ms / DUR;
+      if (f >= 1) { team.remove(); santaBusy = false; return; }
+      const left = -SW + (W + SW) * f;
+      team.style.transform = 'translateX(' + left + 'px)';
+      // the sleigh and each reindeer ride the same wave, one after another, so the team snakes through the air
+      const wave = (lag) => Math.sin(t * 4 - lag) * 8;
+      const tilt = (lag) => Math.cos(t * 4 - lag) * 6;
+      const sy = wave(0);
+      q('.sleigh').setAttribute('transform', 'translate(0 ' + sy + ') rotate(' + tilt(0) * 0.7 + ' 34 45)');
+      const necks = herd.map((d, n) => {
+        const x = 84 + n * 52, lag = (n + 1) * 0.8, p = t * 13 + n * 1.3;
+        const y = wave(lag) - Math.abs(Math.sin(p / 2)) * 3;
+        d.g.setAttribute('transform', 'translate(' + x + ' ' + y + ') rotate(' + (tilt(lag) + Math.sin(p) * 4) + ' 18 36)');
+        // leg order: far back, far front, near back, near front. Back and front pairs swing against each other.
+        [Math.PI, 0, Math.PI + 0.7, 0.7].forEach((off, l) => {
+          const a = p + off, front = l % 2 === 1;
+          turn(d.hips[l], -Math.sin(a) * 46);
+          turn(d.knees[l], (front ? 1 : -1) * (1 + Math.cos(a)) * 34);
+        });
+        turn(d.head, Math.sin(p + 1) * 7, 28, 32);
+        turn(d.tail, Math.sin(p * 1.5) * 25, 3, 33);
+        return [x + 29, y + 30];
+      });
+      let path = 'M54 ' + (30 + sy), prev = [54, 30 + sy];
+      for (const [x, y] of necks) { path += 'Q' + (prev[0] + x) / 2 + ' ' + ((prev[1] + y) / 2 + 9 + Math.sin(t * 9) * 2) + ' ' + x + ' ' + y; prev = [x, y]; }
+      q('.reins').setAttribute('d', path);
+      turn(q('.arm'), Math.sin(t * 9) * 22, 45, 22);
+      q('.scarf').setAttribute('d', 'M41 17Q31 ' + (17 + Math.sin(t * 16) * 5) + ' 22 ' + (15 + Math.sin(t * 16 - 2) * 6));
+      q('.sack').setAttribute('cy', 24 + Math.sin(t * 8) * 1.5);
+      if (ms - lastSpark > 60 && left > -40) { // a trail of sparkles off the runners
+        lastSpark = ms;
+        const sp = mkEl('div', '');
+        const size = rand(3, 6);
+        sp.style.cssText = 'position:absolute;left:' + (left + rand(0, 14)) + 'px;top:' + (top + 52 + sy + rand(-6, 6)) + 'px;width:' + size + 'px;height:' + size + 'px;border-radius:50%;background:' + pick(['#fff', '#ffe08a', '#f2c94c']) + ';box-shadow:0 0 6px currentColor;color:#ffe08a;';
+        layer.appendChild(sp);
+        sp.animate([{ transform: 'translate(0,0) scale(1)', opacity: 1 }, { transform: 'translate(' + rand(-24, -6) + 'px,' + rand(8, 30) + 'px) scale(0)', opacity: 0 }], { duration: 700, fill: 'forwards' }).onfinish = () => sp.remove();
+      }
+      while (drops.length && left + 20 >= drops[0]) dropPresent(layer, drops.shift(), top + 40 + sy); // as the sleigh passes over
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   }
   function dropPresent(layer, x, y) {
     const [box, ribbon] = pick([['#d8303f', '#f2c94c'], ['#2fa866', '#fff'], ['#3b7de0', '#fff'], ['#8a4dd8', '#f2c94c']]);
