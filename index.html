@@ -4925,7 +4925,7 @@
   }
 
   // ---------- song menu + rename ----------
-  function openSongMenu(songId) {
+  function openSongMenu(songId, held) {
     if (isPrevId(songId)) { toast('This is a preview, it is not in your library'); return; }
     const s = songById(songId);
     if (!s) return;
@@ -4943,7 +4943,7 @@
       opt('Add to end of queue', () => addToQueue(s.id, 'end'));
     }
     // (these two fill the manual "Queue", which plays before "Up next")
-    if (fullOpen) opt(sleep ? 'Sleep timer (on)\u2026' : 'Sleep timer\u2026', () => afterSheet(openSleepMenu));
+    if (fullOpen && !held) opt(sleep ? 'Sleep timer (on)\u2026' : 'Sleep timer\u2026', () => afterSheet(openSleepMenu));
     opt('Add to playlist\u2026', () => afterSheet(() => openSheet(s.id)));
     opt('Jump to position in playlist\u2026', () => afterSheet(() => openSongPlaylistPicker(s.id, 'jump')));
     // inside a playlist that holds this song, "remove" means that playlist; otherwise pick one
@@ -4956,7 +4956,7 @@
     opt('Rename', () => renameSong(s));
     opt(songArtist(s) ? 'Edit artist' : 'Add artist', () => editArtist(s));
     opt('Swap artist and title', () => swapTitleArtist(s));
-    opt('Song Stats\u2026', () => afterSheet(() => openSongStatsMenu(s.id)));
+    opt('Song Stats\u2026', () => afterSheet(() => openSongStatsMenu(s.id, held)));
     opt('Re-normalize audio', () => renormalizeSong(s));
     opt('Export as MP3', () => exportSongMp3(s));
     opt('Delete', () => removeSong(s), true);
@@ -5093,13 +5093,13 @@
   }
 
   // viewing and resetting a song's listening stats
-  function openSongStatsMenu(songId) {
+  function openSongStatsMenu(songId, held) {
     const s = songById(songId);
     if (!s) return;
     const panel = sheetStart('Song Stats');
     sheetOpt(panel, 'Stats', () => { closeSheet(); afterSheet(() => openSongStats(songId)); });
     sheetOpt(panel, 'Reset stats', () => { closeSheet(); afterSheet(() => resetStats([songId])); }, true);
-    sheetOpt(panel, 'Back', () => { closeSheet(); afterSheet(() => openSongMenu(songId)); });
+    sheetOpt(panel, 'Back', () => { closeSheet(); afterSheet(() => openSongMenu(songId, held)); });
     sheetCancel(panel, 'Cancel');
     showSheet();
   }
@@ -11428,7 +11428,7 @@
         if (pinchActive || !fullOpen || !li.isConnected) return; // the player closed or the row went away meanwhile
         swallowClick = true; // the release that follows must not play the song or close the menu
         haptic('medium');
-        openSongMenu(li._id);
+        openSongMenu(li._id, true);
       }, 480);
     });
     list.addEventListener('pointermove', (e) => { if (timer && Math.hypot(e.clientX - sx, e.clientY - sy) > 8) cancel(); });
