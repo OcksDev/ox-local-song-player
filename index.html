@@ -13710,8 +13710,8 @@
       layer.id = 'santaLayer';
       layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:15;';
       document.body.appendChild(layer);
-      const watch = setInterval(() => { // leaving the home screen or the theme clears everything
-        if (brand.offsetParent && activeTheme && activeTheme.id === 'christmas' && (santaBusy || layer.children.length)) return;
+      const watch = setInterval(() => { // only a theme change clears everything; presents stay across screens and songs
+        if (activeTheme && activeTheme.id === 'christmas' && (santaBusy || layer.children.length)) return;
         clearInterval(watch); layer.remove(); santaBusy = false;
       }, 300);
     }
@@ -13802,12 +13802,13 @@
   }
   function runPresents(layer) {
     const R = 8, STEP = 1 / 120, G = 1500 * STEP * STEP;
-    let last = performance.now(), acc = 0, floor = footTop(window.innerHeight);
+    const floorNow = () => { const y = footTop(window.innerHeight); return y > 100 ? y : window.innerHeight; };
+    let last = performance.now(), acc = 0, floor = floorNow();
     const frame = (now) => {
       if (!layer.isConnected || !layer.bodies.length) { layer.raf = 0; return; }
       layer.style.visibility = fullOpen ? 'hidden' : '';
       acc = Math.min(0.05, acc + Math.max(0, now - last) / 1000); last = now;
-      const goal = footTop(window.innerHeight), W = window.innerWidth;
+      const goal = floorNow(), W = window.innerWidth;
       const steps = Math.floor(acc / STEP); acc -= steps * STEP;
       const from = floor;
       for (let k = 1; k <= steps; k++) {
