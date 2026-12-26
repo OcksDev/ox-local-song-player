@@ -2067,7 +2067,7 @@
       sheetOpt(panel, 'Add to end of queue', () => { closeSheet(); addManyToQueue(ids, 'end'); exitSelect(); });
     }
     sheetOpt(panel, 'Add to playlist\u2026', () => { closeSheet(); afterSheet(() => openAddManySheet(ids)); });
-    if (pl) sheetOpt(panel, 'Remove from this playlist', () => { closeSheet(); removeManyFromPlaylist(pl, ids); }, true);
+    if (pl && !pl.dynamic) sheetOpt(panel, 'Remove from this playlist', () => { closeSheet(); removeManyFromPlaylist(pl, ids); }, true);
     sheetOpt(panel, 'Export as MP3', () => { closeSheet(); exportManyMp3(ids); });
     sheetOpt(panel, 'Reset stats', () => { closeSheet(); afterSheet(async () => { await resetStats(ids); exitSelect(); }); }, true);
     sheetOpt(panel, 'Delete from library', () => { closeSheet(); afterSheet(() => deleteManySongs(ids)); }, true);
@@ -2093,7 +2093,7 @@
     const here = curPl();
     const go = (pl) => { closeSheet(); addManyToPlaylist(pl, ids); };
     for (const pl of playlists) {
-      if (here && pl.id === here.id) continue;
+      if (pl.dynamic || (here && pl.id === here.id)) continue;
       const b = mkButton('opt');
       const label = mkEl('span', '', pl.name);
       b.appendChild(label);
@@ -4637,10 +4637,11 @@
     }
     attachLongPress(li, id);
     li.addEventListener('click', (e) => { if (li._wasDrag) { e.stopPropagation(); e.preventDefault(); li._wasDrag = false; } }, true);
-    attachSwipe(li, slide, () => removeFromPlaylist(pl, id));
+    if (!pl.dynamic) attachSwipe(li, slide, () => removeFromPlaylist(pl, id));
     if (pl.dynamic) {
       // a dynamic playlist cannot be rearranged by hand: no drag handle at all
       handle.remove();
+      bg.remove(); // nor can songs be swiped out of it
       li.classList.add('nohandle');
       return li;
     }
@@ -4928,7 +4929,7 @@
     opt('Jump to position in playlist\u2026', () => afterSheet(() => openSongPlaylistPicker(s.id, 'jump')));
     // inside a playlist that holds this song, "remove" means that playlist; otherwise pick one
     const viewPl = (tab === 'playlists' && openPl !== null) ? playlists.find((p) => p.id === openPl) : null;
-    if (viewPl && viewPl.songIds.includes(s.id)) {
+    if (viewPl && !viewPl.dynamic && viewPl.songIds.includes(s.id)) {
       opt('Remove from this playlist', () => removeFromPlaylist(viewPl, s.id), true);
     } else {
       opt('Remove from playlist\u2026', () => afterSheet(() => openSongPlaylistPicker(s.id, 'remove')), true);
@@ -4948,8 +4949,8 @@
   function openSongPlaylistPicker(songId, mode) {
     const s = songById(songId);
     if (!s) return;
-    const inPl = playlists.filter((p) => p.songIds.includes(songId));
-    if (!inPl.length) { toast('Not in any playlist'); return; }
+    const inPl = playlists.filter((p) => p.songIds.includes(songId) && !(mode === 'remove' && p.dynamic));
+    if (!inPl.length) { toast(mode === 'remove' ? 'Not in any playlist you can remove it from' : 'Not in any playlist'); return; }
     const panel = sheetStart((mode === 'jump' ? 'Jump to "' : 'Remove "') + songTitle(s) + (mode === 'jump' ? '" in\u2026' : '" from\u2026'));
     for (const pl of inPl) {
       const ids = plIds(pl);
@@ -5327,7 +5328,7 @@
     const panel = sheetStart('Add all songs from "' + src.name + '" to\u2026');
     const go = (dest) => { closeSheet(); copyAllToPlaylist(src, dest); };
     for (const pl of playlists) {
-      if (pl.id === src.id) continue;
+      if (pl.dynamic || pl.id === src.id) continue;
       const b = mkButton('opt');
       const label = mkEl('span', '', pl.name);
       b.appendChild(label);
@@ -11466,6 +11467,7 @@
     const s = songById(songId);
     const panel = sheetStart('Add "' + (s ? songTitle(s) : 'song') + '" to a playlist');
     for (const pl of playlists) {
+      if (pl.dynamic) continue;
       const member = pl.songIds.includes(songId);
       const b = mkButton('opt' + (member ? ' member' : ''));
       const label = document.createElement('span'); label.textContent = pl.name;
