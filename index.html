@@ -3426,7 +3426,7 @@
     // on a desktop (mouse and trackpad) this runs the PC variant: start the relay on this PC, then sync
     sb.addEventListener('click', () => {
       const desktop = window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches;
-      if (desktop && !syncSess && !ioBusy && !normBusy) startRelayHere(); else syncNow();
+      if (desktop && !connectorOnly() && !syncSess && !ioBusy && !normBusy) startRelayHere(); else syncNow();
     });
     const ub = mkButton('homesync homeupd' + (updChecking ? ' checking' : ''));
     ub.setAttribute('aria-label', 'Check for updates');
@@ -7580,12 +7580,16 @@
     slog('wake-up received: starting sync');
     autoAt = Date.now();
     // on a PC the relay may not be running yet (the sync was started on another device): start it here, same as the Sync button does
-    const desktop = !!(window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches);
+    const desktop = startsRelay();
     if (desktop) launchRelay();
     syncOpen(AUTO_ROOM, false, null, { key: syncKey(), quiet: true, wait: 3 * 60 * 1000, starting: desktop });
   }
   // a PC (mouse + hover) keeps its ntfy stream open while the window is minimized or behind others; only a phone pauses it in the background
   const isDesktopPc = () => !!(window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches);
+  // Connector only (desktop, off by default, this device only): join a relay running elsewhere, never start one on this PC
+  const CONNECT_KEY = 'oxlsp-connector-only';
+  const connectorOnly = () => { try { return localStorage.getItem(CONNECT_KEY) === '1'; } catch { return false; } };
+  const startsRelay = () => isDesktopPc() && !connectorOnly();
   function wakeListen() {
     if (wakeStop || !syncKey() || !autoSyncOn()) return;
     let stopped = false, ctl = null, unlock = null;
@@ -8663,7 +8667,7 @@
       // on a PC (mouse and trackpad) this also starts the relay on this PC first
       const go = (dir) => {
         const desktop = window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches;
-        if (desktop && syncKey()) startRelayHere(dir);
+        if (desktop && !connectorOnly() && syncKey()) startRelayHere(dir);
         else if (syncKey() || relayUrl()) syncAuto(false, dir);
         else openKeyMenu('Create a sync key on one device and enter it on the other (one time only).');
       };
@@ -8671,6 +8675,7 @@
       sheetOpt(panel, 'Copy THIS device to the other device\u2026', () => go('push'));
       sheetOpt(panel, 'Copy the OTHER device to this device\u2026', () => go('pull'));
       sheetOpt(panel, 'Sync key' + (syncKey() ? ' (set)' : ' (not set)') + '\u2026', () => openKeyMenu());
+      if (isDesktopPc()) sheetOpt(panel, 'Connector only (never start a relay here): ' + (connectorOnly() ? 'ON' : 'OFF'), () => { try { localStorage.setItem(CONNECT_KEY, connectorOnly() ? '0' : '1'); } catch { /* ignore */ } openSyncMenu(); });
       sheetOpt(panel, 'Set up \u201cStart relay\u201d on this PC\u2026', () => openLauncherMenu());
       if ((syncKey() || relayUrl()) && window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches) sheetOpt(panel, 'Shut down the relay on this PC', () => stopRelayHere(), true);
       if (relayUrl()) sheetOpt(panel, 'Use a pairing code instead\u2026', () => openCodeMenu());
