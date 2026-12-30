@@ -5352,14 +5352,16 @@
     } catch { toast('Could not save the change'); }
     render();
   }
-  // rows grow from nothing when a folder opens, and shrink back when it closes
-  function slideRow(row, opening, done) {
-    if (reduceMotion() || !row.animate) { if (done) done(); return; }
-    const full = { height: row.offsetHeight + 'px', marginBottom: getComputedStyle(row).marginBottom, opacity: 1 };
-    const none = { height: '0px', marginBottom: '0px', opacity: 0 };
-    row.style.overflow = 'hidden';
-    const a = row.animate(opening ? [none, full] : [full, none], { duration: 180, easing: 'ease-out', fill: opening ? 'none' : 'forwards' });
-    a.onfinish = () => { row.style.overflow = ''; if (done) done(); };
+  // Only opacity and transform are animated, so nothing is laid out again on each frame, and only for rows on screen.
+  function slideRows(rows, opening, done) {
+    const bottom = $('main').getBoundingClientRect().bottom;
+    const tops = rows.map((r) => r.getBoundingClientRect().top); // read them all before starting any animation
+    const shown = reduceMotion() ? [] : rows.filter((r, i) => r.animate && tops[i] < bottom);
+    const full = { opacity: 1, transform: 'translateY(0)' }, none = { opacity: 0, transform: 'translateY(-10px)' };
+    const anims = shown.map((r) => r.animate(opening ? [none, full] : [full, none],
+      { duration: opening ? 160 : 110, easing: 'ease-out', fill: opening ? 'none' : 'forwards' }));
+    if (!done) return;
+    if (anims.length) anims[0].onfinish = done; else done();
   }
   // The room added under a closed folder is only kept while it is on screen: scrolling up takes it away bit by bit.
   $('main').addEventListener('scroll', () => {
@@ -5386,7 +5388,7 @@
         openFolders.add(name);
         const added = rows();
         li.after(...added);
-        added.forEach((r) => slideRow(r, true));
+        slideRows(added, true);
       } else {
         const gone = [];
         for (let r = li.nextElementSibling; r && r.classList.contains('infolder'); r = r.nextElementSibling) gone.push(r);
@@ -5394,7 +5396,8 @@
         const height = gone.reduce((h, r) => h + r.offsetHeight + parseFloat(getComputedStyle(r).marginBottom), 0);
         const short = top - (main.scrollHeight - height - main.clientHeight);
         if (short > 0) list.style.paddingBottom = (parseFloat(list.style.paddingBottom) || 0) + short + 'px';
-        gone.forEach((r) => { r.classList.add('leaving'); slideRow(r, false, () => r.remove()); });
+        gone.forEach((r) => r.classList.add('leaving'));
+        slideRows(gone, false, () => gone.forEach((r) => r.remove()));
       }
       main.scrollTop = top;
     });
