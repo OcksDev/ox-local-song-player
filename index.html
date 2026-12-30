@@ -2960,6 +2960,7 @@
     $('#tabHome').classList.toggle('on', tab === 'home' || tab === 'artists' || tab === 'songs' || tab === 'profile');
     document.body.classList.toggle('onhome', tab === 'home');
     $('#tabPlaylists').classList.toggle('on', tab === 'playlists');
+    $('#storage').classList.toggle('hidden', tab === 'playlists' && openPl === null); // no version line under the list of playlists
     $('#addBtn').setAttribute('aria-label', (tab === 'playlists' && openPl !== null) ? 'Add songs to this playlist' : 'Add songs');
     $('#search').setAttribute('aria-label', tab === 'profile' || tab === 'home' ? 'Search' : tab === 'discovery' ? 'Search songs online' : tab === 'artists' ? (openArtist === null ? 'Search artists' : 'Search this artist') : tab === 'songs' ? 'Search songs' : openPl === null ? 'Search playlists' : 'Search this playlist');
     updateNowLabel();
@@ -5360,6 +5361,14 @@
     const a = row.animate(opening ? [none, full] : [full, none], { duration: 180, easing: 'ease-out', fill: opening ? 'none' : 'forwards' });
     a.onfinish = () => { row.style.overflow = ''; if (done) done(); };
   }
+  // The room added under a closed folder is only kept while it is on screen: scrolling up takes it away bit by bit.
+  $('main').addEventListener('scroll', () => {
+    const main = $('main'), list = $('#list');
+    const pad = parseFloat(list.style.paddingBottom) || 0;
+    if (!pad || list.querySelector('li.leaving')) return; // wait for a closing folder to finish
+    const below = main.scrollHeight - main.clientHeight - main.scrollTop; // how much of the list is under the screen
+    if (below >= 1) list.style.paddingBottom = pad > below ? pad - below + 'px' : '';
+  }, { passive: true });
   function mkFolderRow(name, n, open, rows) {
     const li = mkEl('li', 'plfolder');
     const pick = mkButton('pick');
