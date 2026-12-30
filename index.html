@@ -1067,6 +1067,15 @@
   html.asleep *, html.asleep *::before, html.asleep *::after { animation-play-state: paused !important; transition: none !important; }
   html.asleep body { visibility: hidden !important; }
   html.asleep body * { visibility: hidden !important; }
+  /* playlist screen: Pinned, Folders and Uncategorized */
+  li.plsec { padding: 14px 10px 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  li.plfolder { margin-bottom: 6px; }
+  li.plfolder .pick { flex-direction: row; align-items: center; gap: 10px; }
+  li.plfolder .chev { flex: none; width: 12px; color: var(--muted); font-size: 20px; line-height: 1; text-align: center; transition: transform .15s; }
+  li.plfolder .pick[aria-expanded="true"] .chev { transform: rotate(90deg); }
+  li.plfolder .title { flex: 1; min-width: 0; font-weight: 600; }
+  li.plfolder .meta { flex: none; font-size: 13px; color: var(--muted); }
+  li.plitem.infolder { margin-left: 22px; }
 </style>
 </head>
 <body>
@@ -3133,7 +3142,7 @@
     }
 
     if (openPl === null) {
-      const shownPl = sortPlaylistList(playlists.filter((p) => matchesQuery(p.name)));
+      const shownPl = sortPlaylistList(playlists.filter((p) => matchesQuery(p.name) || (p.folder && matchesQuery(p.folder))));
       count.textContent = playlists.length ? countText(shownPl.length, playlists.length, 'playlist') : '';
       const bar = mkEl('div', 'plbar');
       bar.append(mkCompactBtn(), mkBtn('newpl', '+ New playlist', null, openNewPlaylistMenu), mkPlSortBtn()); // above the count
@@ -3146,7 +3155,7 @@
         empty.innerHTML = '<strong>No playlists match.</strong><br>Try a different search.';
         empty.classList.remove('hidden');
       }
-      for (const pl of shownPl) {
+      const addPlRow = (pl, inFolder) => {
         const row = mkRow({
           title: pl.name,
           meta: plural(validIds(pl).length, 'song'),
@@ -3171,8 +3180,23 @@
           if (covers.has(pl.id)) artEl.appendChild(mkCornerIcon(DYN)); // with a cover: a bolt on its corner
           else artEl.innerHTML = boltSvg();                            // no cover: the bolt is the picture
         }
+        if (inFolder) row.classList.add('infolder');
         list.appendChild(row);
+      };
+      const pinned = shownPl.filter((p) => p.pinned);
+      const folders = folderNames().filter((f) => shownPl.some((p) => p.folder === f));
+      const loose = shownPl.filter((p) => !p.folder);
+      const sectioned = pinned.length || folders.length;
+      const section = (text) => { if (sectioned) list.appendChild(mkEl('li', 'plsec', text)); };
+      if (pinned.length) { section('Pinned'); pinned.forEach((p) => addPlRow(p)); }
+      if (folders.length) section('Folders');
+      for (const f of folders) {
+        const inside = shownPl.filter((p) => p.folder === f);
+        const open = filtering() || openFolders.has(f); // a search opens the folders that match
+        list.appendChild(mkFolderRow(f, inside.length, open));
+        if (open) inside.forEach((p) => addPlRow(p, true));
       }
+      if (loose.length) { section('Uncategorized'); loose.forEach((p) => addPlRow(p)); }
       return;
     }
 
@@ -5302,9 +5326,73 @@
     showSheet();
   }
 
+  // ---------- folders and pinning ----------
+  // Both live on the playlist itself (pl.folder = a name, so only ever one; pl.pinned), so a folder exists while it holds a playlist.
+  const openFolders = new Set(); // not saved: folders start collapsed
+  const cleanFolder = (v) => (typeof v === 'string' ? v.trim().slice(0, 60) : '');
+  const folderNames = () => [...new Set(playlists.map((p) => p.folder).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+  function setOrganize(pl, key, value) { if (value) pl[key] = value; else delete pl[key]; }
+  async function saveOrganize(pls, key, value) {
+    try {
+      for (const p of pls) { setOrganize(p, key, value); await savePlaylist(p); }
+    } catch { toast('Could not save the change'); }
+    render();
+  }
+  function mkFolderRow(name, n, open) {
+    const li = mkEl('li', 'plfolder');
+    const pick = mkButton('pick');
+    pick.setAttribute('aria-expanded', String(open));
+    pick.append(mkEl('span', 'chev', '\u203a'), mkEl('span', 'title', name), mkEl('span', 'meta', plural(n, 'playlist')));
+    pick.addEventListener('click', () => {
+      if (filtering()) return;
+      if (!openFolders.delete(name)) openFolders.add(name);
+      render();
+    });
+    li.append(pick, mkBtn('act more', '\u22ef', 'Options for folder ' + name, () => openFolderMenu(name)));
+    return li;
+  }
+  function openFolderMenu(name) {
+    const panel = sheetStart(name);
+    const members = () => playlists.filter((p) => p.folder === name);
+    sheetOpt(panel, 'Rename folder', () => {
+      closeSheet();
+      const next = cleanFolder(prompt('Rename folder', name));
+      if (!next || next === name) return;
+      if (folderNames().includes(next) && !confirm('Merge into the folder "' + next + '"?')) return;
+      if (openFolders.delete(name)) openFolders.add(next);
+      saveOrganize(members(), 'folder', next);
+    });
+    sheetOpt(panel, 'Delete folder', () => {
+      closeSheet();
+      if (!confirm('Delete the folder "' + name + '"? Its playlists are kept.')) return;
+      openFolders.delete(name);
+      saveOrganize(members(), 'folder', '');
+    }, true);
+    sheetCancel(panel, 'Cancel');
+    showSheet();
+  }
+  function openMoveSheet(pl) {
+    const panel = sheetStart('Move to folder');
+    for (const f of folderNames()) {
+      const b = sheetOpt(panel, f, () => { closeSheet(); if (pl.folder !== f) saveOrganize([pl], 'folder', f); });
+      if (pl.folder === f) { b.classList.add('member'); b.appendChild(mkEl('span', 'tick', '\u2713')); }
+    }
+    sheetOpt(panel, '+ New folder', () => {
+      closeSheet();
+      const name = cleanFolder(prompt('Folder name'));
+      if (name) saveOrganize([pl], 'folder', name);
+    });
+    if (pl.folder) sheetOpt(panel, 'Remove from folder', () => { closeSheet(); saveOrganize([pl], 'folder', ''); });
+    sheetCancel(panel, 'Cancel');
+    showSheet();
+  }
+
   function openPlaylistMenu(pl) {
     const panel = sheetStart(pl.name);
     sheetOpt(panel, 'Play', () => { closeSheet(); playPlaylist(pl); });
+    sheetOpt(panel, pl.pinned ? 'Unpin' : 'Pin', () => { closeSheet(); saveOrganize([pl], 'pinned', !pl.pinned); });
+    sheetOpt(panel, 'Move to folder\u2026', () => { closeSheet(); afterSheet(() => openMoveSheet(pl)); });
     sheetOpt(panel, 'Stats', () => { closeSheet(); afterSheet(() => openPlaylistStats(pl)); });
     sheetOpt(panel, 'Add all songs to another playlist\u2026', () => { closeSheet(); afterSheet(() => openCopyAllSheet(pl)); });
     sheetOpt(panel, 'Rename', () => { closeSheet(); renamePlaylist(pl); });
@@ -6955,6 +7043,8 @@
           sort: plSort(p),
           sortSeed: p.sortSeed || null,
           createdAt: p.createdAt || null,
+          folder: p.folder || undefined,
+          pinned: p.pinned ? true : undefined,
           dynamic: p.dynamic ? true : undefined,
           sources: p.dynamic && Array.isArray(p.sources) && p.sources.length ? cleanSources(p.sources) : undefined,
           youtube: cleanYt(p.youtube, (sid) => (goodIds.has(sid) ? sid : undefined)), // linked YouTube playlist + its videos, or null
@@ -7135,7 +7225,11 @@
           plId = existing.id;
           const fresh = ids.filter((id) => !existing.songIds.includes(id));
           const ytChanged = mergeLinked(existing, YT, impYt), spChanged = mergeLinked(existing, SP, impSp);
-          if ((ytChanged || spChanged) && !fresh.length) await savePlaylist(existing); // otherwise it is saved with the new songs below
+          // a backup fills in a folder or pin you have not set here
+          let organized = false;
+          if (!existing.folder && cleanFolder(p.folder)) { existing.folder = cleanFolder(p.folder); organized = true; }
+          if (!existing.pinned && p.pinned === true) { existing.pinned = true; organized = true; }
+          if ((ytChanged || spChanged || organized) && !fresh.length) await savePlaylist(existing); // otherwise it is saved with the new songs below
           if (fresh.length) {
             existing.songIds = [...existing.songIds, ...fresh];
             const am = addedMap(existing);
@@ -7152,6 +7246,8 @@
           if (impYt) rec.youtube = impYt;
           if (p.dynamic === true) { rec.dynamic = true; rec.sources = cleanSources(p.sources); }
           if (impSp) rec.spotify = impSp;
+          if (cleanFolder(p.folder)) rec.folder = cleanFolder(p.folder);
+          if (p.pinned === true) rec.pinned = true;
           const id = await dbRun('playlists', 'readwrite', (s) => s.add(rec));
           byName.set(p.name, { id, ...rec });
           plId = id;
@@ -7925,7 +8021,7 @@
       const am = p.addedAt && typeof p.addedAt === 'object' ? p.addedAt : {};
       for (const id of p.songIds || []) { const k = idToKey.get(id); if (!k) continue; ks.push(k); at.push(am[id] || 0); }
       uidToId.set(p.uid, p.id);
-      man.playlists.push({ u: p.uid, n: p.name, mod: p.mod || 0, c: p.createdAt || 0, so: p.sort || 'manual', sd: p.sortSeed || 0, ks, at, yt: cleanYt(p.youtube, (sid) => idToKey.get(sid)), sp: cleanSp(p.spotify, (sid) => idToKey.get(sid)), cv: coverOf.has(p.id) ? 1 : 0, dy: p.dynamic ? 1 : 0, sr: p.dynamic && Array.isArray(p.sources) ? cleanSources(p.sources) : undefined });
+      man.playlists.push({ u: p.uid, n: p.name, mod: p.mod || 0, c: p.createdAt || 0, so: p.sort || 'manual', fo: p.folder || '', pn: p.pinned ? 1 : 0, sd: p.sortSeed || 0, ks, at, yt: cleanYt(p.youtube, (sid) => idToKey.get(sid)), sp: cleanSp(p.spotify, (sid) => idToKey.get(sid)), cv: coverOf.has(p.id) ? 1 : 0, dy: p.dynamic ? 1 : 0, sr: p.dynamic && Array.isArray(p.sources) ? cleanSources(p.sources) : undefined });
     }
     return { man, keyToRec, coverOf, uidToId, tombs, localSongCount: keyToRec.size };
   }
@@ -8249,6 +8345,8 @@
             if (R.dy) { rec.dynamic = true; rec.sources = cleanSources(R.sr); }
             const spN = mapSp(R);
             if (spN) rec.spotify = spN;
+            if (cleanFolder(R.fo)) rec.folder = cleanFolder(R.fo);
+            if (R.pn) rec.pinned = true;
             const id = await dbRun('playlists', 'readwrite', (s) => s.add(rec));
             if (R.cv) wantCov.set(R.u, id);
             sum.playlists++;
@@ -8260,7 +8358,9 @@
           const mirror = role === 'mirror';
           if (mirror || (lm && rm)) {
             if (mirror || rm > lm) { // the other device changed it more recently (or this device copies it exactly): take its version
-              const before = JSON.stringify([L.name, L.songIds, L.sort]);
+              const before = JSON.stringify([L.name, L.songIds, L.sort, L.folder, L.pinned]);
+              setOrganize(L, 'folder', cleanFolder(R.fo));
+              setOrganize(L, 'pinned', !!R.pn);
               L.name = R.n; L.songIds = m.ids; L.addedAt = m.at;
               L.sort = SORTS.some((x) => x.key === R.so) ? R.so : 'manual';
               if (R.sd > 0) L.sortSeed = R.sd; else delete L.sortSeed;
@@ -8270,7 +8370,7 @@
               if (spT) L.spotify = spT; else delete L.spotify;
               L.mod = rm || L.mod || Date.now();
               dirty.add(L);
-              if (!mirror || before !== JSON.stringify([L.name, L.songIds, L.sort])) sum.playlists++;
+              if (!mirror || before !== JSON.stringify([L.name, L.songIds, L.sort, L.folder, L.pinned])) sum.playlists++;
               if (R.cv) wantCov.set(R.u, L.id);
               else { try { await dbRun('covers', 'readwrite', (s) => s.delete(L.id)); } catch { /* ignore */ } }
             }
@@ -8280,6 +8380,8 @@
             if (add.length) { L.songIds = [...(L.songIds || []), ...add]; const now = Date.now(); add.forEach((id, k) => { am[id] = m.at[id] || now + k; }); }
             mergeLinked(L, YT, yt);
             mergeLinked(L, SP, mapSp(R));
+            if (!L.folder && cleanFolder(R.fo)) L.folder = cleanFolder(R.fo);
+            if (R.pn) L.pinned = true;
             L.mod = Date.now();
             dirty.add(L);
             if (add.length) sum.playlists++;
