@@ -1069,13 +1069,15 @@
   html.asleep body * { visibility: hidden !important; }
   /* playlist screen: Pinned, Folders and Uncategorized */
   li.plsec { padding: 14px 10px 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
-  li.plfolder { margin-bottom: 6px; }
-  li.plfolder .pick { flex-direction: row; align-items: center; gap: 10px; }
+  li.plfolder { margin-bottom: 10px; }
+  main.plcompact li.plfolder { margin-bottom: 1px; }
+  li.plfolder .pick { flex-direction: row; align-items: center; gap: 10px; padding-top: 0; padding-bottom: 0; }
+  main.plcompact li.plfolder .pick { padding-top: 5px; padding-bottom: 5px; }
   li.plfolder .chev { flex: none; width: 12px; color: var(--muted); font-size: 20px; line-height: 1; text-align: center; transition: transform .15s; }
   li.plfolder .pick[aria-expanded="true"] .chev { transform: rotate(90deg); }
   li.plfolder .title { flex: 1; min-width: 0; font-weight: 600; }
   li.plfolder .meta { flex: none; font-size: 13px; color: var(--muted); }
-  li.plitem.infolder { margin-left: 22px; }
+  li.plitem.infolder { margin-left: 48px; }
   li.plfolder .ficon { flex: none; width: 72px; height: 72px; border-radius: 29%; background: var(--panel-2); display: flex; align-items: center; justify-content: center; }
   li.plfolder .ficon svg { width: 30px; height: 30px; fill: var(--accent); }
   main.plcompact li.plfolder .ficon { width: 44px; height: 44px; }
@@ -5349,6 +5351,15 @@
     } catch { toast('Could not save the change'); }
     render();
   }
+  // rows grow from nothing when a folder opens, and shrink back when it closes
+  function slideRow(row, opening, done) {
+    if (reduceMotion() || !row.animate) { if (done) done(); return; }
+    const full = { height: row.offsetHeight + 'px', marginBottom: getComputedStyle(row).marginBottom, opacity: 1 };
+    const none = { height: '0px', marginBottom: '0px', opacity: 0 };
+    row.style.overflow = 'hidden';
+    const a = row.animate(opening ? [none, full] : [full, none], { duration: 180, easing: 'ease-out', fill: opening ? 'none' : 'forwards' });
+    a.onfinish = () => { row.style.overflow = ''; if (done) done(); };
+  }
   function mkFolderRow(name, n, open, rows) {
     const li = mkEl('li', 'plfolder');
     const pick = mkButton('pick');
@@ -5360,12 +5371,22 @@
       if (filtering()) return;
       const main = $('main'), list = $('#list'), top = main.scrollTop;
       const opening = !openFolders.delete(name);
-      if (opening) { openFolders.add(name); li.after(...rows()); }
-      else while (li.nextElementSibling && li.nextElementSibling.classList.contains('infolder')) li.nextElementSibling.remove();
       pick.setAttribute('aria-expanded', String(opening));
-      // closing near the bottom: keep enough room below that the folder does not slide down the screen
-      const short = top - (main.scrollHeight - main.clientHeight);
-      if (short > 0) list.style.paddingBottom = (parseFloat(list.style.paddingBottom) || 0) + short + 'px';
+      list.querySelectorAll('li.leaving').forEach((r) => r.remove()); // tapped again mid-close
+      if (opening) {
+        openFolders.add(name);
+        const added = rows();
+        li.after(...added);
+        added.forEach((r) => slideRow(r, true));
+      } else {
+        const gone = [];
+        for (let r = li.nextElementSibling; r && r.classList.contains('infolder'); r = r.nextElementSibling) gone.push(r);
+        // closing near the bottom: make room below first, so the folder does not slide down the screen
+        const height = gone.reduce((h, r) => h + r.offsetHeight + parseFloat(getComputedStyle(r).marginBottom), 0);
+        const short = top - (main.scrollHeight - height - main.clientHeight);
+        if (short > 0) list.style.paddingBottom = (parseFloat(list.style.paddingBottom) || 0) + short + 'px';
+        gone.forEach((r) => { r.classList.add('leaving'); slideRow(r, false, () => r.remove()); });
+      }
       main.scrollTop = top;
     });
     li.append(pick, mkBtn('act more', '\u22ef', 'Options for folder ' + name, () => openFolderMenu(name)));
