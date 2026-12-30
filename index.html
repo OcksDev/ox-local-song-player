@@ -1076,6 +1076,13 @@
   li.plfolder .title { flex: 1; min-width: 0; font-weight: 600; }
   li.plfolder .meta { flex: none; font-size: 13px; color: var(--muted); }
   li.plitem.infolder { margin-left: 22px; }
+  li.plfolder .ficon { flex: none; width: 72px; height: 72px; border-radius: 29%; background: var(--panel-2); display: flex; align-items: center; justify-content: center; }
+  li.plfolder .ficon svg { width: 30px; height: 30px; fill: var(--accent); }
+  main.plcompact li.plfolder .ficon { width: 44px; height: 44px; }
+  main.plcompact li.plfolder .ficon svg { width: 22px; height: 22px; }
+  @media (prefers-reduced-motion: no-preference) {
+    li.plfolder .ficon, li.plfolder .ficon svg { transition: width .3s cubic-bezier(.2, .8, .3, 1), height .3s cubic-bezier(.2, .8, .3, 1); }
+  }
 </style>
 </head>
 <body>
@@ -3045,6 +3052,7 @@
     const empty = $('#empty');
     const count = $('#count');
     list.innerHTML = '';
+    list.style.paddingBottom = '';
     head.innerHTML = '';
     head.classList.add('hidden');
     pin.innerHTML = '';
@@ -3181,22 +3189,24 @@
           else artEl.innerHTML = boltSvg();                            // no cover: the bolt is the picture
         }
         if (inFolder) row.classList.add('infolder');
-        list.appendChild(row);
+        return row;
       };
       const pinned = shownPl.filter((p) => p.pinned);
       const folders = folderNames().filter((f) => shownPl.some((p) => p.folder === f));
       const loose = shownPl.filter((p) => !p.folder);
       const sectioned = pinned.length || folders.length;
       const section = (text) => { if (sectioned) list.appendChild(mkEl('li', 'plsec', text)); };
-      if (pinned.length) { section('Pinned'); pinned.forEach((p) => addPlRow(p)); }
+      if (pinned.length) { section('Pinned'); pinned.forEach((p) => list.appendChild(addPlRow(p))); }
       if (folders.length) section('Folders');
       for (const f of folders) {
         const inside = shownPl.filter((p) => p.folder === f);
         const open = filtering() || openFolders.has(f); // a search opens the folders that match
-        list.appendChild(mkFolderRow(f, inside.length, open));
-        if (open) inside.forEach((p) => addPlRow(p, true));
+        const rows = () => inside.map((p) => addPlRow(p, true));
+        list.appendChild(mkFolderRow(f, inside.length, open, rows));
+        if (open) list.append(...rows());
       }
-      if (loose.length) { section('Uncategorized'); loose.forEach((p) => addPlRow(p)); }
+      if (loose.length) { section('Uncategorized'); loose.forEach((p) => list.appendChild(addPlRow(p))); }
+      restoreScroll();
       return;
     }
 
@@ -5335,19 +5345,28 @@
   function setOrganize(pl, key, value) { if (value) pl[key] = value; else delete pl[key]; }
   async function saveOrganize(pls, key, value) {
     try {
-      for (const p of pls) { setOrganize(p, key, value); await savePlaylist(p); }
+      for (const p of pls) { setOrganize(p, key, value); p.orgAt = Date.now(); await savePlaylist(p); }
     } catch { toast('Could not save the change'); }
     render();
   }
-  function mkFolderRow(name, n, open) {
+  function mkFolderRow(name, n, open, rows) {
     const li = mkEl('li', 'plfolder');
     const pick = mkButton('pick');
     pick.setAttribute('aria-expanded', String(open));
-    pick.append(mkEl('span', 'chev', '\u203a'), mkEl('span', 'title', name), mkEl('span', 'meta', plural(n, 'playlist')));
+    const icon = mkEl('span', 'ficon');
+    icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></svg>';
+    pick.append(mkEl('span', 'chev', '\u203a'), icon, mkEl('span', 'title', name), mkEl('span', 'meta', plural(n, 'playlist')));
     pick.addEventListener('click', () => {
       if (filtering()) return;
-      if (!openFolders.delete(name)) openFolders.add(name);
-      render();
+      const main = $('main'), list = $('#list'), top = main.scrollTop;
+      const opening = !openFolders.delete(name);
+      if (opening) { openFolders.add(name); li.after(...rows()); }
+      else while (li.nextElementSibling && li.nextElementSibling.classList.contains('infolder')) li.nextElementSibling.remove();
+      pick.setAttribute('aria-expanded', String(opening));
+      // closing near the bottom: keep enough room below that the folder does not slide down the screen
+      const short = top - (main.scrollHeight - main.clientHeight);
+      if (short > 0) list.style.paddingBottom = (parseFloat(list.style.paddingBottom) || 0) + short + 'px';
+      main.scrollTop = top;
     });
     li.append(pick, mkBtn('act more', '\u22ef', 'Options for folder ' + name, () => openFolderMenu(name)));
     return li;
@@ -8021,7 +8040,7 @@
       const am = p.addedAt && typeof p.addedAt === 'object' ? p.addedAt : {};
       for (const id of p.songIds || []) { const k = idToKey.get(id); if (!k) continue; ks.push(k); at.push(am[id] || 0); }
       uidToId.set(p.uid, p.id);
-      man.playlists.push({ u: p.uid, n: p.name, mod: p.mod || 0, c: p.createdAt || 0, so: p.sort || 'manual', fo: p.folder || '', pn: p.pinned ? 1 : 0, sd: p.sortSeed || 0, ks, at, yt: cleanYt(p.youtube, (sid) => idToKey.get(sid)), sp: cleanSp(p.spotify, (sid) => idToKey.get(sid)), cv: coverOf.has(p.id) ? 1 : 0, dy: p.dynamic ? 1 : 0, sr: p.dynamic && Array.isArray(p.sources) ? cleanSources(p.sources) : undefined });
+      man.playlists.push({ u: p.uid, n: p.name, mod: p.mod || 0, c: p.createdAt || 0, so: p.sort || 'manual', fo: p.folder || '', pn: p.pinned ? 1 : 0, oa: p.orgAt || 0, sd: p.sortSeed || 0, ks, at, yt: cleanYt(p.youtube, (sid) => idToKey.get(sid)), sp: cleanSp(p.spotify, (sid) => idToKey.get(sid)), cv: coverOf.has(p.id) ? 1 : 0, dy: p.dynamic ? 1 : 0, sr: p.dynamic && Array.isArray(p.sources) ? cleanSources(p.sources) : undefined });
     }
     return { man, keyToRec, coverOf, uidToId, tombs, localSongCount: keyToRec.size };
   }
@@ -8347,6 +8366,7 @@
             if (spN) rec.spotify = spN;
             if (cleanFolder(R.fo)) rec.folder = cleanFolder(R.fo);
             if (R.pn) rec.pinned = true;
+            if (R.oa > 0) rec.orgAt = R.oa;
             const id = await dbRun('playlists', 'readwrite', (s) => s.add(rec));
             if (R.cv) wantCov.set(R.u, id);
             sum.playlists++;
@@ -8356,11 +8376,21 @@
           const lm = L.mod || 0, rm = R.mod || 0;
           const m = mapIds(R), yt = mapYt(R);
           const mirror = role === 'mirror';
+          // folder and pin are settled by when they were last changed, whatever else happened to the playlist
+          const ro = R.oa || 0, lo = L.orgAt || 0;
+          const orgBefore = JSON.stringify([L.folder, L.pinned, lo]);
+          if (mirror || ro > lo) {
+            setOrganize(L, 'folder', cleanFolder(R.fo));
+            setOrganize(L, 'pinned', !!R.pn);
+            setOrganize(L, 'orgAt', ro);
+          } else if (!ro && !lo) { // set before change times were kept: never drop one
+            if (!L.folder && cleanFolder(R.fo)) L.folder = cleanFolder(R.fo);
+            if (R.pn) L.pinned = true;
+          }
+          if (orgBefore !== JSON.stringify([L.folder, L.pinned, L.orgAt || 0])) dirty.add(L);
           if (mirror || (lm && rm)) {
             if (mirror || rm > lm) { // the other device changed it more recently (or this device copies it exactly): take its version
-              const before = JSON.stringify([L.name, L.songIds, L.sort, L.folder, L.pinned]);
-              setOrganize(L, 'folder', cleanFolder(R.fo));
-              setOrganize(L, 'pinned', !!R.pn);
+              const before = JSON.stringify([L.name, L.songIds, L.sort]);
               L.name = R.n; L.songIds = m.ids; L.addedAt = m.at;
               L.sort = SORTS.some((x) => x.key === R.so) ? R.so : 'manual';
               if (R.sd > 0) L.sortSeed = R.sd; else delete L.sortSeed;
@@ -8370,7 +8400,7 @@
               if (spT) L.spotify = spT; else delete L.spotify;
               L.mod = rm || L.mod || Date.now();
               dirty.add(L);
-              if (!mirror || before !== JSON.stringify([L.name, L.songIds, L.sort, L.folder, L.pinned])) sum.playlists++;
+              if (!mirror || before !== JSON.stringify([L.name, L.songIds, L.sort])) sum.playlists++;
               if (R.cv) wantCov.set(R.u, L.id);
               else { try { await dbRun('covers', 'readwrite', (s) => s.delete(L.id)); } catch { /* ignore */ } }
             }
@@ -8380,8 +8410,6 @@
             if (add.length) { L.songIds = [...(L.songIds || []), ...add]; const now = Date.now(); add.forEach((id, k) => { am[id] = m.at[id] || now + k; }); }
             mergeLinked(L, YT, yt);
             mergeLinked(L, SP, mapSp(R));
-            if (!L.folder && cleanFolder(R.fo)) L.folder = cleanFolder(R.fo);
-            if (R.pn) L.pinned = true;
             L.mod = Date.now();
             dirty.add(L);
             if (add.length) sum.playlists++;
@@ -9706,7 +9734,7 @@
     markAdded(pl, fresh);
     const keep = new Set(ids.map(String));
     for (const k of Object.keys(am)) if (!keep.has(k)) delete am[k];
-    if (save !== false) savePlaylist(pl).catch(() => { /* ignore */ });
+    if (save !== false) rawPutPlaylist(pl).catch(() => { /* ignore */ });
     refreshQueue(pl);
     return true;
   }
