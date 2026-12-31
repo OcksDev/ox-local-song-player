@@ -796,7 +796,7 @@
   .homebrand { position: relative; }
   .homebrand b i { display: inline-block; font-style: normal; }
   /* New Year's: the countdown, then the year, on both sides of the title */
-  .homebrand .nyside { display: none; position: absolute; top: 6px; height: 58px; width: 76px; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; pointer-events: none; font-variant-numeric: tabular-nums; }
+  .homebrand .nyside { display: none; position: absolute; top: 6px; height: 58px; width: 76px; white-space: nowrap; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; pointer-events: none; font-variant-numeric: tabular-nums; }
   .homebrand .nyside.l { left: 0; }
   .homebrand .nyside.r { right: 0; }
   html[data-theme="newyear"] .homebrand .nyside { display: flex; }
@@ -3464,6 +3464,7 @@
     brand.querySelector('.homever').textContent = versionOf(appVersion);
     brand.insertAdjacentHTML('beforeend', '<div class="nyside l"><strong></strong><small></small></div><div class="nyside r"><strong></strong><small></small></div>');
     try { paintNewYear(brand); } catch { /* the theme code has not run yet: the timer fills it in */ }
+    requestAnimationFrame(() => placeNewYear(document)); // once it is on the page
     brand.setAttribute('role', 'button');
     brand.setAttribute('aria-label', brandWord() + ' ' + versionOf(appVersion));
     if (apr) brand.classList.add('aprgone'); // the physics title is already out roaming: keep the spot empty
@@ -14065,6 +14066,18 @@
     }, { once: true });
   }
   // On automatic, Dec 31 counts down to midnight. After it, and whenever the theme is forced, the year is split across the title.
+  // Each side box spans from the screen edge to the title, so its centred text sits halfway between them.
+  // Layout sizes are used, which the letter and page animations do not disturb.
+  function placeNewYear(root) {
+    root.querySelectorAll('.homebrand').forEach((brand) => {
+      const b = brand.querySelector('b'), sides = brand.querySelectorAll('.nyside');
+      if (!b || sides.length !== 2 || !brand.offsetWidth) return; // not on screen yet
+      const x0 = b.firstElementChild.offsetLeft, x1 = b.lastElementChild.offsetLeft + b.lastElementChild.offsetWidth;
+      const inset = Math.max(0, ($('main').clientWidth - brand.offsetWidth) / 2); // page margin beside the title block
+      sides[0].style.left = -inset + 'px'; sides[0].style.width = x0 + inset + 'px';
+      sides[1].style.right = -inset + 'px'; sides[1].style.width = brand.offsetWidth - x1 + inset + 'px';
+    });
+  }
   function paintNewYear(root) {
     if (!activeTheme || activeTheme.id !== 'newyear') return;
     const now = new Date(), year = now.getFullYear();
@@ -14082,7 +14095,8 @@
       if (el.lastChild.textContent !== small) el.lastChild.textContent = small;
     });
   }
-  setInterval(() => { if (!document.hidden) paintNewYear(document); }, 250);
+  setInterval(() => { if (!document.hidden) { paintNewYear(document); placeNewYear(document); } }, 250);
+  window.addEventListener('resize', () => placeNewYear(document));
   function titleTap(brand) {
     const t = activeTheme;
     if (t && t.id === 'aprilfools') { if (!apr && !reduceMotion()) aprRelease(brand); return; } // once it is loose, tapping the empty spot does nothing
