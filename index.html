@@ -795,6 +795,20 @@
   /* Title screen: each seasonal theme gives the OXLSP title its own look, idle animation and tap effect */
   .homebrand { position: relative; }
   .homebrand b i { display: inline-block; font-style: normal; }
+  /* New Year's: the countdown, then the year, on both sides of the title */
+  .homebrand .nyside { display: none; position: absolute; top: 6px; height: 58px; width: 76px; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; pointer-events: none; font-variant-numeric: tabular-nums; }
+  .homebrand .nyside.l { left: 0; }
+  .homebrand .nyside.r { right: 0; }
+  html[data-theme="newyear"] .homebrand .nyside { display: flex; }
+  .nyside strong { font-size: 22px; font-weight: 800; color: #f2c94c; text-shadow: 0 0 10px rgba(242, 201, 76, .45); }
+  .nyside small { font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .nyside.year strong { font-size: 40px; color: #fff4c7; text-shadow: 0 0 10px #f2c94c, 0 0 24px rgba(242, 201, 76, .8); }
+  .nyside.year small { display: none; }
+  @media (prefers-reduced-motion: no-preference) {
+    .nyside.year strong { animation: tNyYear 2s ease-in-out infinite; }
+    .nyside.year.r strong { animation-delay: -1s; }
+    @keyframes tNyYear { 50% { transform: translateY(-3px) scale(1.08); text-shadow: 0 0 16px #f2c94c, 0 0 36px #f2c94c; } }
+  }
   .hbfx { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 2; }
   .hbp { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform, opacity; }
   .hbp svg { display: block; fill: currentColor; }
@@ -3448,6 +3462,8 @@
     const brand = mkEl('div', 'homebrand');
     brand.innerHTML = '<b>' + [...brandWord()].map((ch, i) => '<i style="--i:' + i + '">' + ch + '</i>').join('') + '</b><span class="homever"></span><div class="hbfx" aria-hidden="true"></div>';
     brand.querySelector('.homever').textContent = versionOf(appVersion);
+    brand.insertAdjacentHTML('beforeend', '<div class="nyside l"><strong></strong><small></small></div><div class="nyside r"><strong></strong><small></small></div>');
+    try { paintNewYear(brand); } catch { /* the theme code has not run yet: the timer fills it in */ }
     brand.setAttribute('role', 'button');
     brand.setAttribute('aria-label', brandWord() + ' ' + versionOf(appVersion));
     if (apr) brand.classList.add('aprgone'); // the physics title is already out roaming: keep the spot empty
@@ -14048,6 +14064,25 @@
       setTimeout(fade, 900);
     }, { once: true });
   }
+  // On automatic, Dec 31 counts down to midnight. After it, and whenever the theme is forced, the year is split across the title.
+  function paintNewYear(root) {
+    if (!activeTheme || activeTheme.id !== 'newyear') return;
+    const now = new Date(), year = now.getFullYear();
+    const counting = themePref === 'auto' && now.getMonth() === 11 && now.getDate() === 31;
+    let left = [String(year).slice(0, 2), ''], right = [String(year).slice(2), ''];
+    if (counting) {
+      const sec = Math.ceil((new Date(year + 1, 0, 1) - now) / 1000), two = (v) => String(v).padStart(2, '0');
+      left = [two(Math.floor(sec / 3600)), 'hours'];
+      right = [two(Math.floor(sec / 60) % 60) + ':' + two(sec % 60), 'min sec'];
+    }
+    root.querySelectorAll('.nyside').forEach((el) => {
+      const [big, small] = el.classList.contains('l') ? left : right;
+      el.classList.toggle('year', !counting);
+      if (el.firstChild.textContent !== big) el.firstChild.textContent = big;
+      if (el.lastChild.textContent !== small) el.lastChild.textContent = small;
+    });
+  }
+  setInterval(() => { if (!document.hidden) paintNewYear(document); }, 250);
   function titleTap(brand) {
     const t = activeTheme;
     if (t && t.id === 'aprilfools') { if (!apr && !reduceMotion()) aprRelease(brand); return; } // once it is loose, tapping the empty spot does nothing
