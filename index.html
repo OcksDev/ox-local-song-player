@@ -873,8 +873,8 @@
     /* New Year's: a gold glow travels along the letters; tap and they pop in a wave */
     html[data-theme="newyear"] .homebrand b i { animation: tNyGlow 2.6s ease-in-out infinite; animation-delay: calc(var(--i) * .24s); }
     @keyframes tNyGlow { 0%, 100% { color: #d9a92c; text-shadow: 0 0 6px rgba(242, 201, 76, .2); transform: none; } 35% { color: #fff4c7; text-shadow: 0 0 10px #f2c94c, 0 0 26px rgba(242, 201, 76, .85); transform: translateY(-3px) scale(1.06); } 60% { color: #f2c94c; text-shadow: 0 0 14px rgba(242, 201, 76, .35); transform: none; } }
-    html[data-theme="newyear"] .homebrand b.hit i { animation: tNyHit .8s cubic-bezier(.2, .9, .3, 1.3) both; animation-delay: calc(var(--i) * .07s); }
-    @keyframes tNyHit { 0% { transform: none; color: #fff; } 35% { transform: translateY(-16px) scale(1.4) rotate(-6deg); color: #fff4c7; text-shadow: 0 0 24px #f2c94c, 0 0 48px #f2c94c; } 100% { transform: none; } }
+    html[data-theme="newyear"] .homebrand b.hit i { animation: tNyGlow 2.6s ease-in-out infinite, tNyHit 1.2s ease-in-out both; animation-delay: calc(var(--i) * .24s), calc(var(--i) * .07s); }
+    @keyframes tNyHit { 30% { transform: translateY(-16px) scale(1.4) rotate(-6deg); color: #fff4c7; text-shadow: 0 0 24px #f2c94c, 0 0 48px #f2c94c; } }
     /* Valentine's: the whole title beats like a heart; tap and the letters spin up in love */
     html[data-theme="valentine"] .homebrand b { animation: tHeart 1.8s ease-in-out infinite; }
     @keyframes tHeart { 0%, 38%, 100% { transform: scale(1); } 8% { transform: scale(1.08); } 16% { transform: scale(1); } 24% { transform: scale(1.055); } }
@@ -897,17 +897,17 @@
     /* Independence Day: red, white and blue letters that fizz like sparklers; tap and they jolt up in sequence */
     html[data-theme="july4"] .homebrand b i { animation: tSpark 1.5s ease-in-out infinite; animation-delay: calc(var(--i) * -.37s); }
     @keyframes tSpark { 0%, 100% { text-shadow: 0 0 8px currentColor; opacity: .92; } 25% { text-shadow: 0 0 20px currentColor, 0 0 36px currentColor; opacity: 1; } 55% { text-shadow: 0 0 4px currentColor; opacity: .8; } 75% { text-shadow: 0 0 16px currentColor; opacity: 1; } }
-    html[data-theme="july4"] .homebrand b.hit i { animation: tJolt .6s cubic-bezier(.2, .9, .3, 1.2) both; animation-delay: calc(var(--i) * .08s); }
-    @keyframes tJolt { 0% { transform: none; } 30% { transform: translateY(-20px) scale(1.35); text-shadow: 0 0 30px currentColor, 0 0 60px currentColor; } 100% { transform: none; } }
+    html[data-theme="july4"] .homebrand b.hit i { animation: tSpark 1.5s ease-in-out infinite, tJolt 1.1s ease-in-out both; animation-delay: calc(var(--i) * -.37s), calc(var(--i) * .08s); }
+    @keyframes tJolt { 28% { transform: translateY(-20px) scale(1.35); text-shadow: 0 0 30px currentColor, 0 0 60px currentColor; } }
     /* Halloween: a flickering neon sign with a few letters that cut out; tap and it shivers and turns ghostly purple */
-    html[data-theme="halloween"] .homebrand b i { animation: tFlick 3.4s linear infinite; }
-    html[data-theme="halloween"] .homebrand b i:nth-child(2) { animation-duration: 4.7s; animation-delay: -1.1s; }
-    html[data-theme="halloween"] .homebrand b i:nth-child(3) { animation-duration: 2.9s; animation-delay: -2s; }
-    html[data-theme="halloween"] .homebrand b i:nth-child(4) { animation-duration: 5.3s; animation-delay: -.4s; }
-    html[data-theme="halloween"] .homebrand b i:nth-child(5) { animation-duration: 3.9s; animation-delay: -3s; }
+    html[data-theme="halloween"] .homebrand b i { animation: tFlick var(--fd, 3.4s) linear infinite; animation-delay: var(--fl, 0s); }
+    html[data-theme="halloween"] .homebrand b i:nth-child(2) { --fd: 4.7s; --fl: -1.1s; }
+    html[data-theme="halloween"] .homebrand b i:nth-child(3) { --fd: 2.9s; --fl: -2s; }
+    html[data-theme="halloween"] .homebrand b i:nth-child(4) { --fd: 5.3s; --fl: -.4s; }
+    html[data-theme="halloween"] .homebrand b i:nth-child(5) { --fd: 3.9s; --fl: -3s; }
     @keyframes tFlick { 0%, 17%, 22%, 26%, 52%, 56%, 100% { opacity: 1; text-shadow: 0 0 14px rgba(255, 122, 26, .75), 0 0 30px rgba(255, 122, 26, .35); } 19%, 24%, 54% { opacity: .25; text-shadow: none; } 75% { opacity: .85; } }
-    html[data-theme="halloween"] .homebrand b.hit i { animation: tBoo 1.3s linear both; animation-delay: calc(var(--i) * .04s); }
-    @keyframes tBoo { 0%, 100% { transform: none; color: #ff7a1a; opacity: 1; } 10% { transform: translate(-4px, 2px) skewX(-8deg); color: #b57bff; } 20% { transform: translate(4px, -2px) skewX(8deg); } 30% { transform: translate(-3px, -3px); color: #b57bff; opacity: .4; } 40% { transform: translate(3px, 3px) skewX(-6deg); opacity: 1; } 50% { transform: translate(-2px, 0); color: #8a4dff; text-shadow: 0 0 24px #8a4dff; } 70% { transform: translate(2px, 1px); color: #b57bff; } 85% { transform: none; color: #ff7a1a; } }
+    html[data-theme="halloween"] .homebrand b.hit i { animation: tFlick var(--fd, 3.4s) linear infinite, tBoo 1.5s ease-in-out both; animation-delay: var(--fl, 0s), calc(var(--i) * .04s); }
+    @keyframes tBoo { 8% { transform: translate(-4px, 2px) skewX(-8deg); color: #b57bff; } 16% { transform: translate(4px, -2px) skewX(8deg); } 25% { transform: translate(-3px, -3px); color: #b57bff; opacity: .4; } 33% { transform: translate(3px, 3px) skewX(-6deg); opacity: 1; } 42% { transform: translate(-2px, 0); color: #8a4dff; text-shadow: 0 0 24px #8a4dff; } 58% { transform: translate(2px, 1px); color: #b57bff; } 72% { transform: none; color: #ff7a1a; } }
     /* Thanksgiving: the letters hang and sway like autumn leaves; tap and they drop away and fall back in from above */
     html[data-theme="thanksgiving"] .homebrand b i { animation: tSway 3.8s ease-in-out infinite alternate; animation-delay: calc(var(--i) * -.55s); transform-origin: 50% 0; }
     @keyframes tSway { from { transform: rotate(-6deg); } to { transform: rotate(6deg); } }
@@ -14059,6 +14059,7 @@
     b.classList.add('hit');
     clearTimeout(b._hitT);
     b._hitT = setTimeout(() => b.classList.remove('hit'), 1700);
+    if (fx && fx.title) fx.title();
     const L = b.firstElementChild, R = b.lastElementChild;
     const x0 = L.offsetLeft, x1 = R.offsetLeft + R.offsetWidth, y0 = b.offsetTop, h = b.offsetHeight, ym = y0 + h / 2;
     const cols = t.stars;
@@ -14572,11 +14573,11 @@
   }
 
   const FX = {
-    // New Year's: confetti cannons pop from the corners of the player bar and flutter down, with gold glints
+    // New Year's: gold glints; tapping the title fires confetti cannons from the corners of the player bar
     newyear() {
       const bits = [], gl = glinter('#fff4c7');
       const cols = ['#f2c94c', '#fff4c7', '#ffe08a', '#ffffff', '#d9a92c', '#f5d26b'];
-      let nextPop = 0.8, side = 0, nextGlint = 0.3;
+      let side = 0, nextGlint = 0.3;
       const pop = () => {
         const left = side++ % 2 === 0, x0 = left ? -6 : S.W + 6, y0 = S.foot - 4;
         for (let i = 0; i < 38; i++) {
@@ -14585,8 +14586,7 @@
             rot: rand(0, 6.3), vr: rand(-7, 7), ph: rand(0, 6.3), vp: rand(5, 11), col: pick(cols) });
         }
       };
-      return { frame(c, dt) {
-        if ((nextPop -= dt) <= 0) { pop(); nextPop = rand(4.5, 7.5); }
+      return { title() { pop(); pop(); }, frame(c, dt) { // one from each corner
         if ((nextGlint -= dt) <= 0) { gl.add(rand(0.05, 0.95) * S.W, rand(0.05, 0.85) * S.foot); nextGlint = rand(0.07, 0.24); }
         for (let i = bits.length - 1; i >= 0; i--) {
           const b = bits[i];
